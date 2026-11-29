@@ -5343,8 +5343,11 @@
     if(config?.centralPromotionPreview!==true || !config?.ptgRegistryPublishableKey) throw new Error("Central promotion registry is disabled.");
     const {data,error}=await lookupClient.auth.getSession();
     if(error||!data.session?.access_token)throw new Error("Sales Tracker sign-in required.");
-    const response=await fetch("https://agknxlowackphvwyvxge.supabase.co/functions/v1/ptg-products",{
-      method:"POST",headers:{"Content-Type":"application/json",apikey:config.ptgRegistryPublishableKey,Authorization:"Bearer "+data.session.access_token},
+    const ticket=action==="sales-registry-authorize";
+    if(ticket&&config?.centralPromotionSales!==true)throw new Error("Central promotion sales are disabled.");
+    const endpoint=ticket?"https://psoopubvdpwztzkdyifa.supabase.co/functions/v1/central-promotion-ticket":"https://agknxlowackphvwyvxge.supabase.co/functions/v1/ptg-products";
+    const response=await fetch(endpoint,{
+      method:"POST",headers:{"Content-Type":"application/json",apikey:ticket?config.publishableKey:config.ptgRegistryPublishableKey,Authorization:"Bearer "+data.session.access_token},
       body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(20000),redirect:"error",cache:"no-store"
     });
     const payload=await response.json();
