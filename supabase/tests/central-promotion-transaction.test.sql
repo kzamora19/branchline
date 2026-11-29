@@ -53,11 +53,15 @@ reset role;
 do $$
 declare g uuid;
 begin
+ if (select count(*) from public.sale_lines)<>2 or (select count(*) from public.sale_promotion_lines)<>2 then raise exception 'actual bundle allocator did not link both products';end if;
+ if (select sum(selling_price*quantity) from public.sale_lines) is distinct from 199.95::numeric then raise exception 'bundle allocation did not preserve exact centavos';end if;
+ if not exists(select 1 from public.sale_promotion_lines p join public.sale_lines l on l.id=p.line_id where p.free and l.barcode='00000529' and l.selling_price=0) then raise exception 'freebie price was not zero';end if;
  if (select count(*) from public.sales)<>1 or (select count(*) from public.reviewed_promotions)<>1 or (select count(*) from public.central_promotion_sale_refs)<>1 then raise exception 'duplicate or partially committed sale';end if;
  if exists(select 1 from public.reviewed_promotions where revoked_at is null) then raise exception 'active local price copy';end if;
  if exists(select 1 from public.central_promotion_sale_refs where source_snapshot ? 'cash_price' or source_snapshot->>'source_excerpt' like '%179.95%') then raise exception 'confidential cash field leaked';end if;
  if exists(select 1 from public.central_promotion_sale_tickets where id='00000000-0000-0000-0000-000000000042' and consumed_sale_id is not null) then raise exception 'failed sale consumed ticket';end if;
  select group_id into strict g from public.central_promotion_sale_refs;
+ delete from public.sale_promotion_lines where group_id=g;
  delete from public.sale_promotion_groups where id=g;
  if not exists(select 1 from public.central_promotion_sale_refs where group_id=g) then raise exception 'history lost on invoice correction';end if;
 end;$$;
