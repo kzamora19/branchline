@@ -188,3 +188,18 @@ end;$$;
 revoke all on function public.save_central_promotion_sales(jsonb,text,text,date,jsonb,text,text,text,jsonb,text,numeric) from public,anon,authenticated;
 grant execute on function public.save_central_promotion_sales(jsonb,text,text,date,jsonb,text,text,text,jsonb,text,numeric) to authenticated;
 notify pgrst,'reload schema';
+
+-- An uncertain response can be checked by the original actor without exposing
+-- another account's authorization or any confidential source pricing.
+create function public.central_promotion_ticket_status(p_ticket uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare t public.central_promotion_sale_tickets%rowtype;
+begin
+ select q.* into t from public.central_promotion_sale_tickets q join public.profiles a on a.id=q.actor_id
+  where q.id=p_ticket and a.id=auth.uid() and a.active and a.role='ps' and a.branch_id=q.branch_id;
+ if not found then return jsonb_build_object('found',false);end if;
+ return jsonb_build_object('found',true,'ticket_id',t.id,'expires_at',t.expires_at,'sale_id',t.consumed_sale_id,'expired',t.expires_at<=now());
+end;$$;
+revoke all on function public.central_promotion_ticket_status(uuid) from public,anon,authenticated;
+grant execute on function public.central_promotion_ticket_status(uuid) to authenticated;
+notify pgrst,'reload schema';
