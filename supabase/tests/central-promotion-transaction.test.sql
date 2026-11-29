@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- Tests exercise real registry consumer SQL against a disposable writer contract.
+-- Tests exercise actual deployed sale, allocation, serial and delivery functions in a disposable schema.
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000021',false);
 set role authenticated;
 select public.central_promotion_review_match(
@@ -37,8 +37,8 @@ set role authenticated;
 do $$
 declare s uuid; retry uuid; rejected boolean:=false; blocked boolean:=false; d date:=(now() at time zone 'Asia/Manila')::date;
 begin
- s:=public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','TEST','INVOICE-1',d,'[]','CASH','TEST','TEST','[]','pickup',null);
- retry:=public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','TEST','INVOICE-1',d,'[]','CASH','TEST','TEST','[]','pickup',null);
+ s:=public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','Synthetic Customer','INVOICE-1',d,'[]','CASH','Synthetic City','Synthetic Barangay','[{"barcode":"00000528","serial":"SYNTHETIC-SERIAL-A"}]','delivery',25.50);
+ retry:=public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','Synthetic Customer','INVOICE-1',d,'[]','CASH','Synthetic City','Synthetic Barangay','[{"barcode":"00000528","serial":"SYNTHETIC-SERIAL-A"}]','delivery',25.50);
  if s is null or s is distinct from retry then raise exception 'idempotent retry failed';end if;
  if (public.central_promotion_ticket_status('00000000-0000-0000-0000-000000000041')->>'sale_id')::uuid is distinct from s then raise exception 'receipt mismatch';end if;
  begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','TEST','CHANGED',d,'[]','CASH','TEST','TEST','[]','pickup',null);exception when others then rejected:=true;end;
@@ -46,13 +46,16 @@ begin
  begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000042","bundle_total":199.94}]','TEST','PRICE-CHANGE',d,'[]','CASH','TEST','TEST','[]','pickup',null);exception when others then blocked:=true;end;
  if not blocked then raise exception 'price mismatch accepted';end if;
  blocked:=false;
- begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000042","bundle_total":199.95}]','TEST','FORCE-ROLLBACK',d,'[]','CASH','TEST','TEST','[]','pickup',null);exception when others then blocked:=true;end;
+ begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000042","bundle_total":199.95}]','Synthetic Customer','FORCE-ROLLBACK',d,'[]','CASH','Synthetic City','Synthetic Barangay','[]','pickup',null);exception when others then blocked:=true;end;
  if not blocked then raise exception 'test writer failure not propagated';end if;
 end;$$;
 reset role;
 do $$
 declare g uuid;
 begin
+ if (select count(*) from public.inventory_stock where quantity=1)<>2 or (select count(*) from public.inventory_sale_allocations)<>2 then raise exception 'Stock was not deducted exactly once for both products';end if;
+ if (select status from public.inventory_serials where serial='SYNTHETIC-SERIAL-A') is distinct from 'sold' or (select status from public.inventory_serials where serial='SYNTHETIC-SERIAL-B') is distinct from 'available' then raise exception 'Serial allocation or rollback incorrect';end if;
+ if (select count(*) from public.sale_serials)<>1 or (select amount from public.sale_delivery_guaranties) is distinct from 25.50::numeric or (select fulfillment_method from public.sales) is distinct from 'delivery' then raise exception 'Actual delivery or serial receipt incorrect';end if;
  if (select count(*) from public.sale_lines)<>2 or (select count(*) from public.sale_promotion_lines)<>2 then raise exception 'actual bundle allocator did not link both products';end if;
  if (select sum(selling_price*quantity) from public.sale_lines) is distinct from 199.95::numeric then raise exception 'bundle allocation did not preserve exact centavos';end if;
  if not exists(select 1 from public.sale_promotion_lines p join public.sale_lines l on l.id=p.line_id where p.free and l.barcode='00000529' and l.selling_price=0) then raise exception 'freebie price was not zero';end if;
