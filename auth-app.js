@@ -5261,6 +5261,21 @@
       `<option value="${escapeHTML(name)}" ${name === match ? "selected" : ""}>${escapeHTML(name)}</option>`).join("")}</select>`;
   }
 
+  // Registry preview uses the Sales Tracker access token only with the fixed PTG project.
+  // The existing local promotion review and sale transaction remain authoritative.
+  async function readCentralPromotionCandidates(lookupClient,branchId,barcode) {
+    if(config?.centralPromotionPreview!==true || !config?.ptgRegistryPublishableKey) return null;
+    const {data,error}=await lookupClient.auth.getSession();
+    if(error||!data.session?.access_token)throw new Error("Sales Tracker sign-in required.");
+    const response=await fetch("https://agknxlowackphvwyvxge.supabase.co/functions/v1/ptg-products",{
+      method:"POST",headers:{"Content-Type":"application/json",apikey:config.ptgRegistryPublishableKey,Authorization:"Bearer "+data.session.access_token},
+      body:JSON.stringify({action:"sales-registry-candidates",branchId,barcode}),signal:AbortSignal.timeout(20000)
+    });
+    const payload=await response.json();
+    if(!response.ok||payload.ok!==true||payload.preview!==true||!Array.isArray(payload.offers))throw new Error("Central registry unavailable.");
+    return payload.offers;
+  }
+
   // Records a new sale, or corrects an existing one when `sale` is given.
   function openPromotionSaleLookup() {
     if (demoStore || currentProfile?.role !== "ps") throw new Error("Promotion sales require a signed-in product specialist.");
@@ -5289,6 +5304,25 @@
               <span>${escapeHTML(`${item.valid_from || "Start date unknown"} to ${item.valid_to || "End date unknown"} · ${item.source_name}, page ${item.source_page}`)}</span>
               <button type="button" class="button button-outline" data-use-promotion="${index}">Use this promotion</button></div>`).join("");
             status.textContent = matches.length ? "Check the offer and its date before choosing." : "No unretired reviewed promotion matches this barcode in your branch.";
+            if(config?.centralPromotionPreview===true) {
+              const preview=document.createElement("section");
+              preview.setAttribute("aria-label","Central promotion registry preview");
+              preview.textContent="Checking central promotion registry…";
+              result.append(preview);
+              try {
+                const central=await readCentralPromotionCandidates(lookupClient,branchId,String(form.elements.promotion_barcode.value).trim());
+                if(client!==lookupClient||currentProfile?.id!==profileId||normBarcode(form.elements.promotion_barcode.value)!==code||!result.contains(preview))return;
+                preview.innerHTML="<h3>Central promotions — review only</h3>"+(central?.length?central.map(item=>
+                  '<p>'+escapeHTML(String(item.description||"Promotion"))+' · '+escapeHTML(item.tag_price==null?"Tag price not available":formatMoney(item.tag_price))+
+                  ' · '+escapeHTML(String(item.valid_from||"")+" to "+String(item.valid_to||""))+
+                  ' · '+escapeHTML(String(item.source_file||"")+", page "+String(item.source_page||""))+
+                  (item.price_conflict?" · Competing offers: review required":"")+'</p>').join("")+
+                  '<p>These offers are not yet approved for sale through this branch. Existing reviewed promotions remain unchanged.</p>':
+                  "<p>No central offer for this exact barcode and authorized branch.</p>");
+              } catch {
+                if(result.contains(preview))preview.textContent="Central promotion preview unavailable. Existing reviewed offers are unaffected.";
+              }
+            }
           } catch (error) {
             console.error("Promotion lookup failed.", error);
             status.textContent = `Unable to find promotions: ${friendlyError(error)}`;
