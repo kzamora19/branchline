@@ -4430,9 +4430,85 @@
     }
   }
 
-  async function openPromotionReviewModal() {
+  function openCentralMatchReview(){
+    if(demoStore||config?.centralPromotionSales!==true||!["manager","district_manager","admin"].includes(currentProfile?.role))throw new Error("Authorized manager review required.");
+    const reviewClient=client,actor=currentProfile.id;
+    let offers=[],lookupBranch="",lookupCode="";
+    const branches=liveData.branches;
+    const isCurrent=()=>client===reviewClient&&currentProfile?.id===actor&&["manager","district_manager","admin"].includes(currentProfile.role);
+    openModal({
+      title:"Review central promotion catalog match",wide:true,submitLabel:"Save branch match",
+      intro:"Review the original source PDF before assigning paid and free items. Prices remain in the central registry. Only active, unambiguous offers are available in this pilot.",
+      body: '<label class="field"><span>Branch</span><select name="branch" required><option value="">Choose branch</option>'+
+        branches.map(b=>'<option value="'+escapeHTML(b.id)+'">'+escapeHTML(b.name)+'</option>').join("")+'</select></label>'+
+        '<label class="field"><span>Exact promotion barcode</span><input name="barcode" autocomplete="off" required maxlength="80"></label>'+
+        '<button type="button" class="button button-outline" data-central-find>Find central offers</button><p data-central-review-status role="status"></p>'+
+        '<label class="field"><span>Central source</span><select name="offer" required><option value="">Find offers first</option></select></label><div data-central-source></div>'+
+        '<label class="field"><span>Reviewed components — one line per item: barcode | quantity | paid or free</span><textarea name="components" rows="6" required placeholder="00000528 | 1 | paid"></textarea></label>'+
+        '<label class="field"><span>Source review note or revocation reason</span><textarea name="note" required maxlength="1000"></textarea></label>'+
+        '<label class="check-row"><input name="confirm_source" type="checkbox" required> I checked the original memo, all bundle components, branch applicability and applicable restrictions.</label>'+
+        '<button type="button" class="button button-outline danger" data-central-revoke>Retire this branch match</button>',
+      onReady:form=>{
+        const status=form.querySelector("[data-central-review-status]"), detail=form.querySelector("[data-central-source]");
+        const clear=()=>{offers=[];lookupBranch="";lookupCode="";form.elements.offer.innerHTML='<option value="">Find offers first</option>';detail.textContent="";form.elements.confirm_source.checked=false;};
+        form.elements.branch.addEventListener("change",clear);form.elements.barcode.addEventListener("input",clear);
+        form.querySelector("[data-central-find]").addEventListener("click",async()=>{
+          clear();const branch=form.elements.branch.value,code=form.elements.barcode.value.trim();
+          if(!branch||!code){status.textContent="Choose branch and exact barcode.";return;}
+          status.textContent="Checking central source…";
+          try{
+            const rows=await readCentralPromotionCandidates(reviewClient,branch,code);
+            if(!isCurrent()||!form.isConnected||form.elements.branch.value!==branch||form.elements.barcode.value.trim()!==code)return;
+            offers=rows.filter(o=>!o.price_conflict&&Number(o.tag_price)>0);lookupBranch=branch;lookupCode=code;
+            form.elements.offer.innerHTML='<option value="">Choose source offer</option>'+offers.map((o,i)=>'<option value="'+i+'">'+escapeHTML(o.description+' · '+o.source_file+', page '+o.source_page)+'</option>').join("");
+            status.textContent=offers.length?"Select the exact source and review the original PDF.":"No unambiguous active central offer found.";
+          }catch(error){status.textContent=friendlyError(error);}
+        });
+        form.elements.offer.addEventListener("change",async()=>{
+          const item=form.elements.offer.value!==""?offers[Number(form.elements.offer.value)]:null;
+          form.elements.confirm_source.checked=false;form.elements.components.value="";form.elements.note.value="";
+          detail.textContent=item?item.description+" · "+item.valid_from+" to "+item.valid_to+" · "+formatMoney(item.tag_price)+" · "+(item.restrictions||"No additional restriction text recorded"):"";
+          if(!item)return;
+          const {data,error}=await reviewClient.from("central_promotion_branch_matches").select("components,source_review_note,source_digest,revoked_at").eq("central_offer_id",item.offer_id).eq("branch_id",lookupBranch).maybeSingle();
+          if(!isCurrent()||!form.isConnected||offers[Number(form.elements.offer.value)]!==item)return;
+          if(error){status.textContent=friendlyError(error);return;}
+          if(data&&data.source_digest===item.source_digest&&!data.revoked_at){
+            form.elements.components.value=data.components.map(c=>c.barcode+" | "+c.quantity+" | "+(c.free?"free":"paid")).join("\n");
+            form.elements.note.value=data.source_review_note||"";
+          }
+        });
+        form.querySelector("[data-central-revoke]").addEventListener("click",async()=>{
+          const item=form.elements.offer.value!==""?offers[Number(form.elements.offer.value)]:null;
+          if(!isCurrent()||!item||!form.elements.note.value.trim()||!form.elements.confirm_source.checked){status.textContent="Select a source and confirm a documented revocation reason.";return;}
+          if(!window.confirm("Retire this branch match? Historical sales remain unchanged."))return;
+          try{mustRpc(await reviewClient.rpc("central_promotion_revoke_match",{p_offer:item.offer_id,p_branch:lookupBranch,p_reason:form.elements.note.value.trim()}));clear();status.textContent="Branch match retired.";}catch(error){status.textContent=friendlyError(error);}
+        });
+      },
+      onSubmit:async form=>{
+        const item=form.elements.offer.value!==""?offers[Number(form.elements.offer.value)]:null;
+        if(!isCurrent()||!item||lookupBranch!==form.elements.branch.value||lookupCode!==form.elements.barcode.value.trim()||!form.elements.confirm_source.checked)throw new Error("Verify the source and branch first.");
+        const parts=form.elements.components.value.split(/\r?\n/).filter(v=>v.trim()).map((line,i)=>{
+          const fields=line.split("|").map(v=>v.trim());const [barcode,qty,type]=fields;
+          if(fields.length!==3||!barcode||!/^([1-9][0-9]{0,5})$/.test(qty)||!["paid","free"].includes(type.toLowerCase()))throw new Error("Each component requires exact barcode | positive quantity | paid/free.");
+          return {id:"component-"+(i+1),barcode,quantity:Number(qty),free:type.toLowerCase()==="free"};
+        });
+        if(!parts.length||parts.length>100||!parts.some(p=>!p.free))throw new Error("Provide 1–100 reviewed components with at least one paid item.");
+        const fresh=await readCentralPromotionCandidates(reviewClient,lookupBranch,lookupCode);
+        if(!isCurrent()||!fresh.some(o=>o.offer_id===item.offer_id&&o.source_digest===item.source_digest&&!o.price_conflict&&o.tag_price===item.tag_price&&o.restrictions===item.restrictions))throw new Error("The central source changed. Review again.");
+        mustRpc(await reviewClient.rpc("central_promotion_review_match",{p_offer:item.offer_id,p_branch:lookupBranch,p_digest:item.source_digest,p_components:parts,p_note:form.elements.note.value.trim()}));
+        return "<p role='status'>Branch catalog match saved. Source price remains centralized.</p>";
+      }
+    });
+  }
+
+  async function openPromotionReviewModal(legacy=false) {
     if (demoStore || !["manager", "district_manager", "admin"].includes(currentProfile?.role)) {
       throw new Error("Promotion review requires a signed-in manager, district manager or administrator.");
+    }
+    if(!legacy&&config?.centralPromotionSales===true){
+      openModal({title:"Promotion review",readOnly:true,body:'<button type="button" class="button button-outline" data-central-review>Review central promotion</button> <button type="button" class="button button-outline" data-legacy-review>Legacy promotion review</button>',
+        onReady:form=>{form.querySelector("[data-central-review]").onclick=()=>{closeModal();openCentralMatchReview();};form.querySelector("[data-legacy-review]").onclick=()=>{closeModal();void openPromotionReviewModal(true);};}});
+      return;
     }
     const reviewClient = client, profileId = currentProfile.id;
     const { openPromotionReview } = await import("./promotion-review-ui.mjs");
