@@ -100,6 +100,12 @@ begin
  or length(btrim(coalesce(c->>'source_file',''))) not between 1 and 255
  or (c->>'source_page')::int is null or (c->>'source_page')::int not between 1 and 100
  or length(btrim(coalesce(c->>'source_excerpt',''))) not between 1 and 4000 then raise exception 'Invalid or expired central authorization.';end if;
+ -- Preserve exact source identity and selling amount without copying cash,
+ -- installment terms or raw price-bearing excerpts into readable sale history.
+ c:=jsonb_build_object('offer_id',offer,'memo_id',memo,'barcode',c->>'barcode','description',c->>'description',
+ 'valid_from',c->>'valid_from','valid_to',c->>'valid_to','tag_price',price,'memo_srp',(c->>'memo_srp')::numeric,
+ 'campaign',c->>'campaign','source_file',c->>'source_file','source_page',(c->>'source_page')::int,
+ 'source_excerpt','Central source SHA-256 '||digest||', page '||(c->>'source_page'),'price_conflict',false);
  select * into a from public.profiles where id=(p_authorization->>'actor_id')::uuid and active and role='ps' and branch_id=p_branch;
  if not found then raise exception 'Active assigned product specialist required.';end if;
  select * into b from public.branches where id=p_branch and dealer_id=a.dealer_id and code=p_authorization->>'branch_code';
