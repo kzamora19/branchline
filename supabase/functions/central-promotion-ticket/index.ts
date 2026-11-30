@@ -29,7 +29,7 @@ Deno.serve(async(req)=>{
   if(body.action!=="sales-registry-authorize"||body.paymentProfile!=="card_straight_tag_this_v1"||String(body.paymentMode).trim().toLowerCase()!=="credit card"||!uuid(body.branchId)||!uuid(body.ticketId)||!uuid(body.offerId)||typeof body.barcode!=="string"||!body.barcode.trim()||body.barcode.length>80||typeof body.soldOn!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.soldOn))
    return reply(origin,400,{ok:false,message:"Valid branch, offer, ticket and sale date required"});
   const {data:profile,error:profileError}=await sales.from("profiles").select("id,dealer_id,branch_id,role,active").eq("id",user.user.id).maybeSingle();
-  if(profileError||!profile?.active||profile.role!=="ps"||profile.branch_id!==body.branchId)
+  if(profileError||!profile?.active||!["ps", "ae"].includes(profile.role)||profile.branch_id!==body.branchId)
    return reply(origin,403,{ok:false,message:"Active assigned product specialist required"});
   const {data:allowed,error:accessError}=await sales.rpc("can_access_branch",{p_branch_id:body.branchId});
   if(accessError||allowed!==true)return reply(origin,403,{ok:false,message:"Branch access denied"});

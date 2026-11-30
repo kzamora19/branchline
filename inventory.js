@@ -122,7 +122,7 @@
   function brandMatcher(profile, profiles, catalog) {
     const parts = brandParser(catalog);
     const assigned = parts(profile.assigned_brand);
-    const others = profiles.filter(person => person.role === "ps" && person.active && person.branch_id === profile.branch_id && person.id !== profile.id)
+    const others = profiles.filter(person => ["ps", "ae"].includes(person.role) && person.active && person.branch_id === profile.branch_id && person.id !== profile.id)
       .flatMap(person => parts(person.assigned_brand));
     return item => matchesBrandParts(item, assigned, others);
   }

@@ -84,6 +84,7 @@ test("Top 10 ranking uses scoped, actual line sales and excludes test invoices a
     { id: "e", ps_id: "good", branch_id: "A", sold_on: "2026-10-18", customer_name: "Normal", invoice_number: "126" },
   ];
   const ctx = vm.createContext({
+    isSalesStaff: vm.runInNewContext(app.match(/const isSalesStaff = ([^;]+);/)[1]),
     liveData: { profiles: people, sales, targets: [{ branch_id: "A", month: "2026-11", amount: 1000 }],
       branches: [{ id: "A", name: "Santiago" }],
       psWalkins: [
@@ -121,7 +122,7 @@ test("Top 10 ranking uses scoped, actual line sales and excludes test invoices a
 });
 
 test("PS award controls are absent from PS role and never overwrite sales or targets", () => {
-  assert.match(app, /function psRankingPanel\(\) \{\s*if \(currentProfile.role === "ps"\) return ""/);
+  assert.match(app, /function psRankingPanel\(\) \{\s*if \(isSalesStaff\(currentProfile.role\)\) return ""/);
   // Award calculation and certificate download must be read-only. The separate
   // protected individual-goal editor is intentionally permitted to write goals.
   assert.doesNotMatch(app.slice(app.indexOf("  function psAwardRankingRows("), app.indexOf("  function psAwardScopeLabel(", app.indexOf("  function psAwardRankingRows("))), /client\.(?:rpc|from)\(/);

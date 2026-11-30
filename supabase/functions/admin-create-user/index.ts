@@ -234,8 +234,8 @@ Deno.serve(async (request) => {
     const role = String(input.role ?? "");
     const fullName = String(input.full_name ?? "").trim();
     const salespersonCode = String(input.salesperson_code ?? "").trim() || null;
-    const testAccount = role === "ps" && input.test_account === true;
-    const loginId = role === "ps" && salespersonCode ? salespersonCode : String(input.login || input.email || "").trim();
+    const testAccount = (["ps", "ae"].includes(role)) && input.test_account === true;
+    const loginId = (["ps", "ae"].includes(role)) && salespersonCode ? salespersonCode : String(input.login || input.email || "").trim();
     const contactEmail = String(input.email ?? "").trim().toLowerCase();
     const email = loginEmail(loginId);
     const districtId = String(input.district_id ?? "");
@@ -244,16 +244,16 @@ Deno.serve(async (request) => {
     const inventoryRole = ["inventory_controller", "stock_custodian"].includes(role);
     const inventoryBranches = Array.isArray(input.branch_ids) ? [...new Set(input.branch_ids.map(String))] : [];
 
-    if (!["ps", "manager", "district_manager", "inventory_controller", "stock_custodian"].includes(role)) return reply(400, { error: "Choose a valid staff role." });
+    if (!["ps", "ae", "manager", "district_manager", "inventory_controller", "stock_custodian"].includes(role)) return reply(400, { error: "Choose a valid staff role." });
     if (!fullName) return reply(400, { error: "Full name is required." });
-    if (role === "ps" && !salespersonCode && !testAccount) return reply(400, { error: "Salesperson Code is required for a Product Specialist unless marked as a test account." });
+    if ((["ps", "ae"].includes(role)) && !salespersonCode && !testAccount) return reply(400, { error: "Salesperson Code is required for a Product Specialist or Account Executive unless marked as a test account." });
     if (!email) return reply(400, { error: "Enter a username (letters, numbers, . _ -), a mobile number or an email as the login ID." });
     if (contactEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contactEmail)) return reply(400, { error: "Enter a valid email address for the invite." });
     if (!inventoryRole && !districtId) return reply(400, { error: "District is required." });
     if (!inventoryRole && role !== "district_manager" && !branchId) return reply(400, { error: "Branch is required." });
     if (inventoryRole && !inventoryBranches.length) return reply(400, { error: "Assign at least one inventory branch." });
-    if (role === "ps" && !brand) return reply(400, { error: "Brand is required for a Product Specialist." });
-    if (salespersonCode && role !== "ps") return reply(400, { error: "Salesperson Code is for Product Specialists only." });
+    if ((["ps", "ae"].includes(role)) && !brand) return reply(400, { error: "Brand is required for a Product Specialist or Account Executive." });
+    if (salespersonCode && (!["ps", "ae"].includes(role))) return reply(400, { error: "Salesperson Code is for Product Specialists and Account Executives only." });
     if (salespersonCode) {
       const { data: duplicate, error: codeError } = await admin.from("profiles").select("id")
         .eq("dealer_id", callerProfile.dealer_id).eq("salesperson_code", salespersonCode).maybeSingle();
@@ -285,12 +285,16 @@ Deno.serve(async (request) => {
       if (!branch) return reply(400, { error: "That branch does not belong to the chosen district." });
     }
 
+    // The caller is already verified as an active company administrator.
+    // Validate the complete assignment without writing anything first.
+    if (input.action === "workspace_validate") return reply(200, { ok: true });
+
     const password = temporaryPassword();
     const { data: created, error: createError } = await admin.auth.admin.createUser({
       email,
       password,
       email_confirm: true,
-      user_metadata: { full_name: fullName, ...(role === "ps" ? { test_account: testAccount } : {}) },
+      user_metadata: { full_name: fullName, ...((["ps", "ae"].includes(role)) ? { test_account: testAccount } : {}) },
     });
     if (createError || !created.user) {
       return reply(400, { error: createError?.message ?? "Unable to create the login." });
@@ -316,12 +320,12 @@ Deno.serve(async (request) => {
       id: userId,
       dealer_id: callerProfile.dealer_id,
       district_id: inventoryRole ? null : districtId,
-      branch_id: role === "ps" ? branchId : null,
+      branch_id: (["ps", "ae"].includes(role)) ? branchId : null,
       role,
-      assigned_brand: role === "ps" ? brand : null,
-      salesperson_code: role === "ps" ? salespersonCode : null,
+      assigned_brand: (["ps", "ae"].includes(role)) ? brand : null,
+      salesperson_code: (["ps", "ae"].includes(role)) ? salespersonCode : null,
       full_name: fullName,
-      login_id: role === "ps" && salespersonCode ? salespersonCode : loginId.includes("@") ? email : email.replace("@login.branchline.app", ""),
+      login_id: (["ps", "ae"].includes(role)) && salespersonCode ? salespersonCode : loginId.includes("@") ? email : email.replace("@login.branchline.app", ""),
       email: contactEmail || null,
     });
     if (profileError) return await rollback(profileError.code === "23505" && profileError.message.includes("profiles_dealer_salesperson_code")
@@ -353,7 +357,7 @@ Deno.serve(async (request) => {
     }
 
     let emailStatus = "not_configured";
-    if (contactEmail) {
+    if (contactEmail && input.action !== "workspace_prepare") {
       emailStatus = await sendInvite({
         to: contactEmail,
         name: fullName,
@@ -363,8 +367,10 @@ Deno.serve(async (request) => {
       });
     }
 
-    return reply(200, { user_id: userId, email, login_id: loginId, temporary_password: password, invitation_url: invitation.url, email_status: emailStatus });
+    return reply(200, { user_id: userId, email, login_id: loginId, temporary_password: password, invitation_url: invitation.url, email_status: input.action === "workspace_prepare" ? "prepared" : emailStatus });
   } catch (error) {
     return reply(500, { error: error instanceof Error ? error.message : "Unexpected error." });
   }
 });
+
+

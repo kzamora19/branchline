@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "branchline-shell-v201-web-2026112504";
+const CACHE_NAME = "branchline-shell-v201-web-2026113001";
 const APP_SHELL_URLS = [
   "./",
   "./index.html",
@@ -10,7 +10,7 @@ const APP_SHELL_URLS = [
   "./styles.css",
   "./styles.css?v=r6-sales-ui-2026112416",
   "./apps/branchline-ui-stage.css",
-  "./apps/dashboard-account.js?v=2026112416",
+  "./apps/dashboard-account.js?v=2026113001",
   "./apps/branchline-outlined-drawer.css",
   "./branchline-app-rail.css?v=r6-web-2026112416",
   "./branchline-app-rail.css?v=r6-mobile-drawer-2026112504",
@@ -48,7 +48,7 @@ const APP_SHELL_URLS = [
   "./auth-app.js?v=ps-equal-share-20261121",
   "./auth-app.js?v=certificate-label-20261121",
   "./auth-app.js?v=ps-assist-review-20261121",
-  "./auth-app.js?v=r6-sales-imports-2026112504",
+  "./auth-app.js?v=ae-2026113001",
   "./ps-certificates.mjs?v=certificate-label-20261121",
   "./certificate-periods.mjs?v=certificate-label-20261121",
   "./table-ui.js",
@@ -63,17 +63,20 @@ const APP_SHELL_URLS = [
   "./import-engine/promotion-bundles.mjs",
   "./import-engine/promotion-allocation.mjs",
   "./demo-data.js",
+  "./demo-data.js?v=2026113001",
   "./inventory.js",
+  "./inventory.js?v=2026113001",
   "./sales-delivery.js",
   "./sales-returns.mjs",
   "./inventory-demo.js",
+  "./inventory-demo.js?v=2026113001",
   "./currency.js",
   "./analytics.js",
   "./sales-history.js",
   "./daily-history.js",
   "./supabase-config.js",
-  "./updates/check.js?v=2026112504",
-  "./updates/check.css?v=2026112504",
+  "./updates/check.js?v=2026113001",
+  "./updates/check.css?v=2026113001",
   "./widgets/floating-widgets.css?v=2026112504",
   "./widgets/help-panel.css?v=2026112504",
   "./widgets/floating-widgets.js?v=2026112504",

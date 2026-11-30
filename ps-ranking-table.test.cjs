@@ -18,6 +18,7 @@ function renderWith(ui) {
     brand: "SAMPLE BRAND", branch: "SAMPLE BRANCH", total: 100,
   };
   const context = {
+    isSalesStaff: vm.runInNewContext(source.match(/const isSalesStaff = ([^;]+);/)[1]),
     currentProfile: { role: "admin" }, ui, demoStore: null,
     scopeBranchIds: () => new Set(["branch-1"]),
     psAwardRankingRows: ids => {

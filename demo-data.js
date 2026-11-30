@@ -7,7 +7,7 @@
   const Inventory = typeof module !== "undefined" && module.exports ? require("./inventory-demo.js") : root.BranchlineInventoryDemo;
   const I = typeof module !== "undefined" && module.exports ? require("./inventory.js") : root.BranchlineInventory;
   const Delivery = typeof module !== "undefined" && module.exports ? require("./sales-delivery.js") : root.BranchlineDelivery;
-  const roles = ["ps", "manager", "district_manager", "admin", "inventory_controller", "stock_custodian"];
+  const roles = ["ps", "ae", "manager", "district_manager", "admin", "inventory_controller", "stock_custodian"];
   const copy = value => JSON.parse(JSON.stringify(value));
   const uid = () => root.crypto.randomUUID();
   const iso = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -189,7 +189,7 @@
       if (parsed.sampleRevision !== SAMPLE_REVISION) {
         const brands = [...new Set(clean.map(product => product.brand))];
         for (const [index, person] of tables.profiles.entries()) {
-          if (person.role === "ps") person.assigned_brand = knownBrand(person.assigned_brand) || brands[index % brands.length];
+          if (["ps", "ae"].includes(person.role)) person.assigned_brand = knownBrand(person.assigned_brand) || brands[index % brands.length];
         }
         for (const line of tables.sale_lines) {
           if (knownBrand(line.brand)) line.brand = knownBrand(line.brand);
@@ -257,10 +257,17 @@
           category: product.category, sub_category: product.sub_category, srp: product.srp });
       }
     }
+    // Add a fictional AE only to browser-local demo data; no live accounts are affected.
+    if (!tables.profiles.some(p => p.role === "ae")) {
+      const source = tables.profiles.find(p => p.role === "ps" && p.active);
+      if (source) tables.profiles.push({ id: "demo-ae", dealer_id: source.dealer_id, full_name: "Test Account Executive",
+        role: "ae", branch_id: source.branch_id, district_id: source.district_id, assigned_brand: source.assigned_brand,
+        active: true, login_id: "test_ae", email: "demo-ae@example.invalid", test_account: true });
+    }
     Inventory.initialize(tables, today, uid);
     tables.sale_delivery_guaranties ||= [];
     tables.manual_sale_serial_entries ||= [];
-    let actor = tables.profiles.find(p => p.role === "ps" && p.active) || tables.profiles.find(p => p.role === "admin" && p.active);
+    let actor = tables.profiles.find(p => ["ps", "ae"].includes(p.role) && p.active) || tables.profiles.find(p => p.role === "admin" && p.active);
     if (!actor) throw new Error("No active demo account. Reset the demo to restore sample accounts.");
     const persist = () => storage.setItem(STATE_KEY, JSON.stringify({ version: 1, sampleRevision: SAMPLE_REVISION, tables, catalogLabel: savedLabel, catalogStamp, scenario, sampleThrough }));
     function applyScenario(value) {
@@ -298,13 +305,13 @@
     persist();
     const branchIds = () => tables.branches.filter(b => actor.role === "admin" ||
       actor.role === "district_manager" && b.district_id === actor.district_id ||
-      actor.role === "ps" && b.id === actor.branch_id ||
+      ["ps", "ae"].includes(actor.role) && b.id === actor.branch_id ||
       actor.role === "manager" && tables.manager_branches.some(link => link.manager_id === actor.id && link.branch_id === b.id)).map(b => b.id);
     const inventoryBranchIds = () => Inventory.roles.includes(actor.role)
       ? tables.inventory_branch_users.filter(link => link.user_id === actor.id).map(link => link.branch_id) : branchIds();
     const requireRole = (...allowed) => { if (!allowed.includes(actor.role)) throw new Error("This action is not available to this demo role."); };
     const requireBranch = id => { if (!branchIds().includes(id)) throw new Error("This branch is outside the selected demo role's scope."); };
-    const visibleSales = () => tables.sales.filter(s => branchIds().includes(s.branch_id) && (actor.role !== "ps" || s.ps_id === actor.id));
+    const visibleSales = () => tables.sales.filter(s => branchIds().includes(s.branch_id) && (!["ps", "ae"].includes(actor.role) || s.ps_id === actor.id));
     function visible(table) {
       if (!Object.hasOwn(tables, table)) throw new Error(`The demo does not support table "${table}".`);
       const ids = inventoryBranchIds();
@@ -320,18 +327,18 @@
         : ids.includes(row.from_branch) || ids.includes(row.to_branch));
       if (table === "profiles" && Inventory.roles.includes(actor.role)) return [actor];
       if (table === "profiles") return tables.profiles.filter(p => actor.role === "admin" || p.id === actor.id ||
-        actor.role !== "ps" && (ids.includes(p.branch_id) || p.district_id === actor.district_id && p.role === "district_manager"));
+        !["ps", "ae"].includes(actor.role) && (ids.includes(p.branch_id) || p.district_id === actor.district_id && p.role === "district_manager"));
       if (table === "branches") return tables.branches.filter(b => ids.includes(b.id));
       if (table === "districts") return tables.districts.filter(d => actor.role === "admin" || tables.branches.some(b => ids.includes(b.id) && b.district_id === d.id));
       if (table === "sales") return visibleSales();
-      if (table === "products" && actor.role === "ps") return tables.products.filter(product => ids.includes(product.branch_id) && brandMatches(product));
+      if (table === "products" && ["ps", "ae"].includes(actor.role)) return tables.products.filter(product => ids.includes(product.branch_id) && brandMatches(product));
       if (["sale_lines", "sale_serials", "sale_edit_history", "sale_delivery_guaranties", "manual_sale_serial_entries"].includes(table)) {
         const sales = new Set(visibleSales().map(s => s.id));
         return tables[table].filter(row => sales.has(row.sale_id));
       }
       if (table === "manager_branches") return tables[table].filter(row => ids.includes(row.branch_id));
       return tables[table].filter(row => (!row.branch_id || ids.includes(row.branch_id)) &&
-        (table !== "ps_walkins" || actor.role !== "ps" || row.ps_id === actor.id));
+        (table !== "ps_walkins" || !["ps", "ae"].includes(actor.role) || row.ps_id === actor.id));
     }
     const insert = (table, row) => { tables[table].push({ id: uid(), ...row }); return tables[table].at(-1); };
     function upsert(table, rows, keys) {
@@ -463,7 +470,7 @@
         return id;
       }
       if (name === "export_brand_branch_sales_v2") {
-        requireRole("ps");
+        requireRole("ps", "ae");
         return brandLines().map(({ sale, line }) => {
           const peers = tables.sale_lines.filter(item => item.sale_id === sale.id && item.barcode === line.barcode).sort((a, b) => a.id.localeCompare(b.id));
           const offset = peers.slice(0, peers.indexOf(line)).reduce((sum, item) => sum + Number(item.quantity), 0);
@@ -478,7 +485,7 @@
         });
       }
       if (name === "export_brand_branch_sales") {
-        requireRole("ps");
+        requireRole("ps", "ae");
         return brandLines().map(({ sale, line }) => ({
           line_id: line.id, sold_on: sale.sold_on, invoice_number: sale.invoice_number,
           ps_name: tables.profiles.find(person => person.id === sale.ps_id)?.full_name || sale.ps_name,
@@ -487,13 +494,13 @@
         }));
       }
       if (name === "brand_branch_sales") {
-        requireRole("ps");
+        requireRole("ps", "ae");
         return brandLines().map(({ sale, line }) => ({
           ...line, ...sale, amount: line.selling_price * line.quantity,
         }));
       }
       if (name === "brand_sales_contribution") {
-        requireRole("ps");
+        requireRole("ps", "ae");
         const days = new Map();
         for (const { sale, line } of brandLines()) {
           const day = days.get(sale.sold_on) || { sold_on: sale.sold_on, own_price: 0, branch_price: 0, own_srp: 0, branch_srp: 0, missing_srp: 0 };
@@ -507,9 +514,9 @@
         return [...days.values()];
       }
       if (name === "get_ps_dashboard") {
-        requireRole("ps");
+        requireRole("ps", "ae");
         const month = p.p_month.slice(0, 7);
-        const people = tables.profiles.filter(row => row.role === "ps" && row.active && !testProfile(row) && row.branch_id === actor.branch_id);
+        const people = tables.profiles.filter(row => ["ps", "ae"].includes(row.role) && row.active && !testProfile(row) && row.branch_id === actor.branch_id);
         const totals = people.map(person => ({
           id: person.id, total: tables.sales.filter(s => s.ps_id === person.id && s.branch_id === actor.branch_id && s.sold_on.startsWith(month) && !testName(s.customer_name) && !testName(s.invoice_number))
             .reduce((sum, s) => sum + tables.sale_lines.filter(l => l.sale_id === s.id).reduce((n, l) => n + l.selling_price * l.quantity, 0), 0),
@@ -521,18 +528,18 @@
           ps_rank: totals.findIndex(row => row.id === actor.id) + 1, ps_count: people.length, team_share: total ? own / total * 100 : 0 }];
       }
       if (name === "save_ps_sale") {
-        requireRole("ps", "manager", "district_manager", "admin");
+        requireRole("ps", "ae", "manager", "district_manager", "admin");
         if (!p.p_lines?.length) throw new Error("At least one product line is required.");
         if (!p.p_customer_name?.trim() || !p.p_invoice_number?.trim() || !p.p_sold_on || !p.p_payment_mode) throw new Error("Customer, invoice, date and payment mode are required.");
         let sale = p.p_sale_id && visibleSales().find(s => s.id === p.p_sale_id);
         if (p.p_sale_id && !sale) throw new Error("This demo sale is not editable.");
-        if (!sale) { requireRole("ps"); sale = insert("sales", { dealer_id: actor.dealer_id, branch_id: actor.branch_id, ps_id: actor.id, ps_name: actor.full_name, created_at: now() }); }
+        if (!sale) { requireRole("ps", "ae"); sale = insert("sales", { dealer_id: actor.dealer_id, branch_id: actor.branch_id, ps_id: actor.id, ps_name: actor.full_name, created_at: now() }); }
         if (tables.sales.some(s => s.id !== sale.id && s.branch_id === sale.branch_id && s.invoice_number === p.p_invoice_number)) throw new Error("This invoice number already exists.");
         const lines = p.p_lines.map(line => {
           if (!(line.selling_price >= 0) || !Number.isInteger(line.quantity) || line.quantity < 1) throw new Error("Enter a valid price and quantity.");
           const product = tables.products.find(product => product.branch_id === sale.branch_id && product.barcode === line.barcode);
           if (!product) throw new Error("Product not found in the demo catalog.");
-          if (actor.role === "ps" && !brandMatches(product)) throw new Error("Choose a demo product from your assigned brand.");
+          if (["ps", "ae"].includes(actor.role) && !brandMatches(product)) throw new Error("Choose a demo product from your assigned brand.");
           return { ...product, ...line, id: uid(), sale_id: sale.id };
         });
         if (p.p_sale_id) insert("sale_edit_history", { sale_id: sale.id, previous_values: copy(sale) });
@@ -541,7 +548,7 @@
         return sale.id;
       }
       if (name === "save_sale_extras") {
-        requireRole("ps", "manager", "district_manager", "admin");
+        requireRole("ps", "ae", "manager", "district_manager", "admin");
         const sale = visibleSales().find(s => s.id === p.p_sale_id);
         if (!sale) throw new Error("Sale not found.");
         Object.assign(sale, { city: p.p_city, barangay: p.p_barangay });
@@ -559,7 +566,7 @@
       if (name === "save_ps_walkins" || name === "save_branch_walkins") {
         const store = name === "save_branch_walkins";
         if (store) { requireRole("manager", "district_manager", "admin"); requireBranch(p.p_branch_id); }
-        else requireRole("ps");
+        else requireRole("ps", "ae");
         const table = store ? "branch_walkins" : "ps_walkins";
         const row = { branch_id: store ? p.p_branch_id : actor.branch_id, counted_on: p.p_date, ...(store ? { visitors: p.p_count } : { ps_id: actor.id, clients_assisted: p.p_count }) };
         if (p.p_count === null) tables[table] = tables[table].filter(r => r.branch_id !== row.branch_id || r.counted_on !== row.counted_on);
@@ -683,9 +690,9 @@
             requireBranch(row.branch_id);
             if (tables.sales.some(sale => sale.branch_id === row.branch_id && sale.invoice_number === row.invoice)) { result.skipped_existing++; continue; }
             const code = String(row.salespersoncode || "").trim() || null;
-            const exactPs = tables.profiles.find(person => person.role === "ps" && person.branch_id === row.branch_id && historyNameKey(person.full_name) === historyNameKey(row.ps_name));
-            const aliasMatches = exactPs ? [] : tables.profiles.filter(person => person.role === "ps" && person.branch_id === row.branch_id && historyPsAliasKey(person.full_name) === historyPsAliasKey(row.ps_name));
-            const ps = code ? tables.profiles.find(person => person.dealer_id === actor.dealer_id && person.role === "ps" && person.branch_id === row.branch_id && person.salesperson_code === code)
+            const exactPs = tables.profiles.find(person => ["ps", "ae"].includes(person.role) && person.branch_id === row.branch_id && historyNameKey(person.full_name) === historyNameKey(row.ps_name));
+            const aliasMatches = exactPs ? [] : tables.profiles.filter(person => ["ps", "ae"].includes(person.role) && person.branch_id === row.branch_id && historyPsAliasKey(person.full_name) === historyPsAliasKey(row.ps_name));
+            const ps = code ? tables.profiles.find(person => person.dealer_id === actor.dealer_id && ["ps", "ae"].includes(person.role) && person.branch_id === row.branch_id && person.salesperson_code === code)
               : exactPs || (aliasMatches.length === 1 ? aliasMatches[0] : null);
             const sale = insert("sales", { branch_id: row.branch_id, dealer_id: actor.dealer_id, ps_id: ps?.id || null, ps_name: row.ps_name,
               salesperson_code: code,
@@ -772,7 +779,7 @@
         if (name === "admin_set_user_status") person.active = p.p_active;
         if (name === "admin_update_profile_with_sales_code") {
           const code = String(p.p_salesperson_code || "").trim() || null;
-          if (code && p.p_role !== "ps") throw new Error("Salesperson Code is for Product Specialists only.");
+          if (code && !["ps", "ae"].includes(p.p_role)) throw new Error("Salesperson Code is for Product Specialists and Account Executives only.");
           if (code && tables.profiles.some(row => row.id !== person.id && row.dealer_id === person.dealer_id && row.salesperson_code === code)) throw new Error("This Salesperson Code is already assigned to another account in your company.");
           person.salesperson_code = code;
         }
@@ -835,11 +842,11 @@
             else throw new Error("This demo account action is not supported.");
           } else {
             const code = String(body.salesperson_code || "").trim() || null;
-            const testAccount = body.role === "ps" && body.test_account === true;
-            if (body.role === "ps" && !code && !testAccount) throw new Error("Salesperson Code is required for a Product Specialist unless marked as a test account.");
-            const login = body.role === "ps" && code ? code : body.login || body.email;
+            const testAccount = ["ps", "ae"].includes(body.role) && body.test_account === true;
+            if (["ps", "ae"].includes(body.role) && !code && !testAccount) throw new Error("Salesperson Code is required for a Product Specialist or Account Executive unless marked as a test account.");
+            const login = ["ps", "ae"].includes(body.role) && code ? code : body.login || body.email;
             if (!login) throw new Error("Enter a login ID or email address.");
-            if (code && body.role !== "ps") throw new Error("Salesperson Code is for Product Specialists only.");
+            if (code && !["ps", "ae"].includes(body.role)) throw new Error("Salesperson Code is for Product Specialists and Account Executives only.");
             if (code && tables.profiles.some(p => p.dealer_id === actor.dealer_id && p.salesperson_code === code)) throw new Error("This Salesperson Code is already assigned to another account in your company.");
             if (tables.profiles.some(p => norm(p.login_id) === norm(login))) throw new Error("Demo login ID already exists.");
             const person = insert("profiles", { dealer_id: actor.dealer_id, role: body.role, full_name: body.full_name,

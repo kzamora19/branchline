@@ -14,6 +14,7 @@ const fragment = (start, end) => {
 test("manual per-PS targets are not allowed to override the equal branch share", () => {
   const block = fragment("  function personalTargetProgress(", "  function psTargetCharts(");
   const ctx = vm.createContext({
+    isSalesStaff: vm.runInNewContext(app.match(/const isSalesStaff = ([^;]+);/)[1]),
     currentProfile: { id: "ps-a", branch_id: "santiago" },
     liveData: {
       psDashboard: { ps_count: 17 },
@@ -34,14 +35,14 @@ test("manual per-PS targets are not allowed to override the equal branch share",
   assert.doesNotMatch(block, /individualGoals|assigned|explicit \?\?/);
 });
 
-test("PS ranking includes active zero-sale members, excludes inactive/test PS, and uses selling-price sales for achievement", () => {
+test("PS and AE ranking includes active zero-sale members, excludes inactive/test PS, and uses selling-price sales for achievement", () => {
   const rank = fragment("  function psRankingRows(", "  function rankFilterSelect(");
   const people = [
     { id: "a", role: "ps", active: true, branch_id: "b", full_name: "A", salesperson_code: "PS01" },
-    { id: "b", role: "ps", active: true, branch_id: "b", full_name: "B", salesperson_code: "PS02" },
+    { id: "b", role: "ae", active: true, branch_id: "b", full_name: "B", salesperson_code: "PS02" },
     { id: "c", role: "ps", active: true, branch_id: "b", full_name: "C" },
-    { id: "inactive", role: "ps", active: false, branch_id: "b", full_name: "D" },
-    { id: "test", role: "ps", active: true, branch_id: "b", full_name: "Test user" },
+    { id: "inactive", role: "ae", active: false, branch_id: "b", full_name: "D" },
+    { id: "test", role: "ae", active: true, branch_id: "b", full_name: "Test user" },
   ];
   const sales = [
     { id: "s1", ps_id: "a", branch_id: "b", sold_on: "2026-11-19", salesperson_code: "" },
@@ -49,6 +50,7 @@ test("PS ranking includes active zero-sale members, excludes inactive/test PS, a
     { id: "s3", ps_id: "a", branch_id: "elsewhere", sold_on: "2026-11-19" },
   ];
   const ctx = vm.createContext({
+    isSalesStaff: vm.runInNewContext(app.match(/const isSalesStaff = ([^;]+);/)[1]),
     liveData: {
       profiles: people, sales,
       targets: [{ branch_id: "b", month: "2026-11-01", amount: 9000000 }],
@@ -82,6 +84,7 @@ test("PS ranking includes active zero-sale members, excludes inactive/test PS, a
 test("manager overview replaces individual-goal editor with read-only equal-share achievements", () => {
   const block = fragment("  function psIndividualTargetPanel()", "  // Local, per-account and per-day snooze.");
   const ctx = vm.createContext({
+    isSalesStaff: vm.runInNewContext(app.match(/const isSalesStaff = ([^;]+);/)[1]),
     currentProfile: { role: "manager" },
     ui: { period: "month", month: "2026-11" },
     liveData: {
