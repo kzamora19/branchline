@@ -23,6 +23,7 @@ on:
     paths:
       - 'apps/persistent/**'
       - 'tests/persistent-shell-browser.mjs'
+      - 'tests/persistent-shell-real-sales.mjs'
       - 'auth-app.js'
       - 'branchline-applications.js'
       - 'index.html'
@@ -63,3 +64,4 @@ jobs:
           node tests/web-release-browser.mjs
           node --check apps/persistent/shell.js
           node tests/persistent-shell-browser.mjs
+          node tests/persistent-shell-real-sales.mjs
