@@ -37,6 +37,16 @@ const assert = require("node:assert/strict");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+2),true,
       "No horizontal overflow on mobile");
     assert.deepEqual(failures,[],"Runtime errors: "+failures.join("; "));
+    // Exercise the production-origin launcher without accessing live services.
+    await page.route("https://kzamora19.github.io/branchline/**", async route => {
+      const target = new URL(route.request().url());
+      const result = await route.fetch({url:"http://127.0.0.1:4173/"+target.pathname.slice("/branchline/".length)+target.search});
+      await route.fulfill({response:result});
+    });
+    await page.route("https://kzamora19.github.io/first-megasaver-ptg/workspace/mobile/**",route=>route.fulfill({contentType:"text/html",body:"Workspace shell fixture"}));
+    await page.goto("https://kzamora19.github.io/branchline/apps/", {waitUntil:"domcontentloaded"});
+    await page.locator("nav.cards [data-app=megapost-studio]").click();
+    await page.waitForURL("https://kzamora19.github.io/first-megasaver-ptg/workspace/mobile/?app=megapost");
     console.log("PASS: Sales navigation omits the duplicate Applications page and preserves shortcuts.");
   } finally {
     await browser.close();
