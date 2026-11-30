@@ -21,6 +21,7 @@
   const notifications=document.getElementById("workspace-notifications");
   const account=document.getElementById("workspace-account");
   const accountControls=document.getElementById("account-controls");
+  const recover=document.getElementById("workspace-recover");
   const menu=document.getElementById("workspace-menu");
   const pending=document.getElementById("workspace-loading");
   let current=null;
@@ -90,7 +91,7 @@
   function menuAction(doc){return doc?.querySelector(".mp-sidebar button[aria-label=\"Toggle sidebar\"],.bl-web-r6 .bl-rail-brand,.ptg-web-r6 .ptg-official-brand-logo,.bl-protected-brand,#connected-menu,#mobile-menu");}
   function sync(){
     const doc=activeDocument();
-    if(!doc){setText(accountName,current?"Account":"Branchline Workspace");setText(accountRole,current?"Sign in within the application":"Select an application");notifications.classList.remove("has-notices");notifications.disabled=true;accountControls.disabled=true;menu.disabled=!current;return;}
+    if(!doc){setText(accountName,current?"Account":"Branchline Workspace");setText(accountRole,current?"Sign in within the application":"Select an application");notifications.classList.remove("has-notices");notifications.disabled=true;accountControls.disabled=true;recover.hidden=true;menu.disabled=!current;return;}
     const selectors=[".bl-r6-account summary",".ptg-r6-account summary","#workspace-account:not([hidden]) summary",".mp-account summary"];
     let identity=selectors.map(s=>doc.querySelector(s)).find(el=>el&&!el.closest("[hidden]")&&el.querySelector("strong")?.textContent.trim());
     let name=identity?.querySelector("strong")?.textContent.trim()||"";
@@ -102,6 +103,9 @@
     // Login pages must not reuse the previous application's account identity.
     setText(accountName,name||"Account");
     setText(accountRole,role||"Sign in within the application");
+    // Recovery is offered only when a known app has no verified identity.
+    // Never silently reload an existing authorized editor or copy a session.
+    recover.hidden=!!name||!["megaframe","flyer","megapost","desk"].includes(current);
     const bell=doc.querySelector("#bl-release-check>.bl-update-bell");
     notifications.classList.toggle("has-notices",!!bell&&(bell.classList.contains("has-notices")||bell.classList.contains("has-update")));
     notifications.disabled=!bell;
@@ -152,6 +156,14 @@
   }
   for(const app of apps){if(!app.tool)document.getElementById("workspace-apps").append(choice(app,true));document.getElementById("workspace-choices").append(choice(app,false));}
   document.getElementById("workspace-desk").addEventListener("click",()=>open("desk"));
+  recover.addEventListener("click",()=>{
+    if(recover.hidden||!current)return;
+    const app=apps.find(a=>a.id===current),frame=frames.get(current);
+    if(!app||!frame||!knownDocument(frame))return;
+    if(!window.confirm("Reopen the selected application for authorization? Unsaved work in that application may be lost."))return;
+    frame.dataset.ready="false";frame.hidden=true;pending.hidden=false;account.open=false;
+    frame.src=new URL(app.path,location.origin).href;
+  });
   document.getElementById("workspace-home").addEventListener("click",()=>open(null));
   menu.addEventListener("click",()=>{const button=menuAction(activeDocument());if(button)button.click();sync();});
   accountControls.addEventListener("click",()=>{
