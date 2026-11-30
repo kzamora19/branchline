@@ -57,10 +57,10 @@ BEGIN
     IF actual_count <> r.expected_count THEN
       RAISE EXCEPTION 'AE migration drift: % expected % PS literals, found %',r.signature,r.expected_count,actual_count;
     END IF;
-    new_def := regexp_replace(old_def, role_pattern || $rx$\s+is\s+distinct\s+from\s+'ps'$rx$, $re$(\1 IS DISTINCT FROM 'ps' AND \1 IS DISTINCT FROM 'ae')$re$, 'gi');
+    new_def := regexp_replace(old_def, role_pattern || $rx$\s+((?:not\s+)?in)\s*\(\s*'ps'\s*,$rx$, $re$\1 \2 ('ps','ae',$re$, 'gi');
+    new_def := regexp_replace(new_def, role_pattern || $rx$\s+is\s+distinct\s+from\s+'ps'$rx$, $re$(\1 IS DISTINCT FROM 'ps' AND \1 IS DISTINCT FROM 'ae')$re$, 'gi');
     new_def := regexp_replace(new_def, role_pattern || $rx$\s*(?:<>|!=)\s*'ps'$rx$, $re$\1 NOT IN ('ps','ae')$re$, 'gi');
     new_def := regexp_replace(new_def, role_pattern || $rx$\s*=\s*'ps'$rx$, $re$\1 IN ('ps','ae')$re$, 'gi');
-    new_def := regexp_replace(new_def, role_pattern || $rx$\s+((?:not\s+)?in)\s*\(\s*'ps'\s*,$rx$, $re$\1 \2 ('ps','ae',$re$, 'gi');
     IF new_def = old_def
        OR (length(new_def) - length(replace(new_def, '''ae''', ''))) / 4 <> r.expected_count THEN
       RAISE EXCEPTION 'AE migration unhandled predicate in %', r.signature;
