@@ -5361,6 +5361,43 @@
     return payload.offers;
   }
 
+  // Retain only a random ticket ID and offer identity, never customer or invoice data.
+  function centralPendingKey(actor,branch){return "branchline-central-pending-v1:"+actor+":"+branch;}
+  function readCentralPending(actor,branch){
+    const raw=localStorage.getItem(centralPendingKey(actor,branch));
+    if(!raw)return null;
+    const item=JSON.parse(raw);
+    const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+    if(!uuid(item.ticket)||!uuid(item.offer)||!["authorization","submission"].includes(item.phase))throw new Error("Pending central ticket record requires administrator review.");
+    return item;
+  }
+  function saveCentralPending(actor,branch,ticket,offer,phase){
+    const current=readCentralPending(actor,branch);
+    if(current&&(current.ticket!==ticket||current.offer!==offer))throw new Error("Resolve the existing central ticket first.");
+    if(current?.phase==="submission")phase="submission";
+    localStorage.setItem(centralPendingKey(actor,branch),JSON.stringify({ticket,offer,phase}));
+  }
+  function clearCentralPending(actor,branch,ticket){
+    const current=readCentralPending(actor,branch);
+    if(current?.ticket===ticket)localStorage.removeItem(centralPendingKey(actor,branch));
+  }
+  async function recoverCentralPending(lookupClient,actor,branch){
+    const item=readCentralPending(actor,branch);
+    if(!item)return "No unresolved central ticket on this device.";
+    const {data,error}=await lookupClient.rpc("central_promotion_recover_ticket",{p_ticket:item.ticket});
+    if(error)throw error;
+    if(client!==lookupClient||currentProfile?.id!==actor||currentProfile?.branch_id!==branch)throw new Error("Account changed; reopen recovery.");
+    if(data?.sale_id){
+      clearCentralPending(actor,branch,item.ticket);
+      return "Sale confirmed: "+data.sale_id+". Check Sales History; do not record it again.";
+    }
+    if(data?.safe_to_discard===true){
+      clearCentralPending(actor,branch,item.ticket);
+      return "Ticket expired without a sale. No invoice was recorded. You may start a new authorized sale.";
+    }
+    return "Ticket "+item.ticket+" is not yet resolved. Do not create another invoice for it. Retry receipt verification, or contact the administrator.";
+  }
+
   // Records a new sale, or corrects an existing one when `sale` is given.
   function openPromotionSaleLookup() {
     if (demoStore || currentProfile?.role !== "ps") throw new Error("Promotion sales require a signed-in product specialist.");
@@ -5371,9 +5408,10 @@
       intro: "Enter the promotion barcode. A manager must review the included products before the offer can be sold.",
       body: `<label class="field"><span>Promotion barcode</span><input name="promotion_barcode" autocomplete="off"></label>
         <button class="button button-outline" type="button" data-find-promotion>Find promotion</button>
-        <p data-promotion-status role="status"></p><div data-promotion-results></div>`,
+        <button class="button button-outline" type="button" data-central-recover>Verify previous central receipt</button><p data-promotion-status role="status"></p><div data-promotion-results></div>`,
       onReady: form => {
         const status = form.querySelector("[data-promotion-status]"), result = form.querySelector("[data-promotion-results]");
+        form.querySelector("[data-central-recover]").addEventListener("click",async()=>{try{status.textContent=await recoverCentralPending(lookupClient,profileId,branchId);}catch(error){status.textContent=friendlyError(error);}});
         form.querySelector("[data-find-promotion]").addEventListener("click", async () => {
           const code = normBarcode(form.elements.promotion_barcode.value);
           matches = []; centralMatches=[]; result.innerHTML = "";
@@ -5516,6 +5554,7 @@
     const centralSale=promotion?.centralOffer===true;
     const centralClient=client,centralActor=currentProfile?.id;
     let centralTicketId="", centralRequest=null, centralSaleAttempted=false;
+    if(centralSale&&readCentralPending(centralActor,saleBranch))throw new Error("An unresolved central ticket exists on this device. Open Find a promotion → Verify previous central receipt before starting another central invoice.");
     const renderLine = line => saleLineRow(line, catalog);
     const promotionGroups = new Map();
     let nextPromotionGroup = 0;
@@ -6061,6 +6100,7 @@
             throw new Error("Central promotion authorization supports today's Manila date only.");
           if(promotion.payment_profile!=="card_straight_tag_this_v1"||String(common.p_payment_mode).trim().toLowerCase()!=="credit card"||!form.querySelector("[name=confirm_central_card_straight]")?.checked)throw new Error("Verify the original Tag This terms and select straight Credit Card. Cash and installment amounts are not supported in this pilot.");
           if(!centralTicketId)centralTicketId=crypto.randomUUID();
+          saveCentralPending(centralActor,saleBranch,centralTicketId,promotion.offer_id,"authorization");
           const args={...common,p_bundles:[{ticket_id:centralTicketId,bundle_total:bundles[0].bundle_total}],p_regular_lines:regularLines};
           const requestFingerprint=JSON.stringify(args);
           if(centralRequest&&centralRequest!==requestFingerprint)
@@ -6081,11 +6121,13 @@
                 await centralRegistryCall(centralClient,"sales-registry-authorize",{branchId:saleBranch,barcode:promotion.barcode,offerId:promotion.offer_id,ticketId:centralTicketId,soldOn:common.p_sold_on,paymentMode:common.p_payment_mode,paymentProfile:"card_straight_tag_this_v1"});
               }
               if(client!==centralClient||currentProfile?.id!==centralActor)throw new Error("Account changed before sale submission.");
+              saveCentralPending(centralActor,saleBranch,centralTicketId,promotion.offer_id,"submission");
               centralRequest=requestFingerprint;centralSaleAttempted=true;
               mustRpc(await centralClient.rpc("save_central_promotion_sales",args));
             }
+            clearCentralPending(centralActor,saleBranch,centralTicketId);
           }catch(error){
-            throw new Error("Central sale not confirmed. Keep this form open and retry the same unchanged invoice. Ticket "+centralTicketId+". "+friendlyError(error));
+            throw new Error("Central sale not confirmed. Retry the same unchanged invoice, or use Verify previous central receipt after reopening. Ticket "+centralTicketId+". "+friendlyError(error));
           }
         } else if (savedPromotions.length) {
           mustRpc(await client.rpc("update_bundle_sale", {

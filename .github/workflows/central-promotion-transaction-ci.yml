@@ -35,6 +35,7 @@ jobs:
             -f supabase/central-promotion-consumer-foundation.sql \
             -f supabase/central-promotion-sale-transaction.sql \
             -f supabase/central-promotion-sale-payment-profile.sql \
+            -f supabase/central-promotion-receipt-recovery.sql \
             -f supabase/tests/central-promotion-transaction.test.sql
       - uses: denoland/setup-deno@v2
         with:

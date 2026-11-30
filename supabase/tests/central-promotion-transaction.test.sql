@@ -89,3 +89,26 @@ begin
  if not exists(select 1 from public.central_promotion_sale_refs where group_id=g) then raise exception 'history lost on invoice correction';end if;
 end;$$;
 select 'central ticket transaction tests passed' as result;
+
+-- Recovery runs under the same branch and ticket lock as recording.
+update public.central_promotion_sale_tickets set expires_at=now()-interval '1 second' where id='00000000-0000-0000-0000-000000000042';
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000022',false);
+set role authenticated;
+do $recovery$
+declare r jsonb;
+begin
+ r:=public.central_promotion_recover_ticket('00000000-0000-0000-0000-000000000041');
+ if r->>'sale_id' is null or (r->>'safe_to_discard')::boolean is distinct from false then raise exception 'Consumed ticket receipt lost';end if;
+ r:=public.central_promotion_recover_ticket('00000000-0000-0000-0000-000000000042');
+ if (r->>'safe_to_discard')::boolean is distinct from true or r->>'sale_id' is not null then raise exception 'Expired unused ticket recovery failed';end if;
+ r:=public.central_promotion_recover_ticket('00000000-0000-0000-0000-000000000099');
+ if (r->>'safe_to_discard')::boolean is distinct from false then raise exception 'Missing ticket incorrectly declared safe';end if;
+end;$recovery$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000023',false);
+set role authenticated;
+do $recovery$
+begin
+ if (public.central_promotion_recover_ticket('00000000-0000-0000-0000-000000000041')->>'found')::boolean is distinct from false then raise exception 'Foreign receipt exposed';end if;
+end;$recovery$;
+reset role;
