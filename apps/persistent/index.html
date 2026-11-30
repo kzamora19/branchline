@@ -16,10 +16,11 @@
   <button id="workspace-notifications" type="button" aria-label="Active application notifications" title="Active application notifications"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-9 12a2 2 0 0 0 6 0"/></svg></button>
   <details id="workspace-account">
     <summary><strong id="account-name">Branchline Workspace</strong><small id="account-role">Select an application</small></summary>
-    <div class="account-dropdown"><button type="button" id="account-controls">Open active app account controls</button><p id="account-status" role="status"></p></div>
+    <div class="account-dropdown"><button type="button" id="account-controls" disabled>No signed-in account</button><button type="button" id="workspace-desk">Open Data Desk</button><p id="account-status" role="status"></p></div>
   </details>
 </header>
 <main id="workspace-content">
+  <p id="workspace-loading" role="status" hidden>Opening application…</p>
   <section id="workspace-welcome"><h1>Branchline Workspace</h1><p>Choose an application. Open applications remain in their own content windows when you switch.</p><p class="preview-note">Integration preview — use test accounts and save important work before leaving this page.</p><nav id="workspace-choices" aria-label="Choose an application"></nav><a href="../">Return to the current Workspace</a></section>
 </main>
 <script src="./shell.js" defer></script>
