@@ -65,18 +65,18 @@
     const { tables: t, actor, branchIds, uid, now, today } = env;
     const ids = branchIds();
     const requireBranch = branch => {
-      if (actor.role === "ps" || !ids.includes(branch)) throw new Error("Inventory changes require authorized branch access.");
+      if (["ps", "ae"].includes(actor.role) || !ids.includes(branch)) throw new Error("Inventory changes require authorized branch access.");
     };
     const stockFor = (branch, barcode) => t.inventory_stock.find(row => row.branch_id === branch && row.barcode === barcode);
     const unitFor = (branch, barcode, serial) => t.inventory_serials.find(row => row.branch_id === branch && row.barcode === barcode && serialKey(row.serial) === serialKey(serial));
     const event = (branch, kind, barcode, quantity, note) => t.inventory_events.push({ id: uid(), branch_id: branch, actor_id: actor.id, kind, barcode, quantity, note, created_at: now() });
     if (name === "inventory_catalog") return t.products.filter(item => item.active && ids.includes(item.branch_id)).map(item => ({
       branch_id: item.branch_id, barcode: item.barcode, model_description: item.model_description, brand: item.brand,
-      category: item.category, sub_category: item.sub_category, missing_srp: !roles.includes(actor.role) && actor.role !== "ps" && item.srp == null,
+      category: item.category, sub_category: item.sub_category, missing_srp: !roles.includes(actor.role) && !["ps", "ae"].includes(actor.role) && item.srp == null,
     }));
     if (name === "inventory_sales_serials") return t.inventory_serials.filter(unit => ids.includes(unit.branch_id) && saleSerialEligible(t, unit));
     if (name === "inventory_destinations") {
-      if (actor.role === "ps") return [];
+      if (["ps", "ae"].includes(actor.role)) return [];
       return t.branches.map(branch => ({ id: branch.id, name: branch.name }));
     }
     if (name === "claim_inventory_reminder") {
