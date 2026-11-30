@@ -8400,6 +8400,7 @@
       intro: `${roleLabels[role] || role}. Use Transfer to change district or branch.`,
       submitLabel: "Update",
       body: `${fieldHTML("Full name", "name", `<input name="name" required autocomplete="off" value="${escapeHTML(person.full_name)}">`)}
+        ${isPs ? fieldHTML("Role", "sales_staff_role", selectHTML("sales_staff_role", [["ps", "Product Specialist (PS)"], ["ae", "Account Executive (AE)"]], role)) : ""}
         ${`${fieldHTML("Login ID (username, mobile number or email)", "login", `<input name="login" autocomplete="off" value="${escapeHTML(person.login_id || "")}" placeholder="${person.login_id ? "" : "Email on file; enter a new login ID to change"}">`)}
         ${fieldHTML("Contact email (for invites)", "contact", `<input name="contact" type="email" autocomplete="off" value="${escapeHTML(person.email || "")}">`)}`}
         ${isPs ? fieldHTML("Brand", "brand", `<input name="brand" required list="edit-brands" autocomplete="off" placeholder="e.g. Lg, Lg - Aircon, or Midea / Toshiba" value="${escapeHTML(person.assigned_brand || "")}"><datalist id="edit-brands">${knownBrands().map(brand => `<option value="${escapeHTML(brand)}"></option>`).join("")}</datalist>`) : ""}
@@ -8409,7 +8410,7 @@
         mustRpc(await client.rpc(isPs ? "admin_update_profile_with_sales_code" : "admin_update_profile", {
           p_user_id: person.id,
           p_full_name: uppercaseEntry(form.elements.name.value),
-          p_role: role,
+          p_role: isPs ? form.elements.sales_staff_role.value : role,
           p_district_id: person.district_id,
           p_branch_id: isPs ? person.branch_id : null,
           p_assigned_brand: isPs ? uppercaseEntry(form.elements.brand.value) : null,
