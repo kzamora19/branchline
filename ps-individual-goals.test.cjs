@@ -35,14 +35,14 @@ test("manual per-PS targets are not allowed to override the equal branch share",
   assert.doesNotMatch(block, /individualGoals|assigned|explicit \?\?/);
 });
 
-test("PS ranking includes active zero-sale members, excludes inactive/test PS, and uses selling-price sales for achievement", () => {
+test("PS and AE ranking includes active zero-sale members, excludes inactive/test PS, and uses selling-price sales for achievement", () => {
   const rank = fragment("  function psRankingRows(", "  function rankFilterSelect(");
   const people = [
     { id: "a", role: "ps", active: true, branch_id: "b", full_name: "A", salesperson_code: "PS01" },
-    { id: "b", role: "ps", active: true, branch_id: "b", full_name: "B", salesperson_code: "PS02" },
+    { id: "b", role: "ae", active: true, branch_id: "b", full_name: "B", salesperson_code: "PS02" },
     { id: "c", role: "ps", active: true, branch_id: "b", full_name: "C" },
-    { id: "inactive", role: "ps", active: false, branch_id: "b", full_name: "D" },
-    { id: "test", role: "ps", active: true, branch_id: "b", full_name: "Test user" },
+    { id: "inactive", role: "ae", active: false, branch_id: "b", full_name: "D" },
+    { id: "test", role: "ae", active: true, branch_id: "b", full_name: "Test user" },
   ];
   const sales = [
     { id: "s1", ps_id: "a", branch_id: "b", sold_on: "2026-11-19", salesperson_code: "" },
