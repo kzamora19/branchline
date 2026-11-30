@@ -69,7 +69,7 @@
     const doc=activeDocument();
     if(!doc){setText(accountName,current?"Account":"Branchline Workspace");setText(accountRole,current?"Sign in within the application":"Select an application");notifications.classList.remove("has-notices");return;}
     const selectors=[".bl-r6-account summary",".ptg-r6-account summary","#workspace-account:not([hidden]) summary",".mp-account summary"];
-    let identity=selectors.map(s=>doc.querySelector(s)).find(el=>el&&el.querySelector("strong")?.textContent.trim());
+    let identity=selectors.map(s=>doc.querySelector(s)).find(el=>el&&!el.closest("[hidden]")&&el.querySelector("strong")?.textContent.trim());
     let name=identity?.querySelector("strong")?.textContent.trim()||"";
     let role=identity?.querySelector("small")?.textContent.trim()||"";
     if(!name&&doc.querySelector("#connected-shell:not([hidden])")){
@@ -132,6 +132,5 @@
   });
   // Only update the text and badge, never recreate the header or active frame.
   window.setInterval(sync,350);
-  window.addEventListener("pagehide",()=>{});
   open(null);
 })();
