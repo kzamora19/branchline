@@ -68,13 +68,14 @@
     // Only existing application switch links, never customer/project links or auth actions.
     doc.addEventListener("click",event=>{
       if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
-      const link=event.target.closest?.(".bl-rail-link,.bl-drawer-link,.ptg-official-app-choice,.bl-protected-app-link,.mp-header-apps a,.bl-r6-branchline-wordart,.mp-brand-home,.mp-wordmark");
+      const link=event.target.closest?.(".bl-rail-link,.bl-drawer-link,.ptg-official-app-choice,.bl-protected-app-link,.bl-protected-app-list-link,.ptg-universal-drawer-link,.mp-header-apps a,.bl-r6-branchline-wordart,.mp-brand-home,.mp-wordmark");
       if(!link||!link.href)return;
       const target=new URL(link.href,location.origin);
       if(target.origin!==location.origin||target.hash||target.username||target.password)return;
       if(target.pathname==="/branchline/apps/"){event.preventDefault();open(null);return;}
       const found=apps.find(a=>{const u=new URL(a.path,location.origin);return u.pathname===target.pathname&&u.search===target.search;});
-      if(found){event.preventDefault();open(found.id);}
+      const ptgShortcut=target.pathname==="/first-megasaver-ptg/products/"&&target.search==="";
+      if(found||ptgShortcut){event.preventDefault();event.stopImmediatePropagation();open(found?.id||"ptg");}
     },true);
   }
   function setText(node,text){if(node.textContent!==text)node.textContent=text;}
@@ -109,6 +110,18 @@
     const toggle=menuAction(doc);menu.disabled=!toggle;
     if(toggle?.hasAttribute("aria-expanded"))menu.setAttribute("aria-expanded",toggle.getAttribute("aria-expanded"));else menu.removeAttribute("aria-expanded");
   }
+  // Do not retain protected app documents after a PTG session is revoked.
+  // This event observes only the session marker change, not its content.
+  window.addEventListener("storage",event=>{
+    if(event.key!=="ptg_app_session_id"||!event.oldValue||event.oldValue===event.newValue)return;
+    const active=current;
+    for(const [id,frame] of frames){
+      if(id==="sales")continue;
+      frame.remove();frames.delete(id);
+    }
+    if(active&&active!=="sales")open(null);
+    else sync();
+  });
   function open(id){
     if(id!==null&&!apps.some(a=>a.id===id))return;
     if(id===current&&id!==null){account.open=false;sync();return;}
@@ -158,5 +171,6 @@
   });
   // Only update the text and badge, never recreate the header or active frame.
   window.setInterval(sync,350);
-  open(null);
+  const requested=new URLSearchParams(location.search).get("app");
+  open(apps.some(app=>app.id===requested)?requested:null);
 })();
