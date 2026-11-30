@@ -33,8 +33,10 @@
     inventory: "Inventory",
     settings: "Settings",
   };
+  const salesStaffPages = Object.freeze(["overview", "sales", "analytics", "inventory", "settings"]);
   const rolePages = {
-    ps: ["overview", "sales", "analytics", "inventory", "settings"],
+    ps: salesStaffPages,
+    ae: salesStaffPages,
     manager: ["overview", "sales", "analytics", "targets", "products", "customers", "inventory", "settings"],
     district_manager: ["overview", "sales", "analytics", "targets", "products", "customers", "inventory", "settings"],
     admin: ["overview", "sales", "analytics", "targets", "products", "customers", "users", "inventory", "settings"],
@@ -593,7 +595,7 @@
         isPsUser ? Promise.resolve({ data: [], error: null }) : fetchAll("branch_daily_history", "branch_id,day,sales,transactions,walkins,remarks,payment_breakdown", [["day", false], ["branch_id", true]]),
                 fetchAll("sale_serials", "sale_id,barcode,position,serial", [["sale_id", true], ["position", true]]),
         demoStore ? Promise.resolve({ data: [], error: null }) : fetchAll("sales_return_lines", "return_line_id,serials", [["return_line_id", true]]),
-        !demoStore && rolePages[profile.role].includes("customers") ? loadCustomerMasterAliases(client) : null,
+        !demoStore && (rolePages[profile.role] || []).includes("customers") ? loadCustomerMasterAliases(client) : null,
       ];
       let completed = 0;
       const [branches, districts, targets, individualGoals, sales, products, profiles, brandTargets, saleLines, managerLinks, brandSales, paymentModes, psDashboard, holidays, psWalkins, branchWalkins, pushMessages, pushSchedules, paymentTargets, importBatches, dailyHistory, saleSerials, returnLines, customerMaster] = await Promise.all(

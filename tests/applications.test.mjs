@@ -44,11 +44,15 @@ test("external apps open verified HTTPS domains without credentials or OAuth sta
 });
 
 test("Sales Tracker roles use their own navigation without an Applications page", () => {
-  for (const role of ["ps","manager","district_manager","admin","inventory_controller","stock_custodian"]) {
-    const match = authSource.match(new RegExp("^\\s+" + role + ": \\[([^\\n]+)\\]", "m"));
-    assert.ok(match, "Role entry: " + role);
-    assert.ok(!match[1].includes('"apps"'), "Duplicate app page omitted for " + role);
+  const a = authSource.indexOf("  const salesStaffPages =");
+  const b = authSource.indexOf("  const PAGE_SIZE =", a);
+  assert.ok(a >= 0 && b > a, "Navigation configuration exists");
+  const pages = new Function(authSource.slice(a,b) + "\nreturn rolePages;")();
+  for (const role of ["ps","ae","manager","district_manager","admin","inventory_controller","stock_custodian"]) {
+    assert.ok(Array.isArray(pages[role]), "Role entry: " + role);
+    assert.ok(!pages[role].includes("apps"), "Duplicate app page omitted for " + role);
   }
+  assert.deepEqual(pages.ae, pages.ps, "AE has exactly PS navigation");
   assert.doesNotMatch(authSource, /renderApplicationsPage/);
 });
 
