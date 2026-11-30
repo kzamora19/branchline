@@ -11,19 +11,19 @@ reset role;
 -- create a review, even by calling the RPC outside the interface.
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000022',false);
 set role authenticated;
-do $declare denied boolean:=false;begin
+do $$declare denied boolean:=false;begin
  begin perform public.central_promotion_review_match('00000000-0000-0000-0000-000000000031','00000000-0000-0000-0000-000000000011',repeat('a',64),'[{"id":"paid","barcode":"00000528","quantity":1,"free":false}]','Unauthorized review');exception when others then denied:=true;end;
  if not denied then raise exception 'PS could create manager review';end if;
-end;$;
+end;$$;
 reset role;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000021',false);
 set role authenticated;
-do $declare denied boolean:=false;begin
+do $$declare denied boolean:=false;begin
  begin perform public.central_promotion_review_match('00000000-0000-0000-0000-000000000031','00000000-0000-0000-0000-000000000012',repeat('a',64),'[{"id":"paid","barcode":"00000528","quantity":1,"free":false}]','Foreign branch');exception when others then denied:=true;end;
  if not denied then raise exception 'Manager could review foreign branch';end if;
-end;$;
+end;$$;
 reset role;
-do $
+do $$
 begin
  if (select count(*) from public.central_promotion_branch_matches)<>1 then raise exception 'reviewed match missing';end if;
  if (select count(*) from public.reviewed_promotions)<>0 then raise exception 'branch-wide price copied';end if;
