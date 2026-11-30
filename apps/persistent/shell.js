@@ -81,7 +81,7 @@
   function accountAction(doc){
     const sales=doc.querySelector("#connected-shell:not([hidden]) #sign-out");
     if(sales)return {label:sales.textContent.trim()||"Sign out of Sales Tracker",button:sales};
-    const ptg=doc.querySelector(".ptg-r6-account button.secondary-button,.mp-account button.secondary-button");
+    const ptg=[...doc.querySelectorAll(".ptg-r6-account button.secondary-button,.mp-account button.secondary-button")].find(button=>!button.closest("[hidden]"));
     if(ptg)return {label:ptg.textContent.trim()||"Sign out of PTG",button:ptg};
     if(doc.querySelector("#workspace-account:not([hidden]) summary"))return {label:"Manage PTG account",gateway:true};
     return null;
@@ -111,6 +111,7 @@
   }
   function open(id){
     if(id!==null&&!apps.some(a=>a.id===id))return;
+    if(id===current&&id!==null){account.open=false;sync();return;}
     account.open=false;setText(accountStatus,"");
     current=id;
     if(id&&!frames.has(id)){
