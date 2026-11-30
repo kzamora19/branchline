@@ -257,6 +257,13 @@
           category: product.category, sub_category: product.sub_category, srp: product.srp });
       }
     }
+    // Add a fictional AE only to browser-local demo data; no live accounts are affected.
+    if (!tables.profiles.some(p => p.role === "ae")) {
+      const source = tables.profiles.find(p => p.role === "ps" && p.active);
+      if (source) tables.profiles.push({ id: "demo-ae", dealer_id: source.dealer_id, full_name: "Test Account Executive",
+        role: "ae", branch_id: source.branch_id, district_id: source.district_id, assigned_brand: source.assigned_brand,
+        active: true, login_id: "test_ae", email: "demo-ae@example.invalid", test_account: true });
+    }
     Inventory.initialize(tables, today, uid);
     tables.sale_delivery_guaranties ||= [];
     tables.manual_sale_serial_entries ||= [];
