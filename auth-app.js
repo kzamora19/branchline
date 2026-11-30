@@ -4431,14 +4431,14 @@
   }
 
   function openCentralMatchReview(){
-    if(demoStore||config?.centralPromotionSales!==true||!["manager","district_manager","admin"].includes(currentProfile?.role))throw new Error("Authorized manager review required.");
+    if(demoStore||config?.centralPromotionManagerReview!==true||!["manager","district_manager","admin"].includes(currentProfile?.role))throw new Error("Authorized manager review required.");
     const reviewClient=client,actor=currentProfile.id;
     let offers=[],lookupBranch="",lookupCode="";
     const branches=liveData.branches;
-    const isCurrent=()=>client===reviewClient&&currentProfile?.id===actor&&["manager","district_manager","admin"].includes(currentProfile.role);
+    const isCurrent=()=>config?.centralPromotionManagerReview===true&&client===reviewClient&&currentProfile?.id===actor&&["manager","district_manager","admin"].includes(currentProfile.role);
     openModal({
       title:"Review central promotion catalog match",wide:true,submitLabel:"Save branch match",
-      intro:"Review the original source PDF before assigning paid and free items. Prices remain in the central registry. Only active, unambiguous offers are available in this pilot.",
+      intro:"Prepare the branch catalog match from the original source PDF. This is catalog review only; saving a match does not approve payment terms or activate central sales. Prices remain centralized. Only active, unambiguous offers can be selected.",
       body: '<label class="field"><span>Branch</span><select name="branch" required><option value="">Choose branch</option>'+
         branches.map(b=>'<option value="'+escapeHTML(b.id)+'">'+escapeHTML(b.name)+'</option>').join("")+'</select></label>'+
         '<label class="field"><span>Exact promotion barcode</span><input name="barcode" autocomplete="off" required maxlength="80"></label>'+
@@ -4493,10 +4493,11 @@
           return {id:"component-"+(i+1),barcode,quantity:Number(qty),free:type.toLowerCase()==="free"};
         });
         if(!parts.length||parts.length>100||!parts.some(p=>!p.free))throw new Error("Provide 1–100 reviewed components with at least one paid item.");
-        const fresh=await readCentralPromotionCandidates(reviewClient,lookupBranch,lookupCode);
-        if(!isCurrent()||!fresh.some(o=>o.offer_id===item.offer_id&&o.source_digest===item.source_digest&&!o.price_conflict&&o.tag_price===item.tag_price&&o.restrictions===item.restrictions))throw new Error("The central source changed. Review again.");
-        mustRpc(await reviewClient.rpc("central_promotion_review_match",{p_offer:item.offer_id,p_branch:lookupBranch,p_digest:item.source_digest,p_components:parts,p_note:form.elements.note.value.trim()}));
-        return "<p role='status'>Branch catalog match saved. Source price remains centralized.</p>";
+        const selectedBranch=lookupBranch,selectedCode=lookupCode,selectedNote=form.elements.note.value.trim();
+        const fresh=await readCentralPromotionCandidates(reviewClient,selectedBranch,selectedCode);
+        if(!isCurrent()||!form.isConnected||lookupBranch!==selectedBranch||lookupCode!==selectedCode||offers[Number(form.elements.offer.value)]!==item||!form.elements.confirm_source.checked||!fresh.some(o=>o.offer_id===item.offer_id&&o.source_digest===item.source_digest&&!o.price_conflict&&o.tag_price===item.tag_price&&o.restrictions===item.restrictions))throw new Error("The central source changed. Review again.");
+        mustRpc(await reviewClient.rpc("central_promotion_review_match",{p_offer:item.offer_id,p_branch:selectedBranch,p_digest:item.source_digest,p_components:parts,p_note:selectedNote}));
+        return "<p role='status'>Branch catalog match saved. Source price remains centralized. This does not authorize a sale.</p>";
       }
     });
   }
@@ -4505,7 +4506,7 @@
     if (demoStore || !["manager", "district_manager", "admin"].includes(currentProfile?.role)) {
       throw new Error("Promotion review requires a signed-in manager, district manager or administrator.");
     }
-    if(!legacy&&config?.centralPromotionSales===true){
+    if(!legacy&&config?.centralPromotionManagerReview===true){
       openModal({title:"Promotion review",readOnly:true,body:'<button type="button" class="button button-outline" data-central-review>Review central promotion</button> <button type="button" class="button button-outline" data-legacy-review>Legacy promotion review</button>',
         onReady:form=>{form.querySelector("[data-central-review]").onclick=()=>{closeModal();openCentralMatchReview();};form.querySelector("[data-legacy-review]").onclick=()=>{closeModal();void openPromotionReviewModal(true);};}});
       return;
