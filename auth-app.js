@@ -5404,7 +5404,7 @@
                   if(client!==lookupClient||currentProfile?.id!==profileId||!result.contains(preview))return;
                   centralMatches=central.flatMap(item=>{
                     const match=reviewed.find(m=>m.central_offer_id===item.offer_id&&m.source_digest===item.source_digest);
-                    return match&&!item.price_conflict&&Number(item.tag_price)>0?[{...item,id:item.offer_id,components:match.components,source_name:item.source_file,centralOffer:true,savedTotal:item.tag_price}]:[];
+                    return match&&!item.price_conflict&&Number(item.tag_price)>0&&item.payment_profile==="card_straight_tag_this_v1"?[{...item,id:item.offer_id,components:match.components,source_name:item.source_file,centralOffer:true,savedTotal:item.tag_price}]:[];
                   });
                 }
                 preview.innerHTML="<h3>Central promotions</h3>"+(central?.length?central.map(item=>{
@@ -5412,7 +5412,7 @@
                   return '<p>'+escapeHTML(String(item.description||"Promotion"))+' · '+escapeHTML(item.tag_price==null?"Tag price not available":formatMoney(item.tag_price))+
                   ' · '+escapeHTML(String(item.valid_from||"")+" to "+String(item.valid_to||""))+
                   ' · '+escapeHTML(String(item.source_file||"")+", page "+String(item.source_page||""))+
-                  (item.price_conflict?" · Competing offers: review required":index<0?" · Review only / branch match required":"")+'</p>'+
+                  (item.price_conflict?" · Competing offers: review required":index<0?(item.payment_profile==="card_straight_tag_this_v1"?" · Review only / branch match required":" · Payment terms require review"):" · Straight credit card / Tag This only")+'</p>'+
                   (index>=0?'<button type="button" class="button button-outline" data-use-central-promotion="'+index+'">Use verified central promotion</button>':"");
                 }).join(""):"<p>No central offer for this exact barcode and authorized branch.</p>");
               } catch {
@@ -5524,7 +5524,7 @@
       <span>${item.tag_price == null ? "Enter the amount charged." : `Memo offer ${escapeHTML(formatMoney(item.tag_price))}`}</span>
       <input name="bundle_price" aria-label="Bundle selling price (PHP)" placeholder="Enter bundle selling price (PHP)" type="number" min="0" step="0.01" value="${escapeHTML(item.savedTotal ?? "")}" ${item.centralOffer?"readonly":""} required>
       ${!item.savedGroupId && (!item.valid_from || !item.valid_to || item.price_conflict) ? '<label class="check-row"><input type="checkbox" name="confirm_promotion_warning" required> I checked the incomplete dates or conflicting prices against the source.</label>' : ""}
-      ${item.centralOffer?'<p>Central price is fixed for this pilot. Record a new invoice only.</p>':'<button type="button" class="button button-outline button-small" data-remove-promotion>Remove bundle</button>'}</div>`;
+      ${item.centralOffer?'<p>Central price is fixed for this pilot. New invoices; straight credit card only, no installment.</p><label class="check-row"><input type="checkbox" name="confirm_central_card_straight" required> I verified the printed Tag This amount and confirm this is a straight credit-card transaction, not cash or installment.</label>':'<button type="button" class="button button-outline button-small" data-remove-promotion>Remove bundle</button>'}</div>`;
     let lines = sale ? linesForSale(sale.id) : [{}];
     if (promotion) {
       promotionGroups.set(++nextPromotionGroup, promotion);
@@ -6059,6 +6059,7 @@
             throw new Error("This pilot requires one verified central bundle per new invoice. Other regular products may be included.");
           if(common.p_sold_on!==new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()))
             throw new Error("Central promotion authorization supports today's Manila date only.");
+          if(promotion.payment_profile!=="card_straight_tag_this_v1"||String(common.p_payment_mode).trim().toLowerCase()!=="credit card"||!form.querySelector("[name=confirm_central_card_straight]")?.checked)throw new Error("Verify the original Tag This terms and select straight Credit Card. Cash and installment amounts are not supported in this pilot.");
           if(!centralTicketId)centralTicketId=crypto.randomUUID();
           const args={...common,p_bundles:[{ticket_id:centralTicketId,bundle_total:bundles[0].bundle_total}],p_regular_lines:regularLines};
           const requestFingerprint=JSON.stringify(args);
@@ -6077,7 +6078,7 @@
             }else{
               if(prior?.expired)throw new Error("Authorization expired without a confirmed sale. Reconcile ticket "+centralTicketId+" before reopening.");
               if(!prior?.found){
-                await centralRegistryCall(centralClient,"sales-registry-authorize",{branchId:saleBranch,barcode:promotion.barcode,offerId:promotion.offer_id,ticketId:centralTicketId,soldOn:common.p_sold_on});
+                await centralRegistryCall(centralClient,"sales-registry-authorize",{branchId:saleBranch,barcode:promotion.barcode,offerId:promotion.offer_id,ticketId:centralTicketId,soldOn:common.p_sold_on,paymentMode:common.p_payment_mode,paymentProfile:"card_straight_tag_this_v1"});
               }
               if(client!==centralClient||currentProfile?.id!==centralActor)throw new Error("Account changed before sale submission.");
               centralRequest=requestFingerprint;centralSaleAttempted=true;
