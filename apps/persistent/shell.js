@@ -50,7 +50,7 @@
     "html.bl-persistent-embedded body.bl-protected-shell>header,html.bl-persistent-embedded .mp-header{display:none!important}",
     "html.bl-persistent-embedded .bl-mobile-brand,html.bl-persistent-embedded .ptg-official-mobile-logo{display:none!important}",
     "html.bl-persistent-embedded .bl-protected-app-open .bl-protected-app-overlay{display:none!important}",
-    "html.bl-persistent-embedded .mp-shell{grid-template-rows:0 minmax(0,1fr)!important;--mp-header-height:0px!important}",
+    "html.bl-persistent-embedded .mp-shell{grid-template-rows:minmax(0,1fr)!important;--mp-header-height:0px!important}",
     "html.bl-persistent-embedded #bl-release-check>.bl-update-bell{display:none!important}",
     "html.bl-persistent-embedded #bl-update-dropdown{position:fixed!important;top:8px!important;right:8px!important;left:auto!important}"
   ].join("\n");
