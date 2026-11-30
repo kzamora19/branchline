@@ -32,7 +32,7 @@ end;$$;
 create function public.test_authorization(p_ticket uuid) returns jsonb language sql as $$
  select jsonb_build_object('ticket_id',p_ticket,'actor_id','00000000-0000-0000-0000-000000000022','branch_code','STG',
  'sold_on',(now() at time zone 'Asia/Manila')::date,'expires_at',now()+interval '100 seconds','source_digest',repeat('a',64),
- 'candidate',jsonb_build_object('offer_id','00000000-0000-0000-0000-000000000031','memo_id','00000000-0000-0000-0000-000000000032','barcode','00000528','description','Synthetic bundle','valid_from',(now() at time zone 'Asia/Manila')::date,'valid_to',(now() at time zone 'Asia/Manila')::date+1,'tag_price',199.95,'memo_srp',249.95,'source_file','TEST.pdf','source_page',1,'source_excerpt','Private source cash 179.95','cash_price',179.95,'price_conflict',false))
+ 'candidate',jsonb_build_object('offer_id','00000000-0000-0000-0000-000000000031','memo_id','00000000-0000-0000-0000-000000000032','barcode','00000528','description','Synthetic bundle','valid_from',(now() at time zone 'Asia/Manila')::date,'valid_to',(now() at time zone 'Asia/Manila')::date+1,'tag_price',199.95,'memo_srp',249.95,'source_file','TEST.pdf','source_page',1,'source_excerpt','Private source cash 179.95','cash_price',179.95,'price_conflict',false,'payment_mode','Credit Card','payment_profile','card_straight_tag_this_v1'))
 $$;
 set role service_role;
 select public.central_promotion_install_ticket('00000000-0000-0000-0000-000000000011',public.test_authorization('00000000-0000-0000-0000-000000000041'));
@@ -44,7 +44,7 @@ do $$
 declare rejected boolean:=false;
 begin
  if (public.central_promotion_ticket_status('00000000-0000-0000-0000-000000000041')->>'found')::boolean then raise exception 'foreign ticket readable';end if;
- begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','TEST','BAD',(now() at time zone 'Asia/Manila')::date,'[]','CASH','TEST','TEST','[]','pickup',null);exception when others then rejected:=true;end;
+ begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','TEST','BAD',(now() at time zone 'Asia/Manila')::date,'[]','Credit Card','TEST','TEST','[]','pickup',null);exception when others then rejected:=true;end;
  if not rejected then raise exception 'wrong actor used ticket';end if;
 end;$$;
 reset role;
@@ -53,16 +53,19 @@ set role authenticated;
 do $$
 declare s uuid; retry uuid; rejected boolean:=false; blocked boolean:=false; d date:=(now() at time zone 'Asia/Manila')::date;
 begin
- s:=public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','Synthetic Customer','INVOICE-1',d,'[]','CASH','Synthetic City','Synthetic Barangay','[{"barcode":"00000528","serial":"SYNTHETIC-SERIAL-A"}]','delivery',25.50);
- retry:=public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','Synthetic Customer','INVOICE-1',d,'[]','CASH','Synthetic City','Synthetic Barangay','[{"barcode":"00000528","serial":"SYNTHETIC-SERIAL-A"}]','delivery',25.50);
+ s:=public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','Synthetic Customer','INVOICE-1',d,'[]','Credit Card','Synthetic City','Synthetic Barangay','[{"barcode":"00000528","serial":"SYNTHETIC-SERIAL-A"}]','delivery',25.50);
+ retry:=public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','Synthetic Customer','INVOICE-1',d,'[]','Credit Card','Synthetic City','Synthetic Barangay','[{"barcode":"00000528","serial":"SYNTHETIC-SERIAL-A"}]','delivery',25.50);
  if s is null or s is distinct from retry then raise exception 'idempotent retry failed';end if;
  if (public.central_promotion_ticket_status('00000000-0000-0000-0000-000000000041')->>'sale_id')::uuid is distinct from s then raise exception 'receipt mismatch';end if;
- begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','TEST','CHANGED',d,'[]','CASH','TEST','TEST','[]','pickup',null);exception when others then rejected:=true;end;
+ begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000041","bundle_total":199.95}]','TEST','CHANGED',d,'[]','Credit Card','TEST','TEST','[]','pickup',null);exception when others then rejected:=true;end;
  if not rejected then raise exception 'used ticket replayed for changed invoice';end if;
- begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000042","bundle_total":199.94}]','TEST','PRICE-CHANGE',d,'[]','CASH','TEST','TEST','[]','pickup',null);exception when others then blocked:=true;end;
+ begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000042","bundle_total":199.94}]','TEST','PRICE-CHANGE',d,'[]','Credit Card','TEST','TEST','[]','pickup',null);exception when others then blocked:=true;end;
  if not blocked then raise exception 'price mismatch accepted';end if;
  blocked:=false;
- begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000042","bundle_total":199.95}]','Synthetic Customer','FORCE-ROLLBACK',d,'[]','CASH','Synthetic City','Synthetic Barangay','[]','pickup',null);exception when others then blocked:=true;end;
+ begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000042","bundle_total":199.95}]','Synthetic Customer','CASH-MISMATCH',d,'[]','CASH','Synthetic City','Synthetic Barangay','[{"barcode":"00000528","serial":"SYNTHETIC-SERIAL-B"}]','pickup',null);exception when others then if SQLERRM not like '%straight credit card%' then raise;end if;blocked:=true;end;
+ if not blocked then raise exception 'Cash used a straight-card ticket';end if;
+ blocked:=false;
+ begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000042","bundle_total":199.95}]','Synthetic Customer','FORCE-ROLLBACK',d,'[]','Credit Card','Synthetic City','Synthetic Barangay','[]','pickup',null);exception when others then blocked:=true;end;
  if not blocked then raise exception 'test writer failure not propagated';end if;
 end;$$;
 reset role;
@@ -72,6 +75,7 @@ begin
  if (select count(*) from public.inventory_stock where quantity=1)<>2 or (select count(*) from public.inventory_sale_allocations)<>2 then raise exception 'Stock was not deducted exactly once for both products';end if;
  if (select status from public.inventory_serials where serial='SYNTHETIC-SERIAL-A') is distinct from 'sold' or (select status from public.inventory_serials where serial='SYNTHETIC-SERIAL-B') is distinct from 'available' then raise exception 'Serial allocation or rollback incorrect';end if;
  if (select count(*) from public.sale_serials)<>1 or (select amount from public.sale_delivery_guaranties) is distinct from 25.50::numeric or (select fulfillment_method from public.sales) is distinct from 'delivery' then raise exception 'Actual delivery or serial receipt incorrect';end if;
+ if (select source_snapshot->>'payment_profile' from public.central_promotion_sale_refs) is distinct from 'card_straight_tag_this_v1' then raise exception 'Payment profile not retained in sale history';end if;
  if (select count(*) from public.sale_lines)<>2 or (select count(*) from public.sale_promotion_lines)<>2 then raise exception 'actual bundle allocator did not link both products';end if;
  if (select sum(selling_price*quantity) from public.sale_lines) is distinct from 199.95::numeric then raise exception 'bundle allocation did not preserve exact centavos';end if;
  if not exists(select 1 from public.sale_promotion_lines p join public.sale_lines l on l.id=p.line_id where p.free and l.barcode='00000529' and l.selling_price=0) then raise exception 'freebie price was not zero';end if;

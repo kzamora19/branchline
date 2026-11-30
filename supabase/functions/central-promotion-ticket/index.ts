@@ -26,7 +26,7 @@ Deno.serve(async(req)=>{
   const {data:user,error:userError}=await sales.auth.getUser(auth.slice(7));
   if(userError||!user.user)return reply(origin,401,{ok:false,message:"Invalid sales session"});
   const body=await req.json();
-  if(body.action!=="sales-registry-authorize"||!uuid(body.branchId)||!uuid(body.ticketId)||!uuid(body.offerId)||typeof body.barcode!=="string"||!body.barcode.trim()||body.barcode.length>80||typeof body.soldOn!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.soldOn))
+  if(body.action!=="sales-registry-authorize"||body.paymentProfile!=="card_straight_tag_this_v1"||String(body.paymentMode).trim().toLowerCase()!=="credit card"||!uuid(body.branchId)||!uuid(body.ticketId)||!uuid(body.offerId)||typeof body.barcode!=="string"||!body.barcode.trim()||body.barcode.length>80||typeof body.soldOn!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.soldOn))
    return reply(origin,400,{ok:false,message:"Valid branch, offer, ticket and sale date required"});
   const {data:profile,error:profileError}=await sales.from("profiles").select("id,dealer_id,branch_id,role,active").eq("id",user.user.id).maybeSingle();
   if(profileError||!profile?.active||profile.role!=="ps"||profile.branch_id!==body.branchId)
@@ -40,11 +40,11 @@ Deno.serve(async(req)=>{
    return reply(origin,503,{ok:false,message:"Trusted PTG endpoint unavailable"});
   const response=await fetch(new URL("/functions/v1/ptg-products",target),{
    method:"POST",headers:{"Content-Type":"application/json",apikey:ptgKey,Authorization:auth,Origin:"https://kzamora19.github.io"},
-   body:JSON.stringify({action:"sales-registry-authorize",branchId:body.branchId,barcode:body.barcode,offerId:body.offerId,ticketId:body.ticketId,soldOn:body.soldOn}),
+   body:JSON.stringify({action:"sales-registry-authorize",branchId:body.branchId,barcode:body.barcode,offerId:body.offerId,ticketId:body.ticketId,soldOn:body.soldOn,paymentMode:body.paymentMode,paymentProfile:body.paymentProfile}),
    redirect:"error",cache:"no-store",signal:AbortSignal.timeout(15000)
   });
   const receipt=await response.json(),a=receipt.authorization;
-  if(!response.ok||receipt.ok!==true||!a||a.ticket_id!==body.ticketId||a.actor_id!==user.user.id||a.branch_code!==branch.code||a.sold_on!==body.soldOn||a.candidate?.offer_id!==body.offerId||a.candidate?.barcode!==body.barcode)
+  if(!response.ok||receipt.ok!==true||!a||a.ticket_id!==body.ticketId||a.actor_id!==user.user.id||a.branch_code!==branch.code||a.sold_on!==body.soldOn||a.candidate?.offer_id!==body.offerId||a.candidate?.barcode!==body.barcode||a.candidate?.payment_mode!=="Credit Card"||a.candidate?.payment_profile!==body.paymentProfile)
    return reply(origin,response.status===409?409:503,{ok:false,message:"Central authorization not confirmed. Verify or retry the same ticket identifier."});
   const {data,error}=await service.rpc("central_promotion_install_ticket",{p_branch:body.branchId,p_authorization:a});
   if(error||!data||data.ticket_id!==body.ticketId)return reply(origin,409,{ok:false,message:"Ticket unavailable. Verify the manager-reviewed catalog match."});
