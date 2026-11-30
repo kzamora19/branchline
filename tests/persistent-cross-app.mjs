@@ -19,6 +19,7 @@ try {
  let denied=false;
  const documentLoads=new Map();
  const gatewayLoads={megaframe:0,flyer:0};
+ const gatewayEvents=[];
  const ticket="T".repeat(43), challenge="C".repeat(43);
  const sid="00000000-0000-4000-8000-000000000001";
  // Synthetic credentials exist only in this browser test. No production credentials.
@@ -27,7 +28,7 @@ try {
    if(!location.pathname.startsWith("/first-megasaver-ptg/"))return;
    const encode=x=>btoa(JSON.stringify(x)).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
    const now=Math.floor(Date.now()/1000), id="00000000-0000-4000-8000-000000000002";
-   const access_token=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub:id,role:"authenticated",exp:now+3600,iat:now})+".synthetic";
+   const access_token=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub:id,role:"authenticated",exp:now+3600,iat:now})+"."+"A".repeat(43);
    sessionStorage.setItem("ptg_app_session_id","synthetic-session");
    sessionStorage.setItem("branchline-ptg-edge-auth",JSON.stringify({access_token,refresh_token:"synthetic-refresh",expires_at:now+3600,expires_in:3600,token_type:"bearer",user:{id,aud:"authenticated",role:"authenticated",email:"test@example.invalid",app_metadata:{},user_metadata:{},created_at:"2026-01-01T00:00:00Z"}}));
  },{origin});
@@ -39,6 +40,12 @@ try {
      if(req.method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
      let body={};try{body=req.postDataJSON()||{};}catch{}
      if(u.hostname==="example.supabase.co"){
+       if(u.pathname.startsWith("/auth/v1/")){
+         const user={id:"00000000-0000-4000-8000-000000000002",aud:"authenticated",role:"authenticated",email:"test@example.invalid",app_metadata:{},user_metadata:{},created_at:"2026-01-01T00:00:00Z"};
+         if(u.pathname.endsWith("/user"))return json(route,user);
+         return json(route,{message:"Synthetic authentication route not provided"},400);
+       }
+       gatewayEvents.push({endpoint:u.pathname.split("/").at(-1),action:typeof body.action==="string"?body.action:""});
        if(u.pathname.endsWith("/ptg-auth"))return denied?json(route,{ok:false,message:"Synthetic authorization revoked"},401):json(route,{ok:true,account:identity});
        if(u.pathname.endsWith("/ptg-studio-access"))return denied?json(route,{ok:false},403):json(route,{ok:true,ticket});
        if(u.pathname.endsWith("/ptg-logos"))return json(route,{ok:true,logos:{}});
@@ -46,6 +53,7 @@ try {
      }
      const studio=u.pathname.endsWith("/megaframe-editor-delivery")?"megaframe":u.pathname.endsWith("/flyer-editor-delivery")?"flyer":null;
      if(studio){
+       gatewayEvents.push({endpoint:studio,action:typeof body.action==="string"?body.action:""});
        if(denied)return json(route,{ok:false},403);
        const payload={ok:true,sessionId:sid,challenge,expiresAt:new Date(Date.now()+60*60*1000).toISOString(),workspaceIdentity:{name:identity.displayName,role:identity.legacyRole}};
        if(body.action==="load"){
@@ -74,6 +82,16 @@ try {
  });
  const page=await ctx.newPage();
  const errors=[];page.on("pageerror",e=>errors.push(e.message));
+ // Test-only diagnostics exclude URLs with fragments, headers, request bodies and tokens.
+ async function diagnostics(label,action){
+   try{return await action();}catch(error){
+     const paths=page.frames().map(f=>{try{return new URL(f.url()).pathname;}catch{return "unavailable";}});
+     console.error(JSON.stringify({label,paths,gatewayLoads,gatewayEvents,errors:errors.map(x=>x.slice(0,200))}));
+     const active=page.frames().find(f=>f.parentFrame()===page.mainFrame()&&f.url().includes(label==="megaframe"?"megaframe":label==="flyer"?"flyer":"megapost"));
+     if(active){const status=await active.locator("#status,[role=alert],[role=status]").allTextContents().catch(()=>[]);console.error("Application status:",status.map(x=>x.slice(0,250)));}
+     throw error;
+   }
+ }
  await page.goto(origin+"/branchline/apps/persistent/");
  const header=await page.locator("#workspace-header").elementHandle();
  const select=async id=>{
@@ -88,11 +106,11 @@ try {
  assert.equal(await post.locator(".mp-header").evaluate(el=>getComputedStyle(el).display),"none");
  const frame=await select("megaframe");
  const innerFrame=frame.frameLocator("#studio-editor-frame");
- await innerFrame.getByLabel("Unsaved studio project").fill("Unfinished frame",{timeout:45000});
+ await diagnostics("megaframe",()=>innerFrame.getByLabel("Unsaved studio project").fill("Unfinished frame",{timeout:45000}));
  assert.ok(!(await frame.locator("#studio-editor-frame").getAttribute("sandbox")).includes("allow-same-origin"));
  const flyer=await select("flyer");
  const innerFlyer=flyer.frameLocator("#studio-editor-frame");
- await innerFlyer.getByLabel("Unsaved studio project").fill("Unfinished flyer",{timeout:45000});
+ await diagnostics("flyer",()=>innerFlyer.getByLabel("Unsaved studio project").fill("Unfinished flyer",{timeout:45000}));
  assert.ok(!(await flyer.locator("#studio-editor-frame").getAttribute("sandbox")).includes("allow-same-origin"));
  await select("ptg");
  await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Synthetic Branchline Test Account",{},{timeout:45000});
