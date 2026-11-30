@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { createHash } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+const origin="https://kzamora19.github.io";
+const root=process.cwd();
+const roots=[
+ ["/branchline/",root],
+ ["/first-megasaver-ptg/",path.join(root,"integration/ptg/out")],
+ ["/megaframe-studio/",path.join(root,"integration/megaframe")],
+ ["/flyer-studio/",path.join(root,"integration/flyer/site")],
+];
+const mime={".html":"text/html",".js":"application/javascript",".mjs":"application/javascript",".css":"text/css",".json":"application/json",".png":"image/png",".svg":"image/svg+xml",".webp":"image/webp",".woff2":"font/woff2",".txt":"text/plain"};
+const browser=await chromium.launch({headless:true,args:["--no-sandbox"]});
+try {
+ const ctx=await browser.newContext({viewport:{width:1440,height:920},serviceWorkers:"block"});
+ const identity={username:"synthetic",displayName:"Synthetic Branchline Test Account",role:"BRANCH_ADMIN",legacyRole:"BRANCH MANAGER",branchCode:"STG",branchName:"TEST BRANCH",mustChangePassword:false};
+ let denied=false;
+ const documentLoads=new Map();
+ const gatewayLoads={megaframe:0,flyer:0};
+ const ticket="T".repeat(43), challenge="C".repeat(43);
+ const sid="00000000-0000-4000-8000-000000000001";
+ // Synthetic credentials exist only in this browser test. No production credentials.
+ await ctx.addInitScript(({origin})=>{
+   if(location.origin!==origin)return;
+   if(!location.pathname.startsWith("/first-megasaver-ptg/"))return;
+   const encode=x=>btoa(JSON.stringify(x)).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
+   const now=Math.floor(Date.now()/1000), id="00000000-0000-4000-8000-000000000002";
+   const access_token=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub:id,role:"authenticated",exp:now+3600,iat:now})+".synthetic";
+   sessionStorage.setItem("ptg_app_session_id","synthetic-session");
+   sessionStorage.setItem("branchline-ptg-edge-auth",JSON.stringify({access_token,refresh_token:"synthetic-refresh",expires_at:now+3600,expires_in:3600,token_type:"bearer",user:{id,aud:"authenticated",role:"authenticated",email:"test@example.invalid",app_metadata:{},user_metadata:{},created_at:"2026-01-01T00:00:00Z"}}));
+ },{origin});
+ const cors={"access-control-allow-origin":"*","access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
+ const json=(r,body,status=200)=>r.fulfill({status,headers:cors,body:JSON.stringify(body)});
+ await ctx.route("**/*",async route=>{
+   const req=route.request(),u=new URL(req.url());
+   if(u.hostname.endsWith(".supabase.co")){
+     if(req.method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
+     let body={};try{body=req.postDataJSON()||{};}catch{}
+     if(u.hostname==="example.supabase.co"){
+       if(u.pathname.endsWith("/ptg-auth"))return denied?json(route,{ok:false,message:"Synthetic authorization revoked"},401):json(route,{ok:true,account:identity});
+       if(u.pathname.endsWith("/ptg-studio-access"))return denied?json(route,{ok:false},403):json(route,{ok:true,ticket});
+       if(u.pathname.endsWith("/ptg-logos"))return json(route,{ok:true,logos:{}});
+       return json(route,{ok:true,products:[],offers:[],branches:[],result:[],rows:[],memos:[],data:[]});
+     }
+     const studio=u.pathname.endsWith("/megaframe-editor-delivery")?"megaframe":u.pathname.endsWith("/flyer-editor-delivery")?"flyer":null;
+     if(studio){
+       if(denied)return json(route,{ok:false},403);
+       const payload={ok:true,sessionId:sid,challenge,expiresAt:new Date(Date.now()+60*60*1000).toISOString(),workspaceIdentity:{name:identity.displayName,role:identity.legacyRole}};
+       if(body.action==="load"){
+         assert.equal(body.ticket,ticket);assert.equal(body.publicKey?.kty,"EC");gatewayLoads[studio]++;
+         // Actual protected launcher and sandbox; minimal test editor only.
+         const html=(studio==="megaframe"?"<!-- PRIVATE MEGAFRAME EDITOR BUNDLE -->":"<!-- PRIVATE EDITOR BUNDLE -->")+'<!doctype html><html><head><title>Isolated test editor</title></head><body><input aria-label="Unsaved studio project"></body></html>';
+         Object.assign(payload,{html,sha256:createHash("sha256").update(html).digest("hex"),draftScope:"D".repeat(43),draftKey:"K".repeat(43)});
+       }
+       return json(route,payload);
+     }
+     // No unhandled backend call can reach any real service.
+     return json(route,{ok:false,message:"Blocked unmocked test service"},403);
+   }
+   if(u.origin!==origin)return route.abort();
+   const match=roots.find(([prefix])=>u.pathname.startsWith(prefix));
+   if(!match)return route.fulfill({status:404,body:"Not found"});
+   const [prefix,dir]=match;
+   let file=path.resolve(dir,decodeURIComponent(u.pathname.slice(prefix.length)));
+   if(file!==dir&&!file.startsWith(dir+path.sep))return route.abort();
+   try{
+     if((await stat(file)).isDirectory())file=path.join(file,"index.html");
+     const bytes=await readFile(file);
+     if(req.resourceType()==="document")documentLoads.set(u.pathname,(documentLoads.get(u.pathname)||0)+1);
+     return route.fulfill({status:200,contentType:mime[path.extname(file)]||"application/octet-stream",body:bytes});
+   }catch{return route.fulfill({status:404,body:"Not found"});}
+ });
+ const page=await ctx.newPage();
+ const errors=[];page.on("pageerror",e=>errors.push(e.message));
+ await page.goto(origin+"/branchline/apps/persistent/");
+ const header=await page.locator("#workspace-header").elementHandle();
+ const select=async id=>{
+   await page.locator("#workspace-apps [data-app="+id+"]").click();
+   await page.locator("iframe[data-app="+id+"]").waitFor({state:"visible",timeout:45000});
+   return page.frameLocator("iframe[data-app="+id+"]");
+ };
+ const post=await select("megapost");
+ await post.getByLabel("Project name").fill("Unfinished MegaPost design",{timeout:45000});
+ await post.getByLabel("Exact product barcode").fill("00000528");
+ await page.waitForFunction(()=>document.querySelector("#account-role").textContent==="BRANCH MANAGER");
+ assert.equal(await post.locator(".mp-header").evaluate(el=>getComputedStyle(el).display),"none");
+ const frame=await select("megaframe");
+ const innerFrame=frame.frameLocator("#studio-editor-frame");
+ await innerFrame.getByLabel("Unsaved studio project").fill("Unfinished frame",{timeout:45000});
+ assert.ok(!(await frame.locator("#studio-editor-frame").getAttribute("sandbox")).includes("allow-same-origin"));
+ const flyer=await select("flyer");
+ const innerFlyer=flyer.frameLocator("#studio-editor-frame");
+ await innerFlyer.getByLabel("Unsaved studio project").fill("Unfinished flyer",{timeout:45000});
+ assert.ok(!(await flyer.locator("#studio-editor-frame").getAttribute("sandbox")).includes("allow-same-origin"));
+ await select("ptg");
+ await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Synthetic Branchline Test Account",{},{timeout:45000});
+ await select("megapost");
+ assert.equal(await post.getByLabel("Project name").inputValue(),"Unfinished MegaPost design");
+ assert.equal(await post.getByLabel("Exact product barcode").inputValue(),"00000528");
+ await select("megaframe");
+ assert.equal(await innerFrame.getByLabel("Unsaved studio project").inputValue(),"Unfinished frame");
+ await select("flyer");
+ assert.equal(await innerFlyer.getByLabel("Unsaved studio project").inputValue(),"Unfinished flyer");
+ assert.deepEqual(gatewayLoads,{megaframe:1,flyer:1});
+ assert.equal(documentLoads.get("/first-megasaver-ptg/studios/megapost/"),1);
+ assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
+ // Verify the shell never confers access on its own: server-side denial
+ // must be handled by the real protected page, not by an identity cache.
+ denied=true;
+ await page.locator("#workspace-account summary").click();
+ await page.locator("#workspace-desk").click();
+ const desk=page.frameLocator("iframe[data-app=desk]");
+ await desk.locator("body").waitFor({state:"visible",timeout:45000});
+ await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Account",{},{timeout:45000});
+ assert.equal(await page.locator("#account-controls").isDisabled(),true);
+ assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
+ console.log("PASS: actual MegaPost, PTG and protected Studio launchers in retained shell; synthetic projects retained, opaque sandbox unchanged, server denial not bypassed.");
+}finally{await browser.close();}
