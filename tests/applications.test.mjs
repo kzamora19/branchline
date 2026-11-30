@@ -11,9 +11,9 @@ const localWindow = {};
 new Function("window", "URL", catalogSource)(localWindow, URL);
 const apps = localWindow.BranchlineApplications.list;
 
-test("catalog contains all four expected applications with no duplication", () => {
+test("catalog contains all five expected applications with no duplication", () => {
   assert.deepEqual(apps.map(app => app.id), [
-    "sales-tracker", "price-tag-generator", "megaframe-studio", "flyer-studio"
+    "sales-tracker", "price-tag-generator", "megaframe-studio", "flyer-studio", "megapost-studio"
   ]);
   assert.equal(apps[0].kind, "workspace");
   assert.equal(apps[0].url, "");
@@ -23,6 +23,7 @@ test("catalog contains all four expected applications with no duplication", () =
 
 test("external apps open verified HTTPS domains without credentials or OAuth state", () => {
   assert.deepEqual(apps.slice(1).map(app => new URL(app.url).origin), [
+    "https://kzamora19.github.io",
     "https://kzamora19.github.io",
     "https://kzamora19.github.io",
     "https://kzamora19.github.io"
@@ -37,6 +38,7 @@ test("external apps open verified HTTPS domains without credentials or OAuth sta
       app.id === "flyer-studio" ? "flyer" : "";
     assert.equal(url.search, expectedStudio ? "?studio=" + expectedStudio : "");
     if (expectedStudio) assert.equal(url.pathname, "/first-megasaver-ptg/studios/");
+    if(app.id==="megapost-studio")assert.equal(url.pathname,"/first-megasaver-ptg/studios/megapost/");
     assert.equal(url.hash, "");
   }
 });

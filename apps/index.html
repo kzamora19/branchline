@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#132d51">
-<meta name="description" content="Open the four Branchline applications from one workspace.">
+<meta name="description" content="Open the five Branchline applications from one workspace.">
 <meta name="referrer" content="no-referrer">
 <title>Branchline Workspace Home</title>
 <link rel="manifest" href="../manifest.webmanifest">
@@ -40,11 +40,11 @@ footer p{margin:0}
 </style>
 <link rel="stylesheet" href="branchline-ui-stage.css">
 <link rel="stylesheet" href="branchline-outlined-drawer.css">
-<link rel="stylesheet" href="../branchline-app-rail.css?v=r6-web-2026112416">
+<link rel="stylesheet" href="../branchline-app-rail.css?v=r6-web-20261130">
 <style>
 body.bl-web-r6.bl-launcher-rail main{max-width:1240px}
 body.bl-launcher-rail main:after{display:none} body.bl-launcher-rail main .apps-label{display:block}
-body main nav.cards,body.bl-launcher-rail main nav.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+body main nav.cards,body.bl-launcher-rail main nav.cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
 main .cards .card{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:18px;text-align:left;background:#fff;color:#17324f;border:1px solid #d7e4ef;min-height:0}
 main .cards .card:hover{border-color:#499be4;background:#f8fcff}
 main .cards .card strong{font-size:18px}
@@ -88,6 +88,7 @@ main .cards .app-icon{width:60px;height:60px;flex:0 0 60px;object-fit:contain;bo
 <a class="card" data-app="flyer-studio" href="https://kzamora19.github.io/first-megasaver-ptg/studios/?studio=flyer" referrerpolicy="no-referrer" aria-label="Open MegaFlyer Studio through PTG">
 <img class="app-icon" src="../icons/r6/Approved.megaflyer.png" width="64" height="64" alt="">
 <span class="copy"><strong>MegaFlyer Studio</strong><small>Create promotional flyers and marketing artwork.</small></span><span class="open-app">Open application <span aria-hidden="true">→</span></span></a>
+<a class="card" data-app="megapost-studio" href="https://kzamora19.github.io/first-megasaver-ptg/studios/megapost/" referrerpolicy="no-referrer" aria-label="Open MegaPost Studio"><img class="app-icon" src="../icons/r6/Approved.megapost.svg" width="64" height="64" alt=""><span class="copy"><strong>MegaPost Studio</strong><small>Create promotional social media advertisements.</small></span><span class="open-app">Open application <span aria-hidden="true">→</span></span></a>
 </nav>
 <div class="dashboard-panels">
   <section class="dashboard-panel"><h2>Continue Working</h2><p id="dashboard-recent">Recent Sales Tracker activity appears when available.</p></section>
@@ -95,8 +96,8 @@ main .cards .app-icon{width:60px;height:60px;flex:0 0 60px;object-fit:contain;bo
   <section class="dashboard-panel"><h2>Workspace Status</h2><p id="dashboard-release"></p><p id="install-message">Running in browser mode.</p></section>
 </div>
 </main>
-<script src="../branchline-applications.js?v=unified-four-apps-20261122"></script>
-<script src="../branchline-app-rail.js?v=r6-web-2026112416"></script>
+<script src="../branchline-applications.js?v=unified-five-apps-20261130"></script>
+<script src="../branchline-app-rail.js?v=r6-web-20261130"></script>
 <script>
 document.getElementById("dashboard-release").textContent = document.querySelector("[data-branchline-web-release]").dataset.releaseLabel;
 if (window.chrome?.webview || window.matchMedia("(display-mode: standalone)").matches || navigator.standalone) {

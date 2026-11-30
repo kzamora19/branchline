@@ -40,6 +40,7 @@
       kind: "external",
       url: "https://kzamora19.github.io/first-megasaver-ptg/studios/?studio=flyer", // PTG authorization; editor is never public
     },
+    {id:"megapost-studio",name:"MegaPost Studio",monogram:"MP",description:"Create product advertisements and social media posts from approved promotions.",access:"Requires active PTG Team Leader, Branch Admin or System Admin access",kind:"external",url:"https://kzamora19.github.io/first-megasaver-ptg/studios/megapost/"},
   ];
   for (const app of list) {
     if (app.kind === "external") {
@@ -49,7 +50,7 @@
       const query = knownStudio ? "?studio=" + knownStudio : "";
       if (target.protocol !== "https:" || target.origin !== "https://kzamora19.github.io" ||
           target.username || target.password || target.hash || target.search !== query ||
-          (knownStudio && target.pathname !== "/first-megasaver-ptg/studios/"))
+          (knownStudio && target.pathname !== "/first-megasaver-ptg/studios/") || (app.id==="megapost-studio" && target.pathname!=="/first-megasaver-ptg/studios/megapost/"))
         throw new Error("Unrecognized Branchline application URL.");
     }
     Object.freeze(app);
