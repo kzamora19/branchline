@@ -123,3 +123,15 @@ test("staged dashboard RPC returns the exact store-target share rather than roun
   assert.match(sql, /not public\.is_test_profile\(p\.full_name, p\.login_id\)/);
   assert.match(sql, /s\.ps_id = a\.id/);
 });
+
+
+test("AE sign-in has the same navigation as PS and cannot access management pages", () => {
+  const setup = fragment("  const salesStaffPages =", "  const PAGE_SIZE =");
+  const pages = vm.runInNewContext(setup + "\nrolePages;");
+  assert.deepEqual([...pages.ae], [...pages.ps]);
+  assert.deepEqual([...pages.ae], ["overview", "sales", "analytics", "inventory", "settings"]);
+  assert.equal(pages.ae.includes("customers"), false);
+  assert.equal(pages.ae.includes("users"), false);
+  assert.equal(pages.ae.includes("targets"), false);
+  assert.ok(pages.manager.includes("customers"));
+});
