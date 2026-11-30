@@ -11,15 +11,17 @@
   const connectedNav = document.querySelector("#connected-nav");
   const connectedSidebar = document.querySelector(".connected-sidebar");
   const loginForm = document.querySelector("#login-form");
+  const isSalesStaff = role => role === "ps" || role === "ae";
   const roleLabels = {
     ps: "Product Specialist",
+    ae: "Account Executive",
     manager: "Branch Manager",
     district_manager: "District Manager",
     admin: "Administrator",
     inventory_controller: "Inventory Controller",
     stock_custodian: "Stock Custodian",
   };
-  const roleRank = { admin: 0, district_manager: 1, manager: 2, inventory_controller: 3, stock_custodian: 4, ps: 5 };
+  const roleRank = { admin: 0, district_manager: 1, manager: 2, inventory_controller: 3, stock_custodian: 4, ps: 5, ae: 5 };
   const pageLabels = {
     overview: "Overview",
     sales: "Sales",
@@ -99,7 +101,7 @@
   function sanitizeAccountScope() {
     if (!liveData.districts.some(row => row.id === ui.district)) ui.district = "";
     if (!liveData.branches.some(row => row.id === ui.branch && (!ui.district || row.district_id === ui.district))) ui.branch = "";
-    if (currentProfile.role === "ps") {
+    if (isSalesStaff(currentProfile.role)) {
       ui.district = currentProfile.district_id || "";
       ui.branch = currentProfile.branch_id || "";
     }
@@ -119,7 +121,7 @@
   let pacePopupShown = false;
   let passwordRecoveryPending = location.hash.includes("type=recovery");
   const inventoryOnly = () => ["inventory_controller", "stock_custodian"].includes(currentProfile?.role);
-  const managesInventory = () => currentProfile?.role && currentProfile.role !== "ps";
+  const managesInventory = () => currentProfile?.role && !isSalesStaff(currentProfile.role);
   let inventoryReminderChecked = "";
   const recoveryLinkFailed = /(?:^#|&)(?:error_code|error_description)=/.test(location.hash);
 
@@ -184,7 +186,7 @@
 
   function connectedUserLabel() {
     const name = currentProfile?.full_name || currentSession?.user?.email || "Signed-in user";
-    const code = currentProfile?.role === "ps" ? String(currentProfile.salesperson_code || "").trim() : "";
+    const code = isSalesStaff(currentProfile?.role) ? String(currentProfile.salesperson_code || "").trim() : "";
     return code ? `${name} - ${code}` : name;
   }
 
@@ -352,7 +354,7 @@
       currentProfile.role === "admin" ? fetchAll("inventory_branch_users", "*", [["user_id", true], ["branch_id", true]]) : { data: [], error: null },
       fetchAll("inventory_transfer_batches", "*", [["requested_at", false], ["id", true]]),
       fetchInventoryRpc("inventory_sales_serials", ["branch_id", "barcode", "serial"], inventoryClient),
-      ["ps", "manager", "district_manager", "admin"].includes(currentProfile.role)
+      ["ps", "ae", "manager", "district_manager", "admin"].includes(currentProfile.role)
         ? fetchAll("products", "branch_id,barcode,srp", [["branch_id", true], ["barcode", true]], query => query.eq("active", true))
         : { data: [], error: null },
     ];
@@ -548,7 +550,7 @@
         else await showOpeningReminders(sequence);
         return;
       }
-      const isPsUser = profile.role === "ps";
+      const isPsUser = isSalesStaff(profile.role);
       const deliveryRequest = fetchAll("sale_delivery_guaranties", "sale_id,amount", [["sale_id", true]]);
       const inventoryRequest = loadInventoryData(client).then(
         data => ({ data, error: null }),
@@ -723,7 +725,7 @@
 
       document.querySelector("#connected-user-name").textContent = connectedUserLabel();
       const ownDistrict = visibleDistricts.find(item => item.id === profile.district_id)?.name;
-      const roleDetail = profile.role === "ps"
+      const roleDetail = isSalesStaff(profile.role)
         ? `${roleLabels[profile.role]}${profile.assigned_brand ? ` · ${profile.assigned_brand}` : ""}`
         : profile.role === "manager" && visibleBranches.length
           ? `${roleLabels[profile.role]} · ${visibleBranches.map(item => item.name).join(", ")}`
@@ -731,7 +733,7 @@
             ? `${roleLabels[profile.role]} · ${ownDistrict}`
             : roleLabels[profile.role];
       document.querySelector("#connected-user-role").textContent = roleDetail;
-      refreshPushButton(profile.role === "ps");
+      refreshPushButton(isSalesStaff(profile.role));
       if (location.hash === "#inventory") { activePage = "inventory"; ui.invView = "transfers"; }
       if (!ui.month) ui.month = currentMonth();
       sanitizeAccountScope();
@@ -742,7 +744,7 @@
       renderConnected();
       if (passwordRecoveryPending && !demoStore) {
         openPasswordModal(true);
-      } else if (profile.role === "ps" && !demoStore) {
+      } else if (isSalesStaff(profile.role) && !demoStore) {
         showPacePopup();
         autoRegisterPush();
       } else autoRegisterPush();
@@ -838,7 +840,7 @@
   }
 
   function visibleSales() {
-    return liveData.sales.filter(sale => currentProfile.role !== "ps" || sale.ps_id === currentProfile.id);
+    return liveData.sales.filter(sale => !isSalesStaff(currentProfile.role) || sale.ps_id === currentProfile.id);
   }
 
   // An assignment can list several brands separated by "/" (e.g. "Fujidenzo / Whirlpool"), and each one can be limited
@@ -882,7 +884,7 @@
     const year = month.slice(0, 4);
     const actual = new Map();
     const ytd = new Map();
-    withHistoryFacts(analyticsFacts(ids), ids, currentProfile.role === "ps").forEach(fact => {
+    withHistoryFacts(analyticsFacts(ids), ids, isSalesStaff(currentProfile.role)).forEach(fact => {
       const saleMonth = fact.date.slice(0, 7);
       if (inStatus(fact.date)) addTo(actual, fact.branchId, fact.amount);
       if (saleMonth.slice(0, 4) === year && saleMonth <= month) addTo(ytd, fact.branchId, fact.amount);
@@ -1000,11 +1002,11 @@
 
   // Header sorting drives the order; the branch dropdown (district managers and above) replaces the old "Rank by" box.
   function brandPanelControl() {
-    return currentProfile.role === "ps" ? "" : panelBranchSelect("brandBranch", scopeBranchIds());
+    return isSalesStaff(currentProfile.role) ? "" : panelBranchSelect("brandBranch", scopeBranchIds());
   }
 
   function brandTable(brands, emptyText) {
-    if (currentProfile.role === "ps") {
+    if (isSalesStaff(currentProfile.role)) {
       const sum = brands.reduce((total, row) => total + row.actual, 0);
       return tableBlock(
         "brands",
@@ -1050,7 +1052,7 @@
     const profiles = new Map(liveData.profiles.map(person => [person.id, person]));
     liveData.sales.forEach(sale => {
       const person = profiles.get(sale.ps_id);
-      if (!person || person.role !== "ps" || !person.active || isTestProfile(person)
+      if (!person || !isSalesStaff(person.role) || !person.active || isTestProfile(person)
           || person.branch_id !== sale.branch_id || isTestSale(sale)
           || !ids.has(sale.branch_id) || !inPeriod(sale.sold_on)) return;
       linesForSale(sale.id).forEach(line => {
@@ -1061,7 +1063,7 @@
     });
     if (!filtered) {
       liveData.profiles.forEach(person => {
-        if (person.role === "ps" && person.active && !isTestProfile(person)
+        if (isSalesStaff(person.role) && person.active && !isTestProfile(person)
             && person.branch_id && ids.has(person.branch_id) && !totals.has(person.id)) {
           totals.set(person.id, 0);
         }
@@ -1071,7 +1073,7 @@
       const person = profiles.get(id);
       const month = ui.month;
       const count = !filtered && ui.period === "month"
-        ? liveData.profiles.filter(p => p.role === "ps" && p.active
+        ? liveData.profiles.filter(p => isSalesStaff(p.role) && p.active
           && !isTestProfile(p) && p.branch_id === person?.branch_id).length : 0;
       const storeTarget = count ? liveData.targets.filter(t =>
         t.branch_id === person.branch_id && String(t.month).slice(0, 7) === month)
@@ -1112,7 +1114,7 @@
     const totals = new Map(), actualPriceTotals = new Map(), transactions = new Map(), dailyByPs = new Map();
     liveData.sales.forEach(sale => {
       const person = profiles.get(sale.ps_id);
-      if (!person || person.role !== "ps" || person.active === false || isTestProfile(person)
+      if (!person || !isSalesStaff(person.role) || person.active === false || isTestProfile(person)
           || isTestSale(sale, testIds) || (person.branch_id && person.branch_id !== sale.branch_id)
           || !ids.has(sale.branch_id) || !withinAwardPeriod(sale.sold_on)) return;
       const sum = linesForSale(sale.id).filter(line => lineMatches(line, filters))
@@ -1133,7 +1135,7 @@
       (liveData.psWalkins || []).forEach(item => {
         const person = profiles.get(item.ps_id);
         const date = String(item.counted_on || "").slice(0, 10);
-        if (!person || person.role !== "ps" || person.active === false
+        if (!person || !isSalesStaff(person.role) || person.active === false
             || person.branch_id !== item.branch_id || !ids.has(item.branch_id)
             || !withinAwardPeriod(date) || isTestProfile(person)) return;
         const count = Number(item.clients_assisted);
@@ -1149,7 +1151,7 @@
       const count = transactions.get(id) || 0;
       const showTarget = certificateWindow === null && ui.period === "month" && !filters.brand && !filters.category && !filters.sub;
       const countPs = showTarget ? liveData.profiles.filter(p =>
-        p.role === "ps" && p.active && !isTestProfile(p) && p.branch_id === person.branch_id).length : 0;
+        isSalesStaff(p.role) && p.active && !isTestProfile(p) && p.branch_id === person.branch_id).length : 0;
       const storeTarget = showTarget ? liveData.targets.filter(t =>
         t.branch_id === person.branch_id && String(t.month).slice(0, 7) === ui.month)
         .reduce((sum, t) => sum + Number(t.amount || 0), 0) : 0;
@@ -1365,7 +1367,7 @@
         || ui.period !== "month") return "";
     const ids = panelIds("rankBranch", scopeBranchIds());
     const people = liveData.profiles.filter(person =>
-      person.role === "ps" && person.active && !isTestProfile(person)
+      isSalesStaff(person.role) && person.active && !isTestProfile(person)
       && person.branch_id && ids.has(person.branch_id))
       .sort((a, b) => natural(branchName(a.branch_id), branchName(b.branch_id)) || natural(a.full_name, b.full_name));
     const counts = new Map(), goals = new Map(), sales = new Map();
@@ -1564,7 +1566,7 @@
   }
 
   function psRankingPanel() {
-    if (currentProfile.role === "ps") return "";
+    if (isSalesStaff(currentProfile.role)) return "";
 
     // Retain one sortable and paginated ranking table. Clear removed card
     // filters, so saved selections cannot silently limit the table or awards.
@@ -1613,7 +1615,7 @@
     const pieAction = `role="button" tabindex="0" data-pie-table="${escapeHTML(tableKey)}" aria-label="${escapeHTML(`View table for ${title}`)}"`;
     const showLegend = options.legend !== false;
     const showAmounts = options.amounts !== false;
-    const legendAmounts = showAmounts && currentProfile.role !== "ps";
+    const legendAmounts = showAmounts && !isSalesStaff(currentProfile.role);
     const data = entries.filter(entry => entry.value > 0);
     if (!entries.some(entry => entry.color)) data.sort((a, b) => b.value - a.value);
     const shown = data.slice(0, 6);
@@ -1699,7 +1701,7 @@
   }
 
   function progressChart(actual, target, subtitle, options = {}) {
-    options = { tableKey: currentProfile.role === "ps" ? "sales" : "branches", ...options };
+    options = { tableKey: isSalesStaff(currentProfile.role) ? "sales" : "branches", ...options };
     const title = options.title || "Target progress";
     if (!(target > 0)) {
       return `<section class="connected-panel pie-card"><div class="connected-panel-heading"><div class="chart-heading"><h2>${escapeHTML(title)}</h2>${chartExport(title, [[title, subtitle], ["Status"], [options.emptyText || "No target is set for this selection."]])}</div><p>${escapeHTML(subtitle)}</p></div><div class="empty-state" role="button" tabindex="0" data-pie-table="${escapeHTML(options.tableKey)}" aria-label="${escapeHTML(`View table for ${title}`)}">${escapeHTML(options.emptyText || "No target is set for this selection.")}</div></section>`;
@@ -1721,7 +1723,7 @@
 
   // Product Specialists see brand shares as percentages only, never amounts.
   function brandPie(title, subtitle, entries) {
-    return currentProfile.role === "ps"
+    return isSalesStaff(currentProfile.role)
       ? pieChart(title, subtitle, entries, { amounts: false, names: true })
       : pieChart(title, subtitle, entries);
   }
@@ -1987,9 +1989,9 @@
     let source = resultsView;
     if (!document.querySelector(`#live-results [data-pie-source="${key}"]`)) {
       if (key === "mix") source = () => overviewPaymentPanels("table");
-      else if (key === "branches" && currentProfile.role !== "ps") source = branchPerformancePanel;
+      else if (key === "branches" && !isSalesStaff(currentProfile.role)) source = branchPerformancePanel;
       else if (key === "brands") source = brandPerformancePanel;
-      else if (key === "brandlog" && currentProfile.role === "ps") source = brandLogPanel;
+      else if (key === "brandlog" && isSalesStaff(currentProfile.role)) source = brandLogPanel;
       else if (!["sales", "brandlog", "dailysum"].includes(key)) {
         alert("The table is not available in this view.");
         return;
@@ -2129,7 +2131,7 @@
   }
 
   function storeClosedDatesPanel() {
-    if (!["ps", "manager", "district_manager", "admin"].includes(currentProfile.role)) return "";
+    if (!["ps", "ae", "manager", "district_manager", "admin"].includes(currentProfile.role)) return "";
     const canEditHolidays = ["admin", "district_manager"].includes(currentProfile.role);
     const holidayRows = liveData.holidays.map(item => `<tr><td>${escapeHTML(item.date)}</td><td>${escapeHTML(item.label || "")}</td>${canEditHolidays ? `<td><button class="button button-outline" type="button" data-holiday-delete="${escapeHTML(item.date)}">Delete</button></td>` : ""}</tr>`).join("");
     const holidayTable = liveData.holidays.length
@@ -2497,7 +2499,7 @@
     const fresh = status && !status.error && Date.now() - Date.parse(status.checked_at) <= 48 * 3600000;
     const evidence = context.evidence.filter(row => row.issued_on <= today && row.valid_until >= today).sort((a,b) => b.issued_on.localeCompare(a.issued_on))[0];
     const branches = liveData.branches.filter(row => !ids || ids.has(row.id));
-    const canReview = currentProfile.role !== "ps";
+    const canReview = !isSalesStaff(currentProfile.role);
     const active = new Set(activeClimateAdjustments(today, month).map(row => row.id));
     const locations = branches.map(branch => {
       const location = context.locations.find(row => row.branch_id === branch.id);
@@ -2547,7 +2549,7 @@
   }
 
   function openClimateReview() {
-    if (currentProfile.role === "ps" || demoStore) return;
+    if (isSalesStaff(currentProfile.role) || demoStore) return;
     const today = localISODate(), context = liveData.climate;
     const evidence = context.evidence.filter(row=>row.issued_on<=today && row.valid_until>=today).sort((a,b)=>b.issued_on.localeCompare(a.issued_on))[0];
     if (!evidence) return alert("No fresh official climate evidence is available.");
@@ -2583,7 +2585,7 @@
   }
 
   function openClimateRevoke(id) {
-    if (currentProfile.role === "ps" || demoStore) return;
+    if (isSalesStaff(currentProfile.role) || demoStore) return;
     openModal({ title: "Revoke external adjustment", intro: "The baseline seasonal forecast will remain. This approval stays in the audit history.", body: "<p>Revoke this adjustment for its branch, category and month?</p>", submitLabel: "Revoke",
       onSubmit: async () => {
         checkResult(await client.rpc("revoke_forecast_adjustment", { p_id: id }), "Unable to revoke adjustment");
@@ -2709,7 +2711,7 @@
   }
 
   function analyticsFacts(ids) {
-    const sales = currentProfile.role === "ps" ? visibleSales() : liveData.sales;
+    const sales = isSalesStaff(currentProfile.role) ? visibleSales() : liveData.sales;
     const facts = [];
     sales.forEach(sale => {
       if (!ids.has(sale.branch_id)) return;
@@ -2880,7 +2882,7 @@
 
   function computePaymentMix(month, ids, through, period) {
     const A = window.BranchlineAnalytics;
-    const isPs = currentProfile.role === "ps";
+    const isPs = isSalesStaff(currentProfile.role);
     const p = period || { mode: "mtd", from: A.monthStart(month), to: through || A.monthEnd(month) };
     const all = isPs ? visibleSales() : liveData.sales;
     const within = (from, to) => all
@@ -3178,7 +3180,7 @@
   function inventoryAnalyticsPanels(ids, facts, from, to, today) {
     if (liveData.inventoryError) return panel("Inventory analysis unavailable", "",
       `<p class="connected-error" role="alert">${escapeHTML(liveData.inventoryError)}</p>`);
-    const isPs = currentProfile.role === "ps";
+    const isPs = isSalesStaff(currentProfile.role);
     const I = window.BranchlineInventory;
     const catalog = liveData.inventoryCatalog || [];
     const matchesBrand = isPs ? I.brandMatcher(currentProfile, liveData.profiles, catalog) : () => true;
@@ -3270,7 +3272,7 @@
   }
 
   function inventoryMohData(ids, facts, today) {
-    const isPs = currentProfile.role === "ps", catalog = liveData.inventoryCatalog || [];
+    const isPs = isSalesStaff(currentProfile.role), catalog = liveData.inventoryCatalog || [];
     const matches = isPs ? window.BranchlineInventory.brandMatcher(currentProfile, liveData.profiles, catalog) : () => true;
     const products = window.BranchlineAnalytics.inventorySummary({
       catalog: catalog.filter(row => ids.has(row.branch_id) && matches(row)),
@@ -3457,7 +3459,7 @@
 
   function renderAnalyticsPage() {
     const A = window.BranchlineAnalytics;
-    const isPs = currentProfile.role === "ps";
+    const isPs = isSalesStaff(currentProfile.role);
     const monthSelect = `<label class="field"><span>Month</span><select data-filter="month">${availableMonths().map(month =>
       `<option value="${month}" ${ui.month === month ? "selected" : ""}>${escapeHTML(monthLabel(month))}</option>`).join("")}</select></label>`;
     const basisSelect = `<label class="field"><span>Forecast selling days</span><select data-filter="anBasis">${Object.entries(A.RULES).map(([value, rule]) =>
@@ -3488,7 +3490,7 @@
         const daily = A.dailyTotals(allFacts);
         const warning = "";
 
-        const psProfiles = liveData.profiles.filter(profile => profile.role === "ps" && profile.active && !isTestProfile(profile) && ids.has(profile.branch_id));
+        const psProfiles = liveData.profiles.filter(profile => isSalesStaff(profile.role) && profile.active && !isTestProfile(profile) && ids.has(profile.branch_id));
         const psCountByBranch = new Map();
         psProfiles.forEach(profile => addTo(psCountByBranch, profile.branch_id, 1));
         const branchTargets = new Map();
@@ -3704,7 +3706,7 @@
         const totalYtd = rows.reduce((total, row) => total + row.ytd, 0);
         const totalYtdTarget = rows.reduce((total, row) => total + row.ytdTarget, 0);
         const periodTargetLabel = ui.period === "year" ? "Year-to-date target" : "Monthly target";
-        const isPs = currentProfile.role === "ps";
+        const isPs = isSalesStaff(currentProfile.role);
         const charts = isPs ? psTargetCharts(label) : [progressChart(totalSales, totalTarget, label)];
         if (isPs) charts.push(brandProgressChart(label));
         if (rows.length > 1) {
@@ -3748,7 +3750,7 @@
   }
 
   function renderSalesPage(dailyTable = false) {
-    const isPs = currentProfile.role === "ps";
+    const isPs = isSalesStaff(currentProfile.role);
     return mountPage(
       pageHeading("Sales", isPs ? "Your sales for branches you are assigned to." : "Sales visible to your role and assigned branches."),
       "",
@@ -3756,7 +3758,7 @@
         district: true,
         branch: true,
         period: true,
-        actions: `${isPs || currentProfile.role === "admin" ? '<button class="button button-primary record-sale-floating" type="button" data-open="sale">+ Record sale</button>' : ""}${["ps","manager","district_manager","admin"].includes(currentProfile.role) ? '<button class="button button-outline" type="button" data-open="sales-return">&minus; Sales return</button>' : ""}`,
+        actions: `${isPs || currentProfile.role === "admin" ? '<button class="button button-primary record-sale-floating" type="button" data-open="sale">+ Record sale</button>' : ""}${["ps","ae","manager","district_manager","admin"].includes(currentProfile.role) ? '<button class="button button-outline" type="button" data-open="sales-return">&minus; Sales return</button>' : ""}`,
       }),
       () => {
         const ids = scopeBranchIds();
@@ -3919,11 +3921,11 @@
 
   function openSaleDetails(saleId, returnToHistory) {
     const ids = scopeBranchIds();
-    const sale = [...visibleSales(), ...liveData.testSales.filter(item => currentProfile.role !== "ps" || item.ps_id === currentProfile.id)]
+    const sale = [...visibleSales(), ...liveData.testSales.filter(item => !isSalesStaff(currentProfile.role) || item.ps_id === currentProfile.id)]
       .find(item => item.id === saleId && ids.has(item.branch_id));
     if (!sale) throw new Error("This transaction is no longer available in your sales scope. Refresh the sales view.");
     const lines = linesForSale(sale.id);
-    const canEdit = currentProfile.role === "ps" || canCorrectBundleSale(currentProfile.role);
+    const canEdit = isSalesStaff(currentProfile.role) || canCorrectBundleSale(currentProfile.role);
     const fee = ["manager", "district_manager", "admin"].includes(currentProfile.role)
       ? liveData.deliveryGuaranties.find(item => item.sale_id === sale.id)?.amount : null;
     const detail = (label, value) => `<div><dt>${label}</dt><dd>${escapeHTML(value || "—")}</dd></div>`;
@@ -4047,7 +4049,7 @@
   }
 
   function openBrandSale(lineId) {
-    if (currentProfile.role !== "ps") return;
+    if (!isSalesStaff(currentProfile.role)) return;
     const selected = liveData.brandSales.find(row => row.line_id === lineId && inPeriod(row.sold_on));
     if (!selected) return;
     const own = liveData.sales.find(sale => sale.ps_id === currentProfile.id &&
@@ -4141,7 +4143,7 @@
 
   function inventoryVisibleProducts() {
     const ids = scopeBranchIds();
-    const brandMatches = ["brand", "aging"].includes(ui.invView) && currentProfile.role === "ps"
+    const brandMatches = ["brand", "aging"].includes(ui.invView) && isSalesStaff(currentProfile.role)
       ? window.BranchlineInventory.brandMatcher(currentProfile, liveData.profiles, liveData.inventoryCatalog) : null;
     const query = searchQuery();
     return (liveData.inventoryCatalog || []).filter(item => ids.has(item.branch_id) &&
@@ -4153,7 +4155,7 @@
   function renderInventoryPage() {
     const tabScroll = connectedContent.querySelector(".inventory-tabs")?.scrollLeft ?? ui.invTabScroll ?? 0;
     ui.invTabScroll = tabScroll;
-    ui.invView ||= currentProfile.role === "ps" ? "brand" : "master";
+    ui.invView ||= isSalesStaff(currentProfile.role) ? "brand" : "master";
     if (liveData.inventoryError) return mountPage(pageHeading("Inventory", "Store stock availability"), "", "", () => `<p class="connected-error">${escapeHTML(liveData.inventoryError)}</p>`);
     const visibleIds = scopeBranchIds();
     const scopeKey = [...visibleIds].sort().join("\0");
@@ -4164,7 +4166,7 @@
         window.BranchlineInventory.needsClassification(item)).length;
     }
     const pendingClassification = currentProfile.role === "admin" ? renderInventoryPage.pending : 0;
-    const views = [["master", "Item Master"], ["brand", currentProfile.role === "ps" ? "My Brand Inventory" : "Brand Inventory"], ["aging", "Aging stock"], ["transfers", "Transfer history"], ["history", "Inventory history"],
+    const views = [["master", "Item Master"], ["brand", isSalesStaff(currentProfile.role) ? "My Brand Inventory" : "Brand Inventory"], ["aging", "Aging stock"], ["transfers", "Transfer history"], ["history", "Inventory history"],
       ...(currentProfile.role === "admin" ? [["classification", `Needs classification (${pendingClassification})`]] : []),
       ...(!inventoryOnly() && managesInventory() ? [["missing", "Missing SRP"]] : []),
       ...(managesInventory() ? [["transfer", "Transfer stock"]] : [])];
@@ -4334,7 +4336,7 @@
     }
     if (!result.data) return;
     const today = window.BranchlineDemo.philippineDate();
-    const matchesBrand = currentProfile.role === "ps"
+    const matchesBrand = isSalesStaff(currentProfile.role)
       ? window.BranchlineInventory.brandMatcher(currentProfile, liveData.profiles, liveData.inventoryCatalog) : null;
     const assignedProducts = matchesBrand ? new Set(liveData.inventoryCatalog.filter(matchesBrand)
       .map(item => `${item.branch_id}\0${item.barcode}`)) : null;
@@ -5400,7 +5402,7 @@
 
   // Records a new sale, or corrects an existing one when `sale` is given.
   function openPromotionSaleLookup() {
-    if (demoStore || currentProfile?.role !== "ps") throw new Error("Promotion sales require a signed-in product specialist.");
+    if (demoStore || !isSalesStaff(currentProfile?.role)) throw new Error("Promotion sales require a signed-in product specialist.");
     const lookupClient = client, profileId = currentProfile.id, branchId = currentProfile.branch_id;
     let matches = [], centralMatches = [];
     openModal({
@@ -5848,7 +5850,7 @@
           if (resolve(value)) return [];
           return choices.filter(item => item.barcode === normBarcode(value));
         };
-        if (!centralSale && !demoStore && (sale || test || currentProfile?.role === "ps")) {
+        if (!centralSale && !demoStore && (sale || test || isSalesStaff(currentProfile?.role))) {
           const lookupClient = client, profileId = currentProfile.id;
           fetchAllFrom(lookupClient, "reviewed_promotions", "*", [["reviewed_at", false], ["id", true]],
             query => query.eq("branch_id", saleBranch).is("revoked_at", null)).then(result => {
@@ -6092,7 +6094,7 @@
             <ul>${groups.map(({ product, qty }) => `<li>${qty} × ${escapeHTML(productLabel(product))}</li>`).join("")}</ul>`;
         }
         if(centralSale){
-          if(config?.centralPromotionSales!==true||client!==centralClient||currentProfile?.id!==centralActor||currentProfile?.branch_id!==saleBranch||currentProfile?.role!=="ps")
+          if(config?.centralPromotionSales!==true||client!==centralClient||currentProfile?.id!==centralActor||currentProfile?.branch_id!==saleBranch||!isSalesStaff(currentProfile?.role))
             throw new Error("Central sale authorization changed. Reopen the sale.");
           if(sale||test||bundles.length!==1||bundles[0].promotion!==promotion.offer_id||bundles[0].bundle_total!==Number(promotion.tag_price))
             throw new Error("This pilot requires one verified central bundle per new invoice. Other regular products may be included.");
@@ -6318,7 +6320,7 @@
       const request = ++generation;
       clearTimeout(requestTimer);
       if (!search) return hide();
-      if (demoStore || currentProfile.role !== "ps" || search.length < 2) return render(search);
+      if (demoStore || !isSalesStaff(currentProfile.role) || search.length < 2) return render(search);
       hide();
       const searchClient = client, user = currentProfile.id;
       requestTimer = setTimeout(async () => {
@@ -6656,11 +6658,11 @@
                 : ["inventory_controller", "stock_custodian"].includes(profile.role)
                   ? (liveData.inventoryAssignments || []).filter(link => link.user_id === profile.id).map(link => branchName(link.branch_id)).join(", ") || "No assigned branches"
                   : "—",
-            brand: profile.role === "ps" ? profile.assigned_brand || "—" : "—",
+            brand: isSalesStaff(profile.role) ? profile.assigned_brand || "—" : "—",
           }))
           .filter(row => matches(query, row.profile.full_name, row.profile.salesperson_code, row.role, row.brand, row.district, row.branch))
           .sort((a, b) => (roleRank[a.profile.role] ?? 9) - (roleRank[b.profile.role] ?? 9)
-            || (a.profile.role === "ps" ? natural(a.brand, b.brand) : natural(a.district, b.district))
+            || (isSalesStaff(a.profile.role) ? natural(a.brand, b.brand) : natural(a.district, b.district))
             || natural(a.profile.full_name, b.profile.full_name));
         const branchRows = liveData.branches
           .filter(branch => !ui.district || branch.district_id === ui.district)
@@ -7629,7 +7631,7 @@
 
   let transferPollBusy = false;
   async function refreshTransferAlerts() {
-    if (transferPollBusy || !currentProfile || currentProfile.role === "ps" || !liveData || workspaceWrites || modalRoot ||
+    if (transferPollBusy || !currentProfile || isSalesStaff(currentProfile.role) || !liveData || workspaceWrites || modalRoot ||
         document.visibilityState !== "visible" || (activePage === "inventory" && ["import","transfer"].includes(ui.invView))) return;
     const capturedClient = client, profileId = currentProfile.id;
     transferPollBusy = true;
@@ -8062,7 +8064,7 @@
       title: "Add user",
       intro: "A temporary password is generated and shown once. The user can change it after signing in.",
       submitLabel: "Create user",
-      body: `${fieldHTML("Role", "role", selectHTML("role", [["ps", "Product Specialist (PS)"], ["manager", "Branch Manager (BM)"], ["district_manager", "District Manager (DM)"], ["inventory_controller", "Inventory Controller"], ["stock_custodian", "Stock Custodian"]], "ps"))}
+      body: `${fieldHTML("Role", "role", selectHTML("role", [["ps", "Product Specialist (PS)"], ["ae", "Account Executive (AE)"], ["manager", "Branch Manager (BM)"], ["district_manager", "District Manager (DM)"], ["inventory_controller", "Inventory Controller"], ["stock_custodian", "Stock Custodian"]], "ps"))}
         ${fieldHTML("Full name", "name", '<input name="name" required autocomplete="off">')}
         ${fieldHTML("Login ID (username or mobile number)", "email", '<input name="email" autocomplete="off" autocapitalize="none">')}
         ${fieldHTML("Email (to send the invite, optional)", "contact", '<input name="contact" type="email" autocomplete="off" autocapitalize="none">')}
@@ -8074,7 +8076,7 @@
         <div id="user-brand-field">${fieldHTML("Brand (for brand monitoring)", "brand", `<input name="brand" list="brand-options" autocomplete="off" placeholder="e.g. Lg, Lg - Aircon, or Midea / Toshiba"><datalist id="brand-options">${knownBrands().map(brand => `<option value="${escapeHTML(brand)}"></option>`).join("")}</datalist>`)}</div>`,
       onReady: form => {
         const syncLogin = () => {
-          const ps = form.elements.role.value === "ps", code = form.elements.salesperson_code.value.trim();
+          const ps = isSalesStaff(form.elements.role.value), code = form.elements.salesperson_code.value.trim();
           form.elements.salesperson_code.required = ps && !form.elements.test_account.checked;
           form.elements.email.readOnly = ps && (!form.elements.test_account.checked || !!code);
           if (form.elements.email.readOnly) form.elements.email.value = code;
@@ -8089,8 +8091,8 @@
           form.querySelector("#branch-field").hidden = role === "district_manager" || onlyInventory;
           form.elements.district.closest(".field").hidden = onlyInventory;
           form.querySelector("#inventory-branches-field").hidden = !onlyInventory;
-          form.querySelector("#user-brand-field").hidden = role !== "ps";
-          form.querySelector("#user-sales-code-field").hidden = role !== "ps";
+          form.querySelector("#user-brand-field").hidden = !isSalesStaff(role);
+          form.querySelector("#user-sales-code-field").hidden = !isSalesStaff(role);
           syncLogin();
         };
         form.elements.salesperson_code.addEventListener("input", syncLogin);
@@ -8104,9 +8106,9 @@
         const onlyInventory = ["inventory_controller", "stock_custodian"].includes(role);
         const contactEmail = form.elements.contact.value.trim().toLowerCase();
         const salesCode = form.elements.salesperson_code.value.trim();
-        const testAccount = role === "ps" && form.elements.test_account.checked;
-        if (role === "ps" && !salesCode && !testAccount) throw new Error("Salesperson Code is required for a Product Specialist unless marked as a test account.");
-        const loginId = role === "ps" && salesCode ? salesCode : form.elements.email.value.trim() || contactEmail;
+        const testAccount = isSalesStaff(role) && form.elements.test_account.checked;
+        if (isSalesStaff(role) && !salesCode && !testAccount) throw new Error("Salesperson Code is required for a Product Specialist unless marked as a test account.");
+        const loginId = isSalesStaff(role) && salesCode ? salesCode : form.elements.email.value.trim() || contactEmail;
         if (!loginId) throw new Error("Enter a login ID (username or mobile number) or an email address.");
         const body = {
           role,
@@ -8124,7 +8126,7 @@
           if (!form.elements.branch.value) throw new Error("Create a branch in this district first.");
           body.branch_id = form.elements.branch.value;
         }
-        if (role === "ps") {
+        if (isSalesStaff(role)) {
           body.salesperson_code = form.elements.salesperson_code.value.trim() || null;
           body.test_account = testAccount;
           body.brand = uppercaseEntry(form.elements.brand.value);
@@ -8163,7 +8165,7 @@
       intro: "Fill one row per person. Everyone gets the same role, district and branch. Blank rows are ignored. PS accounts require brand and Salesperson Code; the code becomes their username. Test accounts may leave the code blank and enter a Login ID.",
       submitLabel: "Create users",
       wide: true,
-      body: `${fieldHTML("Role", "role", selectHTML("role", [["ps", "Product Specialist (PS)"], ["manager", "Branch Manager (BM)"], ["district_manager", "District Manager (DM)"], ["inventory_controller", "Inventory Controller"], ["stock_custodian", "Stock Custodian"]], "ps"))}
+      body: `${fieldHTML("Role", "role", selectHTML("role", [["ps", "Product Specialist (PS)"], ["ae", "Account Executive (AE)"], ["manager", "Branch Manager (BM)"], ["district_manager", "District Manager (DM)"], ["inventory_controller", "Inventory Controller"], ["stock_custodian", "Stock Custodian"]], "ps"))}
         ${fieldHTML("District", "district", selectHTML("district", liveData.districts.map(item => [item.id, item.name]), ui.district))}
         <div id="branch-field">${fieldHTML("Branch", "branch", '<select name="branch"></select>')}</div>
         <div id="inventory-branches-field" hidden>${inventoryAssignmentFields([])}</div>
@@ -8177,7 +8179,7 @@
       onReady: form => {
         let count = 5;
         const syncLogins = () => {
-          const ps = form.elements.role.value === "ps";
+          const ps = isSalesStaff(form.elements.role.value);
           for (let index = 0; index < count; index += 1) {
             const login = form.elements[`u${index}_1`], code = form.elements[`u${index}_4`], test = form.elements[`u${index}_test`];
             test.disabled = !ps;
@@ -8195,7 +8197,7 @@
           form.querySelector("#branch-field").hidden = role === "district_manager" || onlyInventory;
           form.elements.district.closest(".field").hidden = onlyInventory;
           form.querySelector("#inventory-branches-field").hidden = !onlyInventory;
-          form.querySelectorAll('[name$="_3"],[name$="_4"]').forEach(input => { input.disabled = role !== "ps"; });
+          form.querySelectorAll('[name$="_3"],[name$="_4"]').forEach(input => { input.disabled = !isSalesStaff(role); });
           syncLogins();
         };
         form.querySelector("#bulk-grid").addEventListener("input", syncLogins);
@@ -8220,7 +8222,7 @@
         const rows = [];
         for (let index = 0; index < form.bulkCount(); index += 1) {
           const value = col => (form.elements[`u${index}_${col}`]?.value || "").trim();
-          const entry = { name: value(0), login: value(1), email: value(2), brand: value(3), salesCode: value(4), testAccount: role === "ps" && form.elements[`u${index}_test`].checked, line: index + 1 };
+          const entry = { name: value(0), login: value(1), email: value(2), brand: value(3), salesCode: value(4), testAccount: isSalesStaff(role) && form.elements[`u${index}_test`].checked, line: index + 1 };
           if (entry.name || entry.login || entry.email || entry.brand || entry.salesCode) rows.push(entry);
         }
         if (!rows.length) throw new Error("Enter at least one user.");
@@ -8236,14 +8238,14 @@
           progress.textContent = `Creating ${index + 1} of ${rows.length}…`;
           try {
             const contactEmail = entry.email.toLowerCase();
-            if (role === "ps" && !entry.salesCode && !entry.testAccount) throw new Error("Salesperson Code is required unless marked as a test account.");
-            const loginId = role === "ps" && entry.salesCode ? entry.salesCode : entry.login || contactEmail;
+            if (isSalesStaff(role) && !entry.salesCode && !entry.testAccount) throw new Error("Salesperson Code is required unless marked as a test account.");
+            const loginId = isSalesStaff(role) && entry.salesCode ? entry.salesCode : entry.login || contactEmail;
             if (!entry.name) throw new Error("Missing full name.");
             if (!loginId) throw new Error("Missing login ID or email.");
             const body = { role, full_name: uppercaseEntry(entry.name), login: loginId, email: contactEmail, app_url: location.origin + location.pathname, district_id: onlyInventory ? null : form.elements.district.value };
             if (onlyInventory) body.branch_ids = branchIds;
             else if (role !== "district_manager") body.branch_id = form.elements.branch.value;
-            if (role === "ps") {
+            if (isSalesStaff(role)) {
               body.salesperson_code = entry.salesCode || null;
               body.test_account = entry.testAccount;
               body.brand = uppercaseEntry(entry.brand);
@@ -8356,9 +8358,10 @@
         });
         return;
       }
-      const currentBranch = role === "ps" ? person.branch_id : liveData.managerLinks.find(link => link.manager_id === person.id)?.branch_id;
+      const currentBranch = isSalesStaff(role) ? person.branch_id : liveData.managerLinks.find(link => link.manager_id === person.id)?.branch_id;
       const policy = {
         ps: "Their past sales stay with the old branch. In the new branch they start from zero and cannot see earlier records.",
+        ae: "Their past sales stay with the old branch. In the new branch they start from zero and cannot see earlier records.",
         manager: "Takes effect immediately: they lose access to the old branch and manage the new one. The old branch's history stays with the branch and the assignment is recorded.",
         district_manager: "Takes effect immediately: they lose the old district and cover the new one.",
       }[role];
@@ -8391,7 +8394,7 @@
       return;
     }
 
-    const isPs = role === "ps";
+    const isPs = isSalesStaff(role);
     openModal({
       title: `Update ${person.full_name}`,
       intro: `${roleLabels[role] || role}. Use Transfer to change district or branch.`,
@@ -8905,7 +8908,7 @@
     const id = record.ps_id;
     const code = String(record.salesperson_code || "").trim();
     const name = String(record.ps_name || "").trim();
-    const candidates = profiles.filter(person => person.role === "ps"
+    const candidates = profiles.filter(person => isSalesStaff(person.role)
       && (!record.branch_id || person.branch_id === record.branch_id)
       && (code ? String(person.salesperson_code || "").trim() === code : name && person.full_name?.trim().toLowerCase() === name.toLowerCase()));
     const person = (id ? profiles.find(person => person.id === id) || (currentProfile?.id === id ? currentProfile : null) : null)
@@ -9021,7 +9024,7 @@
       return exportWorkbook(inventorySheets(), `branchline-inventory-${localISODate()}`, true, format);
     }
     if (liveData.exportWarnings?.length) throw new Error(`Some datasets failed to load (${liveData.exportWarnings.join(", ")}). Reload successfully before exporting all tables.`);
-    const completeBrandLog = currentProfile.role === "ps" ? await fetchExportBrandLog(client, currentProfile.id) : [];
+    const completeBrandLog = isSalesStaff(currentProfile.role) ? await fetchExportBrandLog(client, currentProfile.id) : [];
     const savedUi = structuredClone(ui);
     const savedTables = { ...tableStore };
     const savedSalesExport = salesLogExport;
@@ -9029,7 +9032,7 @@
     const savedBrandLog = liveData.brandSales;
     const sheets = [];
     if (liveData.inventoryCatalog) sheets.push(...inventorySheets());
-    const isPs = currentProfile.role === "ps";
+    const isPs = isSalesStaff(currentProfile.role);
     const ids = new Set(liveData.branches.map(branch => branch.id));
     const add = (name, headers, rows) => sheets.push({ name, rows: [headers, ...rows] });
     const records = (name, items, columns) => add(name, columns.map(([label]) => label), items.map(item => columns.map(([, key]) => item[key] ?? "")));
@@ -9137,7 +9140,7 @@
   }
 
   function exportSales(format = "excel") {
-    if (currentProfile.role === "ps" && liveData.brandSalesError) throw new Error(liveData.brandSalesError);
+    if (isSalesStaff(currentProfile.role) && liveData.brandSalesError) throw new Error(liveData.brandSalesError);
     const stamp = localISODate();
     const sales = visibleSales().filter(sale => !salesLogExport || salesLogExport.has(sale.id));
     const detail = [["Sale date", "Invoice", "Customer", "District", "Branch", "Brand", "Category", "Sub-category", "Product", "Barcode", "Qty", "SRP", "Unit price", "Amount", "Mode of payment", "City / town", "Barangay", "Serial numbers", "Delivery / Pick up", "Sales code", "PS name"]];
@@ -9153,9 +9156,9 @@
     itemizedSaleLines(sales.flatMap(sale => linesForSale(sale.id).map(line => ({ sale, line })))).forEach(({ sale, line, serial }) => {
       detail.push([sale.sold_on, sale.invoice_number, sale.customer_name, branchDistrictName(sale.branch_id), branchName(sale.branch_id), line.brand, line.category || "", line.sub_category || "", line.model_description, line.barcode, Number(line.quantity), line.srp == null ? "" : Number(line.srp), Number(line.selling_price), window.BranchlineAnalytics.salesLineAmount(line, ui.salesBasis), sale.payment_mode || "", sale.city || "", sale.barangay || "", serial, fulfillmentLabel(sale), ...exportPsIdentity(sale)]);
     });
-    const sheets = [{ name: currentProfile.role === "ps" ? "My sales" : "Sales", rows: detail }];
+    const sheets = [{ name: isSalesStaff(currentProfile.role) ? "My sales" : "Sales", rows: detail }];
     if (["manager", "district_manager", "admin"].includes(currentProfile.role)) sheets.push(deliveryExport(sales));
-    if (currentProfile.role === "ps") {
+    if (isSalesStaff(currentProfile.role)) {
       sheets.push(brandLogExportSheet(liveData.brandSales));
     } else {
       sheets.push({ name: "By branch", rows: [["Branch", "Sales"], ...[...byBranch].sort((a, b) => b[1] - a[1])] });
@@ -9227,7 +9230,7 @@
     });
     openBreakdownModal({
       title: `${brand} · sales`,
-      intro: `${brandRange === "all" ? "All time" : brandFrom ? `${brandFrom} to ${brandThrough}` : periodLabel()} · ${currentProfile.role === "ps" ? "Your recorded sales" : "Sales in the selected branches"}.`,
+      intro: `${brandRange === "all" ? "All time" : brandFrom ? `${brandFrom} to ${brandThrough}` : periodLabel()} · ${isSalesStaff(currentProfile.role) ? "Your recorded sales" : "Sales in the selected branches"}.`,
       all,
       state: { brand: "", category: "", sub: "" },
       fileBase: `branchline-${brand.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-sales`,
@@ -9667,7 +9670,7 @@
     if (tableExport) chooseExportFormat(tableExport, format => exportTable(tableExport.dataset.exportTable, format));
     if (open === "sale") {
       if (currentProfile.role === "admin") openAdminTestSale();
-      else if (currentProfile.role === "ps") openSaleModal();
+      else if (isSalesStaff(currentProfile.role)) openSaleModal();
     }
     if (open === "promotion-sale") {
       try { openPromotionSaleLookup(); } catch (error) { alert(friendlyError(error)); }
@@ -9676,7 +9679,7 @@
       console.error("Unable to open promotion review.", error); alert(friendlyError(error));
     });
     if (open === "sales-return") {
-      if (!["ps","manager","district_manager","admin"].includes(currentProfile.role)) {
+      if (!["ps","ae","manager","district_manager","admin"].includes(currentProfile.role)) {
         alert("This account cannot post sales returns.");
         return;
       }
@@ -9710,7 +9713,7 @@
     const editSale = event.target.closest("[data-edit-sale]");
     const deliveryPerson = event.target.closest("[data-delivery-person]");
     if (deliveryPerson) openDeliveryDetails(deliveryPerson.dataset.deliveryPerson);
-    if (editSale && (currentProfile.role === "ps" || canCorrectBundleSale(currentProfile.role))) {
+    if (editSale && (isSalesStaff(currentProfile.role) || canCorrectBundleSale(currentProfile.role))) {
       const sale = [...liveData.sales, ...liveData.testSales].find(item => item.id === editSale.dataset.editSale);
       if (sale) openEditSaleModal(sale, editSale);
     }
@@ -9770,7 +9773,7 @@
     if (!button) return;
     const permission = document.querySelector("#push-permission");
     const status = document.querySelector("#push-status");
-    const eligible = !demoStore && ["ps","manager","inventory_controller","stock_custodian"].includes(currentProfile?.role);
+    const eligible = !demoStore && ["ps","ae","manager","inventory_controller","stock_custodian"].includes(currentProfile?.role);
     const off = Boolean(localStorage.getItem(pushOptOutKey()));
     button.hidden = !eligible;
     permission.hidden = !eligible || off || !pushSupported || !config.vapidPublicKey || Notification.permission !== "default";
@@ -9808,7 +9811,7 @@
 
   // Once the phone/browser has granted permission, every app open silently (re)registers this device for the signed-in PS.
   async function autoRegisterPush() {
-    if (demoStore || !pushSupported || !config.vapidPublicKey || !["ps","manager","inventory_controller","stock_custodian"].includes(currentProfile?.role)) return;
+    if (demoStore || !pushSupported || !config.vapidPublicKey || !["ps","ae","manager","inventory_controller","stock_custodian"].includes(currentProfile?.role)) return;
     if (Notification.permission !== "granted" || localStorage.getItem(pushOptOutKey())) return;
     try {
       await saveCurrentPushSubscription(await navigator.serviceWorker.ready);
@@ -9848,7 +9851,7 @@
     } catch (error) {
       alert(error.message || "Could not change notification settings.");
     }
-    await refreshPushButton(currentProfile?.role === "ps");
+    await refreshPushButton(isSalesStaff(currentProfile?.role));
   }
 
   // ---------- Pace pop-up shown after sign-in ----------
@@ -9876,7 +9879,7 @@
   }
 
   function showPacePopup() {
-    if (currentProfile?.role !== "ps" || pacePopupShown || localStorage.getItem(pushOptOutKey())) return;
+    if (!isSalesStaff(currentProfile?.role) || pacePopupShown || localStorage.getItem(pushOptOutKey())) return;
     const { actual, target } = personalTargetProgress("price");
     if (!(target > 0)) return;
     pacePopupShown = true;
