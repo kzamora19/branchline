@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "branchline-shell-v201-megapost-20261130";
+const CACHE_NAME = "branchline-shell-v201-web-2026112504";
 const APP_SHELL_URLS = [
   "./",
   "./index.html",
