@@ -146,7 +146,7 @@ body.bl-launcher-rail .bl-app-overlay{z-index:14}
 body.bl-launcher-rail nav.cards,body.bl-launcher-rail .apps-label{display:none}
 body.bl-launcher-rail .welcome h1{font-size:clamp(25px,4vw,38px)}
 body.bl-launcher-rail header .brand > img{display:none}
-body.bl-launcher-rail main:after{content:"Select Price Tag Generator, Sales Tracker, MegaFrame Studio, or MegaFlyer Studio using the Branchline logo on the left.";display:block;
+body.bl-launcher-rail main:after{content:"Select Price Tag Generator, Sales Tracker, MegaFrame Studio, MegaFlyer Studio, or MegaPost Studio using the Branchline logo on the left.";display:block;
   max-width:580px;background:#fff;border:1px solid #c7dbea;border-radius:12px;
   padding:20px 23px;color:#244364;font-size:16px;line-height:1.55}
 @media(max-width:760px){body.bl-launcher-rail main:after{content:"Tap the Branchline logo to choose an application."}}
@@ -280,7 +280,7 @@ body:has(#connected-shell:not([hidden]),#demo-app:not([hidden])) > .bl-startup-h
 /* Reserve the same desktop header columns on every Workspace route. */
 @media(min-width:1010px){
  html{scrollbar-gutter:stable}
- .bl-web-r6 > .bl-app-rail, .bl-startup-header{display:grid!important;grid-template-columns:clamp(44px,5vw,64px) minmax(0,22vw) minmax(0,1fr) repeat(4,clamp(44px,5vw,64px)) 44px clamp(110px,13vw,180px);align-items:center;column-gap:clamp(6px,1vw,16px);padding:8px 16px!important;box-sizing:border-box}
+ .bl-web-r6 > .bl-app-rail, .bl-startup-header{display:grid!important;grid-template-columns:clamp(44px,5vw,64px) minmax(0,22vw) minmax(0,1fr) repeat(5,clamp(40px,4.6vw,64px)) 44px clamp(110px,13vw,180px);align-items:center;column-gap:clamp(6px,1vw,16px);padding:8px 16px!important;box-sizing:border-box}
 
  .bl-web-r6 > .bl-app-rail > .bl-rail-brand, .bl-startup-header > .bl-startup-icon:first-child{grid-column:1;grid-row:1;justify-self:center}
  .bl-web-r6 > .bl-app-rail > .bl-r6-branchline-wordart, .bl-startup-header > .bl-startup-home{grid-column:2;grid-row:1;width:100%;min-width:0;margin:0!important;padding:0!important;border:0}
