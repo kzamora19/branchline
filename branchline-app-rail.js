@@ -5,17 +5,17 @@
 (() => {
   "use strict";
   const catalog = window.BranchlineApplications?.list;
-  if (!Array.isArray(catalog) || catalog.length !== 4) return;
-  const order = ["price-tag-generator", "sales-tracker", "megaframe-studio", "flyer-studio"];
+  if (!Array.isArray(catalog) || catalog.length !== 5) return;
+  const order = ["price-tag-generator", "sales-tracker", "megaframe-studio", "flyer-studio", "megapost-studio"];
   const directory = order.map(id => catalog.find(app => app.id === id));
   if (directory.some(app => !app)) return;
   const r6Icons = {
     "price-tag-generator": "ptg", "sales-tracker": "sales",
-    "megaframe-studio": "megaframe", "flyer-studio": "megaflyer"
+    "megaframe-studio": "megaframe", "flyer-studio": "megaflyer", "megapost-studio": "megapost"
   };
   const shortNames = {
     "price-tag-generator": "PTG", "sales-tracker": "Sales",
-    "megaframe-studio": "Frame", "flyer-studio": "Flyer"
+    "megaframe-studio": "Frame", "flyer-studio": "Flyer", "megapost-studio": "Post"
   };
   const isLauncher = !!document.querySelector("nav.cards[aria-label='Branchline applications']");
   const base = isLauncher ? "../" : "./";
@@ -39,12 +39,13 @@
       link.classList.add("is-active");
       link.setAttribute("aria-current", "page");
     }
-    const icon = document.createElement(nativeHost ? "span" : "img");
-    if (nativeHost) {
+    const useSprite=nativeHost&&app.id!=="megapost-studio";
+    const icon = document.createElement(useSprite ? "span" : "img");
+    if (useSprite) {
       icon.className = "bl-official-app-icon " + app.id;
     } else {
       icon.className = "bl-r6-app-icon";
-      icon.src = artwork + "Approved." + r6Icons[app.id] + ".png";
+      icon.src = artwork + "Approved." + r6Icons[app.id] + (app.id==="megapost-studio"?".svg":".png");
       icon.alt = "";
     }
     icon.setAttribute("aria-hidden", "true");
