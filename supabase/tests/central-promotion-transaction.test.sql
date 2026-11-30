@@ -112,3 +112,16 @@ begin
  if (public.central_promotion_recover_ticket('00000000-0000-0000-0000-000000000041')->>'found')::boolean is distinct from false then raise exception 'Foreign receipt exposed';end if;
 end;$recovery$;
 reset role;
+
+-- Emergency switch must stop actual recording, not just hide the UI.
+update branchline_private.central_promotion_ticket_switch set enabled=false;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000022',false);
+set role authenticated;
+do $gate$
+declare blocked boolean:=false;
+begin
+ begin perform public.save_central_promotion_sales('[{"ticket_id":"00000000-0000-0000-0000-000000000042","bundle_total":199.95}]','Synthetic Customer','GATE-OFF',(now() at time zone 'Asia/Manila')::date,'[]','Credit Card','Synthetic City','Synthetic Barangay','[]','pickup',null);
+ exception when others then if SQLERRM not like '%pilot is enabled only for Santiago%' then raise;end if;blocked:=true;end;
+ if not blocked then raise exception 'Disabled release gate accepted a write';end if;
+end;$gate$;
+reset role;

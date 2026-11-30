@@ -36,6 +36,9 @@ jobs:
             -f supabase/central-promotion-sale-transaction.sql \
             -f supabase/central-promotion-sale-payment-profile.sql \
             -f supabase/central-promotion-receipt-recovery.sql \
+            -f supabase/central-promotion-ticket-release-switch.sql \
+            -f supabase/central-promotion-controlled-activation.sql \
+            -c 'update branchline_private.central_promotion_ticket_switch set enabled=true' \
             -f supabase/tests/central-promotion-transaction.test.sql
       - uses: denoland/setup-deno@v2
         with:

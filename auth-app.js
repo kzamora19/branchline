@@ -5435,7 +5435,7 @@
               try {
                 const central=await readCentralPromotionCandidates(lookupClient,branchId,String(form.elements.promotion_barcode.value).trim());
                 if(client!==lookupClient||currentProfile?.id!==profileId||normBarcode(form.elements.promotion_barcode.value)!==code||!result.contains(preview))return;
-                const writeEnabled=config?.centralPromotionSales===true;
+                const writeEnabled=config?.centralPromotionSales===true&&String(liveData.branches.find(b=>b.id===branchId)?.code||'').toUpperCase()===config.centralPromotionPilotBranch;
                 if(writeEnabled&&central?.length){
                   const {data:reviewed,error}=await lookupClient.from("central_promotion_branch_matches").select("central_offer_id,source_digest,components").eq("branch_id",branchId).is("revoked_at",null).in("central_offer_id",central.map(item=>item.offer_id));
                   if(error)throw error;
@@ -5450,7 +5450,7 @@
                   return '<p>'+escapeHTML(String(item.description||"Promotion"))+' · '+escapeHTML(item.tag_price==null?"Tag price not available":formatMoney(item.tag_price))+
                   ' · '+escapeHTML(String(item.valid_from||"")+" to "+String(item.valid_to||""))+
                   ' · '+escapeHTML(String(item.source_file||"")+", page "+String(item.source_page||""))+
-                  (item.price_conflict?" · Competing offers: review required":index<0?(item.payment_profile==="card_straight_tag_this_v1"?" · Review only / branch match required":" · Payment terms require review"):" · Straight credit card / Tag This only")+'</p>'+
+                  (item.price_conflict?" · Competing offers: review required":index<0?(item.payment_profile==="card_straight_tag_this_v1"?(writeEnabled?" · Manager-reviewed branch match required":" · Review only — outside Santiago pilot"):" · Payment terms require review"):" · Straight credit card / Tag This only")+'</p>'+
                   (index>=0?'<button type="button" class="button button-outline" data-use-central-promotion="'+index+'">Use verified central promotion</button>':"");
                 }).join(""):"<p>No central offer for this exact barcode and authorized branch.</p>");
               } catch {
