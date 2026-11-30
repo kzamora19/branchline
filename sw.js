@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "branchline-shell-v201-web-2026113002";
+const CACHE_NAME = "branchline-shell-v201-web-2026113003";
 const APP_SHELL_URLS = [
   "./",
   "./index.html",
@@ -39,8 +39,8 @@ const APP_SHELL_URLS = [
   "./auth-app.js?v=ps-ranking-table-20261119",
   "./branchline-applications.js",
   "./branchline-applications.js?v=unified-five-apps-20261130",
-  "./branchline-app-rail.js?v=r6-web-20261130",
-  "./branchline-app-rail.css?v=r6-web-20261130",
+  "./branchline-app-rail.js?v=account-2026113003",
+  "./branchline-app-rail.css?v=account-2026113003",
   "./icons/r6/Approved.megapost.svg",
   "./branchline-applications.js?v=megaframe-pages-20261121",
   "./branchline-applications.js?v=unified-four-apps-20261122",
@@ -75,8 +75,8 @@ const APP_SHELL_URLS = [
   "./sales-history.js",
   "./daily-history.js",
   "./supabase-config.js",
-  "./updates/check.js?v=2026113002",
-  "./updates/check.css?v=2026113002",
+  "./updates/check.js?v=2026113003",
+  "./updates/check.css?v=2026113003",
   "./widgets/floating-widgets.css?v=2026112504",
   "./widgets/help-panel.css?v=2026112504",
   "./widgets/floating-widgets.js?v=2026112504",

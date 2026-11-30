@@ -87,6 +87,12 @@
     // Native WebView2 keeps its own original window chrome and app shortcuts.
     if (!nativeHost) {
       root.classList.add("bl-web-r6");
+      // Reserve the actual wrapped header height; never clip a long account identity.
+      const headerMedia=window.matchMedia("(min-width:761px)");
+      const measureHeader=()=>{if(headerMedia.matches){const h=Math.ceil(rail.getBoundingClientRect().height);if(h>0)root.style.setProperty("--bl-r6-header",h+"px");}else root.style.removeProperty("--bl-r6-header");};
+      if(typeof ResizeObserver==="function")new ResizeObserver(measureHeader).observe(rail);
+      headerMedia.addEventListener?.("change",measureHeader);
+      requestAnimationFrame(measureHeader);
       const megasaver = document.createElement("img");
       megasaver.className = "bl-r6-megasaver";
       megasaver.src = artwork + "FirstMegasaverHeader.png";

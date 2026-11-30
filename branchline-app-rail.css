@@ -280,7 +280,7 @@ body:has(#connected-shell:not([hidden]),#demo-app:not([hidden])) > .bl-startup-h
 /* Reserve the same desktop header columns on every Workspace route. */
 @media(min-width:1010px){
  html{scrollbar-gutter:stable}
- .bl-web-r6 > .bl-app-rail, .bl-startup-header{display:grid!important;grid-template-columns:clamp(44px,5vw,64px) minmax(0,22vw) minmax(0,1fr) repeat(5,clamp(40px,4.6vw,64px)) 44px clamp(110px,13vw,180px);align-items:center;column-gap:clamp(6px,1vw,16px);padding:8px 16px!important;box-sizing:border-box}
+ .bl-web-r6 > .bl-app-rail, .bl-startup-header{display:grid!important;grid-template-columns:clamp(44px,5vw,64px) minmax(0,19vw) minmax(0,1fr) repeat(5,clamp(40px,4.6vw,64px)) 44px clamp(164px,19vw,300px);align-items:center;column-gap:clamp(6px,1vw,16px);padding:8px 16px!important;box-sizing:border-box}
 
  .bl-web-r6 > .bl-app-rail > .bl-rail-brand, .bl-startup-header > .bl-startup-icon:first-child{grid-column:1;grid-row:1;justify-self:center}
  .bl-web-r6 > .bl-app-rail > .bl-r6-branchline-wordart, .bl-startup-header > .bl-startup-home{grid-column:2;grid-row:1;width:100%;min-width:0;margin:0!important;padding:0!important;border:0}
@@ -302,4 +302,15 @@ body:has(#connected-shell:not([hidden]),#demo-app:not([hidden])) > .bl-startup-h
 @media(max-width:760px){
  #connected-shell > .connected-sidebar > .brand,
  #demo-app > .sidebar > .brand{display:none!important}
+}
+
+/* Account identity: full text, readable type, and room for long names/roles. */
+.bl-web-r6 .bl-r6-account summary strong,.bl-web-r6 .bl-r6-account summary small,.connected-account strong,.connected-account small{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;word-break:normal;line-height:1.25}
+@media(min-width:761px){
+ .bl-web-r6>.bl-app-rail{height:auto;min-height:96px}
+ .bl-web-r6>.bl-app-rail .bl-r6-account{flex:0 1 clamp(164px,19vw,300px);max-width:300px;min-width:0}
+ .bl-web-r6 .bl-r6-account summary{max-width:none;overflow:visible;padding:5px 4px;text-align:right}
+ .bl-web-r6 .bl-r6-account summary strong{font-size:clamp(12px,1.05vw,16px);font-weight:700}
+ .bl-web-r6 .bl-r6-account summary small{font-size:clamp(11px,.8vw,12px);margin-top:3px}
+ .bl-web-r6 .bl-r6-account .connected-account{max-width:min(320px,90vw)}
 }
