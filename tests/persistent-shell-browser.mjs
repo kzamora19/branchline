@@ -65,6 +65,17 @@ try{
  const full=await page.locator("#account-name").textContent();
  assert.equal(full,apps[0].name);
  assert.equal(await page.locator("#account-role").textContent(),apps[0].role);
+ // Changing the PTG session marker from a child must discard the PTG
+ // family of cached frames without discarding the independent Sales session.
+ await select("ptg");
+ const ptgDoc=page.frameLocator("iframe[data-app=ptg]").locator("body");
+ await ptgDoc.evaluate(()=>localStorage.setItem("ptg_app_session_id","synthetic-session"));
+ await ptgDoc.evaluate(()=>localStorage.removeItem("ptg_app_session_id"));
+ await page.waitForFunction(()=>document.querySelectorAll("#workspace-content iframe").length===1);
+ assert.equal(await page.locator("iframe[data-app=sales]").count(),1);
+ await select("sales");
+ assert.equal(await page.frameLocator("iframe[data-app=sales]").getByLabel("Unsaved draft").inputValue(),"Retained sales");
+ assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
  assert.deepEqual(errors,[]);
  console.log("Six application fixtures: persistent header, retained drafts, no extra loads, active controls, sign-out clearing and long mobile identity verified.");
 }finally{await browser.close();}
