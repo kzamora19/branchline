@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "branchline-shell-v200-web-2026112504";
+const CACHE_NAME = "branchline-shell-v201-megapost-20261130";
 const APP_SHELL_URLS = [
   "./",
   "./index.html",
@@ -38,6 +38,10 @@ const APP_SHELL_URLS = [
   "./ps-performance.js",
   "./auth-app.js?v=ps-ranking-table-20261119",
   "./branchline-applications.js",
+  "./branchline-applications.js?v=unified-five-apps-20261130",
+  "./branchline-app-rail.js?v=r6-web-20261130",
+  "./branchline-app-rail.css?v=r6-web-20261130",
+  "./icons/r6/Approved.megapost.svg",
   "./branchline-applications.js?v=megaframe-pages-20261121",
   "./branchline-applications.js?v=unified-four-apps-20261122",
   "./auth-app.js?v=apps-hub-20261119",
