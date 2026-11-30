@@ -14,6 +14,7 @@ const fragment = (start, end) => {
 test("manual per-PS targets are not allowed to override the equal branch share", () => {
   const block = fragment("  function personalTargetProgress(", "  function psTargetCharts(");
   const ctx = vm.createContext({
+    isSalesStaff: vm.runInNewContext(app.match(/const isSalesStaff = ([^;]+);/)[1]),
     currentProfile: { id: "ps-a", branch_id: "santiago" },
     liveData: {
       psDashboard: { ps_count: 17 },
@@ -49,6 +50,7 @@ test("PS ranking includes active zero-sale members, excludes inactive/test PS, a
     { id: "s3", ps_id: "a", branch_id: "elsewhere", sold_on: "2026-11-19" },
   ];
   const ctx = vm.createContext({
+    isSalesStaff: vm.runInNewContext(app.match(/const isSalesStaff = ([^;]+);/)[1]),
     liveData: {
       profiles: people, sales,
       targets: [{ branch_id: "b", month: "2026-11-01", amount: 9000000 }],
@@ -82,6 +84,7 @@ test("PS ranking includes active zero-sale members, excludes inactive/test PS, a
 test("manager overview replaces individual-goal editor with read-only equal-share achievements", () => {
   const block = fragment("  function psIndividualTargetPanel()", "  // Local, per-account and per-day snooze.");
   const ctx = vm.createContext({
+    isSalesStaff: vm.runInNewContext(app.match(/const isSalesStaff = ([^;]+);/)[1]),
     currentProfile: { role: "manager" },
     ui: { period: "month", month: "2026-11" },
     liveData: {
