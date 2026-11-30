@@ -99,6 +99,22 @@ main .cards .app-icon{width:60px;height:60px;flex:0 0 60px;object-fit:contain;bo
 <script src="../branchline-applications.js?v=unified-five-apps-20261130"></script>
 <script src="../branchline-app-rail.js?v=account-2026113003"></script>
 <script>
+// The browser/PWA launcher opens the retained Workspace host. Native WebView2
+// installations retain their existing navigation contract.
+if (window.self === window.top && !window.chrome?.webview && location.origin === "https://kzamora19.github.io") {
+  const host = "/first-megasaver-ptg/workspace/mobile/";
+  const ids = {"price-tag-generator":"ptg","sales-tracker":"sales","megaframe-studio":"megaframe","flyer-studio":"flyer","megapost-studio":"megapost"};
+  document.addEventListener("click", event => {
+    if(event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest("a");
+    if(!link || !link.closest("nav.cards, .bl-app-rail, .bl-app-drawer")) return;
+    const match = link.dataset.app || window.BranchlineApplications?.list.find(app =>
+      app.id === "sales-tracker" ? new URL(link.href).pathname === "/branchline/" : link.href === app.url)?.id;
+    if(!ids[match]) return;
+    event.preventDefault();
+    location.assign(host + "?app=" + encodeURIComponent(ids[match]));
+  });
+}
 document.getElementById("dashboard-release").textContent = document.querySelector("[data-branchline-web-release]").dataset.releaseLabel;
 if (window.chrome?.webview || window.matchMedia("(display-mode: standalone)").matches || navigator.standalone) {
   document.getElementById("install-message").textContent = "Branchline Workspace is installed on this device.";
