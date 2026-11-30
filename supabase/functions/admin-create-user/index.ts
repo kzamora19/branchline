@@ -285,6 +285,10 @@ Deno.serve(async (request) => {
       if (!branch) return reply(400, { error: "That branch does not belong to the chosen district." });
     }
 
+    // The caller is already verified as an active company administrator.
+    // Validate the complete assignment without writing anything first.
+    if (input.action === "workspace_validate") return reply(200, { ok: true });
+
     const password = temporaryPassword();
     const { data: created, error: createError } = await admin.auth.admin.createUser({
       email,
@@ -353,7 +357,7 @@ Deno.serve(async (request) => {
     }
 
     let emailStatus = "not_configured";
-    if (contactEmail) {
+    if (contactEmail && input.action !== "workspace_prepare") {
       emailStatus = await sendInvite({
         to: contactEmail,
         name: fullName,
@@ -363,8 +367,10 @@ Deno.serve(async (request) => {
       });
     }
 
-    return reply(200, { user_id: userId, email, login_id: loginId, temporary_password: password, invitation_url: invitation.url, email_status: emailStatus });
+    return reply(200, { user_id: userId, email, login_id: loginId, temporary_password: password, invitation_url: invitation.url, email_status: input.action === "workspace_prepare" ? "prepared" : emailStatus });
   } catch (error) {
     return reply(500, { error: error instanceof Error ? error.message : "Unexpected error." });
   }
 });
+
+
