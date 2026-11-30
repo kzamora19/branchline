@@ -12,6 +12,7 @@ function section(start, end) {
 }
 function context(extra = {}) {
   const result = vm.createContext({
+    isSalesStaff: vm.runInNewContext(source.match(/const isSalesStaff = ([^;]+);/)[1]),
     ui: { salesBasis: "price" },
     liveData: { profiles: [], branches: [] }, currentProfile: null,
     escapeHTML: value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]),
