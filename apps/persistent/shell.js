@@ -1,0 +1,137 @@
+/* Isolated integration preview. Never reads, forwards or stores credentials.
+ * Only trusted same-origin application documents are styled/observed.
+ * Protected editor iframes stay opaque; their original authorization remains in charge. */
+(() => {
+  "use strict";
+  const apps = [
+    {id:"ptg",name:"Price Tag Generator",icon:"ptg.png",path:"/first-megasaver-ptg/"},
+    {id:"sales",name:"Sales Tracker",icon:"sales.png",path:"/branchline/"},
+    {id:"megaframe",name:"MegaFrame Studio",icon:"megaframe.png",path:"/first-megasaver-ptg/studios/?studio=megaframe"},
+    {id:"flyer",name:"MegaFlyer Studio",icon:"megaflyer.png",path:"/first-megasaver-ptg/studios/?studio=flyer"},
+    {id:"megapost",name:"MegaPost Studio",icon:"megapost.svg",path:"/first-megasaver-ptg/studios/megapost/"},
+  ];
+  const frames = new Map();
+  const artwork="../../icons/r6/Approved.";
+  const content=document.getElementById("workspace-content");
+  const welcome=document.getElementById("workspace-welcome");
+  const accountName=document.getElementById("account-name");
+  const accountRole=document.getElementById("account-role");
+  const accountStatus=document.getElementById("account-status");
+  const notifications=document.getElementById("workspace-notifications");
+  const account=document.getElementById("workspace-account");
+  let current=null;
+  function knownDocument(frame){
+    try{
+      const url=new URL(frame.contentWindow.location.href);
+      if(url.origin!==location.origin || url.username || url.password)return null;
+      if(!["/branchline/","/first-megasaver-ptg/","/megaframe-studio/studio/","/flyer-studio/studio/"].some(p=>url.pathname.startsWith(p)))return null;
+      if(url.pathname.startsWith("/branchline/apps/persistent/"))return null;
+      return frame.contentDocument;
+    }catch{return null;}
+  }
+  function activeDocument(){return current?knownDocument(frames.get(current)):null;}
+  // Scoped only to the outer document; no access to a nested private editor.
+  const embeddedCSS = [
+    "html.bl-persistent-embedded .bl-app-rail,html.bl-persistent-embedded .bl-startup-host,html.bl-persistent-embedded .ptg-universal-app-rail{display:none!important}",
+    "html.bl-persistent-embedded .bl-web-r6{--bl-r6-header:0px!important;padding-top:0!important}",
+    "html.bl-persistent-embedded .ptg-web-r6{--ptg-web-header:0px!important;padding-top:0!important}",
+    "html.bl-persistent-embedded .bl-web-r6 .connected-topbar,html.bl-persistent-embedded .bl-web-r6 .topbar{top:0!important}",
+    "html.bl-persistent-embedded .bl-web-r6 .connected-topbar #connected-menu,html.bl-persistent-embedded .bl-web-r6 .topbar #mobile-menu{display:inline-flex!important}",
+    "html.bl-persistent-embedded body.bl-protected-shell>header,html.bl-persistent-embedded .mp-header{display:none!important}",
+    "html.bl-persistent-embedded .bl-mobile-brand,html.bl-persistent-embedded .ptg-official-mobile-logo{display:none!important}",
+    "html.bl-persistent-embedded .bl-protected-app-open .bl-protected-app-overlay{display:none!important}"
+  ].join("\n");
+  const attached=new WeakSet();
+  function attach(frame){
+    const doc=knownDocument(frame);
+    if(!doc)return;
+    if(!doc.getElementById("branchline-persistent-preview-css")){
+      const style=doc.createElement("style");
+      style.id="branchline-persistent-preview-css";style.textContent=embeddedCSS;doc.head.append(style);
+    }
+    doc.documentElement.classList.add("bl-persistent-embedded");
+    if(attached.has(doc))return;
+    attached.add(doc);
+    // Only existing application switch links, never customer/project links or auth actions.
+    doc.addEventListener("click",event=>{
+      if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+      const link=event.target.closest?.(".bl-rail-link,.bl-drawer-link,.ptg-official-app-choice,.bl-protected-app-link,.mp-header-apps a,.bl-r6-branchline-wordart");
+      if(!link||!link.href)return;
+      const target=new URL(link.href,location.origin);
+      if(target.origin!==location.origin||target.hash||target.username||target.password)return;
+      if(target.pathname==="/branchline/apps/"){event.preventDefault();open(null);return;}
+      const found=apps.find(a=>{const u=new URL(a.path,location.origin);return u.pathname===target.pathname&&u.search===target.search;});
+      if(found){event.preventDefault();open(found.id);}
+    },true);
+  }
+  function setText(node,text){if(node.textContent!==text)node.textContent=text;}
+  function sync(){
+    const doc=activeDocument();
+    if(!doc){setText(accountName,current?"Account":"Branchline Workspace");setText(accountRole,current?"Sign in within the application":"Select an application");notifications.classList.remove("has-notices");return;}
+    const selectors=[".bl-r6-account summary",".ptg-r6-account summary","#workspace-account:not([hidden]) summary",".mp-account summary"];
+    let identity=selectors.map(s=>doc.querySelector(s)).find(el=>el&&el.querySelector("strong")?.textContent.trim());
+    let name=identity?.querySelector("strong")?.textContent.trim()||"";
+    let role=identity?.querySelector("small")?.textContent.trim()||"";
+    if(!name&&doc.querySelector("#connected-shell:not([hidden])")){
+      name=doc.getElementById("connected-user-name")?.textContent.trim()||"";
+      role=doc.getElementById("connected-user-role")?.textContent.trim()||"";
+    }
+    // Login pages must not reuse the previous application's account identity.
+    setText(accountName,name||"Account");
+    setText(accountRole,role||"Sign in within the application");
+    const bell=doc.querySelector("#bl-release-check>.bl-update-bell");
+    notifications.classList.toggle("has-notices",!!bell&&(bell.classList.contains("has-notices")||bell.classList.contains("has-update")));
+  }
+  function open(id){
+    if(id!==null&&!apps.some(a=>a.id===id))return;
+    account.open=false;setText(accountStatus,"");
+    current=id;
+    if(id&&!frames.has(id)){
+      const app=apps.find(a=>a.id===id);
+      const frame=document.createElement("iframe");
+      frame.title=app.name;frame.dataset.app=id;
+      frame.referrerPolicy="no-referrer";
+      frame.allow="clipboard-write; web-share";
+      frame.src=new URL(app.path,location.origin).href;
+      frame.addEventListener("load",()=>{attach(frame);if(current===id)sync();});
+      frames.set(id,frame);content.append(frame);
+    }
+    for(const [key,frame] of frames){frame.hidden=key!==id;if(key!==id)knownDocument(frame)?.documentElement.classList.add("bl-persistent-embedded");}
+    welcome.hidden=id!==null;
+    document.querySelectorAll("#workspace-apps [data-app]").forEach(b=>{if(b.dataset.app===id)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});
+    if(id)attach(frames.get(id));
+    sync();
+  }
+  function choice(app,compact){
+    const button=document.createElement("button");button.type="button";button.dataset.app=app.id;button.title=app.name;button.setAttribute("aria-label","Open "+app.name);
+    const img=document.createElement("img");img.src=artwork+app.icon;img.alt="";button.append(img);
+    if(!compact){const label=document.createElement("span");label.textContent=app.name;button.append(label);}
+    button.addEventListener("click",()=>open(app.id));return button;
+  }
+  for(const app of apps){document.getElementById("workspace-apps").append(choice(app,true));document.getElementById("workspace-choices").append(choice(app,false));}
+  document.getElementById("workspace-home").addEventListener("click",()=>open(null));
+  document.getElementById("workspace-menu").addEventListener("click",()=>{
+    const doc=activeDocument();
+    const button=doc?.querySelector(".bl-web-r6 .bl-rail-brand,.ptg-web-r6 .ptg-official-brand-logo,.bl-protected-brand,#connected-menu,#mobile-menu");
+    if(button)button.click();else open(null);
+  });
+  // Preserve access to original app controls; this preview does not emulate
+  // an app's sign-out, authorization, or notification data.
+  function revealControls(message){
+    const doc=activeDocument();
+    if(!doc){setText(accountStatus,"Open an application first.");account.open=true;return;}
+    doc.documentElement.classList.remove("bl-persistent-embedded");
+    setText(accountStatus,message);account.open=true;
+  }
+  document.getElementById("account-controls").addEventListener("click",()=>revealControls("Use the original account menu in the application content."));
+  notifications.addEventListener("click",()=>{
+    const doc=activeDocument();const bell=doc?.querySelector("#bl-release-check>.bl-update-bell");
+    if(!bell){revealControls("The selected app has no available notification panel.");return;}
+    // The app still owns its actual notifications and update actions.
+    doc.documentElement.classList.remove("bl-persistent-embedded");bell.click();
+  });
+  // Only update the text and badge, never recreate the header or active frame.
+  window.setInterval(sync,350);
+  window.addEventListener("pagehide",()=>{});
+  open(null);
+})();
