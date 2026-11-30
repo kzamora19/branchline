@@ -6,37 +6,65 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  const errors=[];
  page.on("pageerror",e=>errors.push(e.message));
- const fixture=(name,role,kind)=>`<!doctype html><html><head><title>${name}</title></head><body><header class="${kind}"><details class="bl-r6-account"><summary><strong>${name}</strong><small>${role}</small></summary></details></header><input aria-label="Unsaved draft" value=""><div style="height:1800px"></div></body></html>`;
- await page.route(origin+"/branchline/",r=>r.fulfill({contentType:"text/html",body:fixture("Test Sales Staff","Account Executive · Corporate","bl-app-rail")}));
- await page.route(origin+"/first-megasaver-ptg/",r=>r.fulfill({contentType:"text/html",body:fixture("Test PTG Staff","Team Leader","ptg-universal-app-rail")}));
- // Real preview shell assets are served from the checkout; only application
- // documents are synthetic to avoid accessing production sessions.
+ const apps=[
+  {id:"sales",path:"/branchline/",name:"Test Sales Staff With A Very Long Account Name",role:"Account Executive · Corporate Sales and Branch Assignment",header:"bl-app-rail",identity:"bl-r6-account"},
+  {id:"ptg",path:"/first-megasaver-ptg/",name:"Test PTG Staff",role:"Team Leader",header:"ptg-universal-app-rail",identity:"ptg-r6-account"},
+  {id:"megaframe",path:"/first-megasaver-ptg/studios/?studio=megaframe",name:"Test Frame Staff",role:"Team Leader",header:"protected",identity:"studio"},
+  {id:"flyer",path:"/first-megasaver-ptg/studios/?studio=flyer",name:"Test Flyer Staff",role:"Branch Admin",header:"protected",identity:"studio"},
+  {id:"megapost",path:"/first-megasaver-ptg/studios/megapost/",name:"Test Post Staff",role:"Team Leader",header:"mp-header",identity:"mp-account"},
+  {id:"desk",path:"/first-megasaver-ptg/data-desk/",name:"Test Data Desk Staff",role:"System Admin",header:"ptg-universal-app-rail",identity:"ptg-r6-account"}
+ ];
+ const counts=new Map();
+ for(const app of apps){
+  await page.route(origin+app.path,route=>{
+   counts.set(app.id,(counts.get(app.id)||0)+1);
+   const id=app.identity==="studio"?'id="workspace-account"':'class="'+app.identity+'"';
+   const body=app.header==="protected"?'class="bl-protected-shell"':'';
+   const menu=app.id==="megapost"?'<nav class="mp-sidebar"><button aria-label="Toggle sidebar" onclick="document.body.dataset.menu=\'opened\'">Tools</button></nav>':'';
+   const fixture=`<!doctype html><html><head><title>${app.name}</title></head><body ${body}><header class="${app.header}"><details ${id}><summary><strong>${app.name}</strong><small>${app.role}</small></summary><button class="secondary-button" onclick="document.querySelector('header').hidden=true">Sign out</button></details></header>${menu}<input aria-label="Unsaved draft" value=""><div id="bl-release-check"><button class="bl-update-bell has-notices" aria-expanded="false" onclick="this.setAttribute('aria-expanded','true');document.getElementById('bl-update-dropdown').hidden=false">Updates</button><div id="bl-update-dropdown" hidden>Application notification</div></div><div style="height:1800px"></div></body></html>`;
+   return route.fulfill({contentType:"text/html",body:fixture});
+  });
+ }
+ // Real shell, synthetic application documents reflecting each app's account
+ // and navigation markup. No production credentials or private editor access.
  await page.goto(origin+"/apps/persistent/");
  const header=await page.locator("#workspace-header").elementHandle();
- await page.locator("#workspace-apps [data-app=sales]").click();
- const sales=page.frameLocator("iframe[data-app=sales]");
- await sales.getByLabel("Unsaved draft").fill("Unsaved invoice note");
- await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Test Sales Staff");
- assert.equal(await sales.locator("header").evaluate(el=>getComputedStyle(el).display),"none");
- await page.locator("#workspace-apps [data-app=ptg]").click();
- const ptg=page.frameLocator("iframe[data-app=ptg]");
- await ptg.getByLabel("Unsaved draft").fill("PTG batch retained");
- await page.waitForFunction(()=>document.querySelector("#account-role").textContent==="Team Leader");
- assert.equal(await page.locator("iframe[data-app=sales]").count(),1);
- assert.equal(await page.locator("iframe[data-app=sales]").isVisible(),false);
- await page.locator("#workspace-apps [data-app=sales]").click();
- assert.equal(await sales.getByLabel("Unsaved draft").inputValue(),"Unsaved invoice note");
- assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
- await sales.locator("header").evaluate(el=>{el.hidden=true;});
+ const select=async id=>{
+   if(id==="desk"){await page.locator("#workspace-account summary").click();await page.locator("#workspace-desk").click();}
+   else await page.locator("#workspace-apps [data-app="+id+"]").click();
+   await page.locator("iframe[data-app="+id+"]").waitFor({state:"visible"});
+ };
+ for(const app of apps){
+   await select(app.id);
+   const frame=page.frameLocator("iframe[data-app="+app.id+"]");
+   await frame.getByLabel("Unsaved draft").fill("Retained "+app.id);
+   await page.waitForFunction(name=>document.querySelector("#account-name").textContent===name,app.name);
+   assert.equal(await frame.locator("header").evaluate(el=>getComputedStyle(el).display),"none");
+   assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
+ }
+ for(const app of apps){
+   await select(app.id);
+   const frame=page.frameLocator("iframe[data-app="+app.id+"]");
+   assert.equal(await frame.getByLabel("Unsaved draft").inputValue(),"Retained "+app.id);
+   assert.equal(counts.get(app.id),1,"No reload for "+app.id);
+   assert.equal(await page.locator("#workspace-content iframe:visible").count(),1);
+ }
+ await select("megapost");
+ await page.locator("#workspace-menu").click();
+ assert.equal(await page.frameLocator("iframe[data-app=megapost]").locator("body").getAttribute("data-menu"),"opened");
+ await page.locator("#workspace-notifications").click();
+ await page.frameLocator("iframe[data-app=megapost]").getByText("Application notification").waitFor({state:"visible"});
+ assert.equal(await page.frameLocator("iframe[data-app=megapost]").locator("header").evaluate(el=>getComputedStyle(el).display),"none");
+ await page.locator("#workspace-account summary").click();
+ await page.locator("#account-controls").click();
  await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Account");
- await sales.locator("header").evaluate(el=>{el.hidden=false;});
- await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Test Sales Staff");
- await page.locator("#workspace-home").click();
- await page.locator("#workspace-apps [data-app=ptg]").click();
- assert.equal(await ptg.getByLabel("Unsaved draft").inputValue(),"PTG batch retained");
+ await select("sales");
  await page.setViewportSize({width:390,height:844});
  assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
  assert.ok(await page.locator("#workspace-header").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Mobile header must not overflow horizontally");
+ const full=await page.locator("#account-name").textContent();
+ assert.equal(full,apps[0].name);
+ assert.equal(await page.locator("#account-role").textContent(),apps[0].role);
  assert.deepEqual(errors,[]);
- console.log("Persistent shell: header identity retained; application frames, drafts, account role and mobile width verified.");
+ console.log("Six application fixtures: persistent header, retained drafts, no extra loads, active controls, sign-out clearing and long mobile identity verified.");
 }finally{await browser.close();}
