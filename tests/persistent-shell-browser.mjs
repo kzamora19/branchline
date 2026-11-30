@@ -27,6 +27,10 @@ try{
  await page.locator("#workspace-apps [data-app=sales]").click();
  assert.equal(await sales.getByLabel("Unsaved draft").inputValue(),"Unsaved invoice note");
  assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
+ await sales.locator("header").evaluate(el=>{el.hidden=true;});
+ await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Account");
+ await sales.locator("header").evaluate(el=>{el.hidden=false;});
+ await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Test Sales Staff");
  await page.locator("#workspace-home").click();
  await page.locator("#workspace-apps [data-app=ptg]").click();
  assert.equal(await ptg.getByLabel("Unsaved draft").inputValue(),"PTG batch retained");
