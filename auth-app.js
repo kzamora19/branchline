@@ -2768,11 +2768,11 @@
     return history.length ? [...real, ...window.BranchlineDailyHistory.historyWalkins(history, real)] : real;
   }
 
-  function analyticsFacts(ids) {
+  function analyticsFacts(ids, basis = ui.salesBasis, excludeTest = false) {
     const sales = isSalesStaff(currentProfile.role) ? visibleSales() : liveData.sales;
     const facts = [];
     sales.forEach(sale => {
-      if (!ids.has(sale.branch_id)) return;
+      if (!ids.has(sale.branch_id) || (excludeTest && isTestSale(sale, liveData.testPsIds))) return;
       linesForSale(sale.id).forEach(line => {
         facts.push({
           date: sale.sold_on.slice(0, 10),
@@ -2786,7 +2786,7 @@
           product: (line.model_description || "").trim() || "Unnamed product",
           barcode: line.barcode,
           quantity: Number(line.quantity),
-          amount: window.BranchlineAnalytics.salesLineAmount(line, ui.salesBasis),
+          amount: window.BranchlineAnalytics.salesLineAmount(line, basis),
           srpAmount: line.srp != null && Number(line.srp) > 0 && Number(line.selling_price) > 0 ? Number(line.srp) * Number(line.quantity) : 0,
           soldAmount: line.srp != null && Number(line.srp) > 0 && Number(line.selling_price) > 0 ? Number(line.selling_price) * Number(line.quantity) : 0,
         });
@@ -3756,6 +3756,48 @@
     );
   }
 
+  // R6 BI lab only. Reuses authorized branch scope and established history reconciliation.
+  function executiveDashboardPanel() {
+    if (!["manager","district_manager","admin"].includes(currentProfile.role)) return "";
+    const A = window.BranchlineAnalytics, ids = scopeBranchIds(), month = anchorMonth(), today = localISODate();
+    if (!ids.size || month > today.slice(0,7)) return "";
+    const through = month === today.slice(0,7) ? today : A.monthEnd(month);
+    const facts = analyticsFacts(ids, "price", true);
+    const reconciled = withHistoryFacts(facts, ids, false);
+    const priorThrough = A.sameDayPriorYear(through);
+    const covered = (from,to) => {
+      const seen = new Set(reconciled.filter(row => row.date >= from && row.date <= to).map(row=>row.branchId));
+      return [...ids].every(id=>seen.has(id));
+    };
+    const targets = liveData.targets.filter(row=>ids.has(row.branch_id) && row.month.slice(0,7)===month && Number(row.amount)>0);
+    const m = A.executiveMetrics({
+      month, through, today, daily:A.dailyTotals(reconciled), rules:calendarForecastRules(ids),
+      target:targets.reduce((sum,row)=>sum+Number(row.amount),0),
+      targetCoverageComplete:new Set(targets.map(row=>row.branch_id)).size===ids.size,
+      transactions:withHistoryTransactions(facts.filter(row=>row.quantity>0),ids,false),
+      storeCounts:storeCountsFor(ids,false),
+      currentAvailable:covered(A.monthStart(month),through),
+      priorAvailable:covered(A.monthStart(priorThrough.slice(0,7)),priorThrough)
+    });
+    const money = v=>v==null?"Unavailable":formatMoney(v);
+    const rate = v=>v==null?"Unavailable":(v*100).toFixed(1)+"%";
+    const card=(label,value,note)=>`<article class="connected-metric"><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong><small>${escapeHTML(note)}</small></article>`;
+    const cards=[
+      card("Net sales",money(m.actual),m.yoy==null?"Prior-year comparison unavailable":`${rate(m.yoy)} vs same elapsed month last year`),
+      card("Monthly target achievement",rate(m.achievement),`Target: ${money(m.target)}`),
+      card("Projected month-end",money(m.forecast.value),m.forecast.status==="projected"?"Projection, not a commitment":m.forecast.status==="final"?"Closed month":"Insufficient data"),
+      card("Store conversion",rate(m.conversion),`${m.trafficCoverage} recorded branch-days; store counts only`),
+      card("Net sales per purchase invoice",money(m.netSalesPerPurchase),"Net sales includes returns; purchase count excludes return-only invoices where detail is available."),
+      card("Gross profit margin","Unavailable","Verified acquisition-cost records required")
+    ].join("");
+    const scaleMax=Math.max(1,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value),...m.expectedSeries.map(p=>p.value));
+    const scaleMin=Math.min(0,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value));
+    const pts=points=>points.map(p=>`${40+(p.day-1)*680/Math.max(1,m.series.days-1)},${185-(p.value-scaleMin)*155/(scaleMax-scaleMin)}`).join(" ");
+    const chart=m.series.actual.length?`<div class="connected-table-wrap"><svg role="img" aria-label="Monthly cumulative net sales, expected pace and forecast" viewBox="0 0 760 220" style="width:100%;min-width:300px;max-height:300px"><line x1="40" y1="185" x2="720" y2="185" stroke="#cbd5e1"/><polyline points="${pts(m.expectedSeries)}" fill="none" stroke="#64748b" stroke-width="2"/><polyline points="${pts(m.series.actual)}" fill="none" stroke="#1457c8" stroke-width="3"/><polyline points="${pts(m.series.forecast)}" fill="none" stroke="#0e9688" stroke-width="3" stroke-dasharray="7 5"/><text x="40" y="208" font-size="12" fill="currentColor">Day 1</text><text x="720" y="208" text-anchor="end" font-size="12" fill="currentColor">Day ${m.series.days}</text></svg><p class="an-note">Blue: actual · Gray: expected target pace · Dashed teal: forecast</p></div>`:"";
+    const status=m.achievement==null||m.expected==null?"Target pace cannot be evaluated with the available records.":m.achievement>=m.expected?"Recorded sales are on or above expected pace.":"Recorded sales are behind expected pace. Review the existing traffic and brand insights.";
+    return `<section class="connected-panel" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p><div class="connected-metrics">${cards}</div>${chart}<p role="status">${escapeHTML(status)}</p><p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
+  }
+
   function renderOverview() {
     return mountPage(
       pageHeading("Overview", demoStore ? `Local demo data for ${monthLabel(ui.month)}. Role preview only—not a real account.` : `Live data for ${monthLabel(ui.month)}. Access is enforced by Supabase.`),
@@ -3778,7 +3820,7 @@
           charts.push(pieChart("Sales by branch", label, rows.map(row => ({ label: row.branch.name, value: row.actual })), { tableKey: "branches" }));
         }
         charts.push(brandPie("Sales by brand", label, brands.map(row => ({ label: row.brand, value: row.actual }))));
-        return `<div class="connected-metrics">
+        return `${executiveDashboardPanel()}<div class="connected-metrics">
             <article class="connected-metric"><span>Branches in view</span><strong>${rows.length}</strong></article>
             <article class="connected-metric"><span>Sales · ${escapeHTML(label)}</span><strong>${formatMoney(totalSales)}</strong></article>
             <article class="connected-metric"><span>${periodTargetLabel}</span><strong>${formatMoney(totalTarget)}</strong></article>
