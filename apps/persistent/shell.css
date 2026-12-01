@@ -72,3 +72,6 @@
 #workspace-account-tools summary::after{content:" ▾"}
 #workspace-account-tools[open] summary::after{content:" ▴"}
 #account-status:empty{display:none}
+
+/* Match the visible PNG icon footprint; preserve the original MegaPost SVG and button hit area. */
+#workspace-apps button[data-app="megapost"] img{transform:scale(.93);transform-origin:center}
