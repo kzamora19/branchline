@@ -7,6 +7,7 @@ const APP_SHELL_URLS = [
   "./install.html",
   "./apps/",
   "./apps/index.html",
+  "./apps/?legacy=1",
   "./apps/persistent/",
   "./apps/persistent/index.html",
   "./apps/persistent/shell.css?v=2026120101",
