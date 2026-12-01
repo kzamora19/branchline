@@ -1,0 +1,24 @@
+name: R6 Browser Validation (NO DEPLOY)
+on:
+  push:
+    branches: [r6-bi-reliability-lab]
+    paths: ['auth-app.js', 'analytics.js', 'tests/r6-executive-browser.cjs', '.github/workflows/r6-browser-validation.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.57.0
+      - run: npx playwright install --with-deps chromium
+      - name: Run isolated local browser test
+        run: |
+          mkdir -p "$RUNNER_TEMP/r6-web"
+          ln -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/r6-web/branchline"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/r6-web" >/tmp/r6-web.log 2>&1 &
+          node tests/r6-executive-browser.cjs
