@@ -29,6 +29,7 @@
   const notifications=document.getElementById("workspace-notifications");
   const appNotices=document.getElementById("workspace-app-notices");
   const account=document.getElementById("workspace-account");
+  const accountTools=document.getElementById("workspace-account-tools");
   const accountControls=document.getElementById("account-controls");
   const recover=document.getElementById("workspace-recover");
   const menu=document.getElementById("workspace-menu");
@@ -144,6 +145,7 @@
     if(active&&active!=="sales")open(null);
     else sync();
   });
+  account.addEventListener("toggle",()=>{if(!account.open)accountTools.open=false;});
   function open(id){
     if(id!==null&&!apps.some(a=>a.id===id))return;
     if(id===current&&id!==null){account.open=false;sync();return;}

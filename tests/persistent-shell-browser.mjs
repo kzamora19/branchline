@@ -36,7 +36,7 @@ try{
  assert.equal(await page.locator("#workspace-welcome").evaluate(el=>el.scrollHeight<=el.clientHeight+1),true,"Desktop dashboard fits without scrolling");
  const headerHeight=await page.locator("#workspace-header").evaluate(el=>el.getBoundingClientRect().height);
  const select=async id=>{
-   if(id==="desk"){await page.locator("#workspace-account summary").click();await page.locator("#workspace-desk").click();}
+   if(id==="desk"){await page.locator("#workspace-account > summary").click();await page.locator("#workspace-account-tools > summary").click();await page.locator("#workspace-desk").click();}
    else await page.locator("#workspace-apps [data-app="+id+"]").click();
    await page.locator("iframe[data-app="+id+"]").waitFor({state:"visible"});
  };
@@ -65,7 +65,7 @@ try{
  await page.locator("#workspace-notifications").click();
  await page.frameLocator("iframe[data-app=megapost]").getByText("Application notification").waitFor({state:"visible"});
  assert.equal(await page.frameLocator("iframe[data-app=megapost]").locator("header").evaluate(el=>getComputedStyle(el).display),"none");
- await page.locator("#workspace-account summary").click();
+ await page.locator("#workspace-account > summary").click();
  await page.locator("#account-controls").click();
  await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Account");
  await select("sales");
