@@ -62,9 +62,9 @@ const assert = require("node:assert/strict");
       const tiles=headerPage.locator("#workspace-apps .workspace-icon-tile");
       for(let i=0;i<5;i++){
         const tile=tiles.nth(i),outlined=(await tile.screenshot()).toString("base64");
-        await headerPage.addStyleTag({content:"#workspace-apps .workspace-icon-tile::after{visibility:hidden!important}"});
+        const hideBorder=await headerPage.addStyleTag({content:"#workspace-apps .workspace-icon-tile::after{visibility:hidden!important}"});
         const original=(await tile.screenshot()).toString("base64");
-        await headerPage.locator("style").last().evaluate(el=>el.remove());
+        await hideBorder.evaluate(el=>el.remove());
         const cyanPixels=await headerPage.evaluate(async ({outlined,original})=>{
           async function pixels(encoded){
             const image=new Image();image.src="data:image/png;base64,"+encoded;await image.decode();
