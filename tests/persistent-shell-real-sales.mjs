@@ -18,7 +18,28 @@ try {
     const file=path.resolve(process.cwd(),relative.endsWith("/")||!relative?relative+"index.html":relative);
     if(!file.startsWith(process.cwd()+path.sep))return route.abort();
     try{
-      const body=await readFile(file);
+      let body=await readFile(file);
+      if(relative==="demo-data.js"){
+        body=Buffer.concat([body,Buffer.from(`
+          const originalCreateDemo = window.BranchlineDemo.create;
+          window.BranchlineDemo.create = options => {
+            const demo = originalCreateDemo(options);
+            const originalFrom = demo.client.from.bind(demo.client);
+            demo.client.from = table => {
+              const query = originalFrom(table);
+              if(table === "sales"){
+                const range = query.range.bind(query);
+                query.range = (...args) => new Promise(resolve => {
+                  if(window.releaseSalesFixture) resolve(range(...args));
+                  else window.addEventListener("release-sales-fixture", () => resolve(range(...args)), {once:true});
+                });
+              }
+              return query;
+            };
+            return demo;
+          };
+        `)]);
+      }
       if(u.pathname==="/branchline/")salesLoads++;
       return route.fulfill({status:200,contentType:mime[path.extname(file)]||"application/octet-stream",body});
     }catch{return route.fulfill({status:404,body:"Not found"});}
@@ -36,6 +57,15 @@ try {
   const shell=sales.locator("#connected-shell");
   await shell.waitFor({state:"visible",timeout:25000});
   await sales.locator('[data-live-page="overview"].active,[data-live-page="inventory"].active').waitFor({state:"visible",timeout:25000});
+  await sales.getByRole("status").getByText("Loading workspace data…").waitFor();
+  await sales.locator('[data-live-page="sales"]').click();
+  await sales.getByRole("heading",{name:"Sales",exact:true}).waitFor();
+  await sales.locator("body").evaluate(() => {
+    window.releaseSalesFixture = true;
+    window.dispatchEvent(new Event("release-sales-fixture"));
+  });
+  await sales.getByText("Loading workspace data…").waitFor({state:"hidden"});
+  await sales.locator('[data-live-page="sales"].active').waitFor();
   const rail=sales.locator("#connected-shell > .bl-app-rail");
   assert.equal(await rail.evaluate(el=>getComputedStyle(el).display),"none","No duplicate header in actual Sales Tracker");
   assert.equal(await sales.locator("#connected-menu").isVisible(),false,"Desktop uses the Branchline icon for the sidebar");
