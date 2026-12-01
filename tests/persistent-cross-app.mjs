@@ -28,7 +28,7 @@ try {
    // A remembered PTG account is shared by the same-origin workspace frames.
    // Seed synthetic storage in the shell before opening any application, just
    // as an existing remembered login would be available on first navigation.
-   if(location.pathname!=="/branchline/apps/persistent/")return;
+   if(location.pathname!=="/branchline/apps/persistent/"&&location.pathname!=="/branchline/apps/")return;
    const encode=x=>btoa(JSON.stringify(x)).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
    const now=Math.floor(Date.now()/1000), id="00000000-0000-4000-8000-000000000002";
    const access_token=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub:id,role:"authenticated",exp:now+3600,iat:now})+"."+"A".repeat(43);
@@ -95,7 +95,8 @@ try {
      throw error;
    }
  }
- await page.goto(origin+"/branchline/apps/persistent/");
+ await page.goto(origin+"/branchline/apps/");
+ await page.waitForURL(origin+"/branchline/apps/persistent/");
  const header=await page.locator("#workspace-header").elementHandle();
  const select=async id=>{
    await page.locator("#workspace-apps [data-app="+id+"]").click();
