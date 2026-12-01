@@ -28,14 +28,14 @@ export function returnPayload(lines, selections) {
 }
 
 export function openSalesReturn(env) {
-  const { openModal, rpc, escapeHTML: esc, today, formatMoney } = env;
+  const { openModal, rpc, escapeHTML: esc, today, formatMoney, saleId } = env;
+  if (!saleId) throw new Error("Open the original transaction first.");
   const request = crypto.randomUUID();
   let detail = null, revision = 0, pending = false;
   openModal({
     title: "\u2212 Sales return", wide: true, submitLabel: "Post sales return",
-    intro: "Find the original invoice or customer, choose an invoice, then select products and quantities. Stock and selected serials return to the original branch. The return reduces sales on the return date; the original invoice is retained.",
-    body: `<label class="field"><span>Sales invoice or customer name</span><input name="reference" type="search" autocomplete="off" placeholder="Enter at least 2 characters"><button class="button button-outline" type="button" data-return-find>Find invoices</button></label>
-      <label class="field"><span>Matching sales invoices (up to 50; refine search if needed)</span><select name="invoice"><option value="">Search for an invoice or customer first</option></select></label>
+    intro: "Select products and quantities from the opened transaction. Stock and selected serials return to the original branch. The return reduces sales on the return date; the original invoice is retained.",
+    body: `<input name="invoice" type="hidden" value="${esc(saleId)}">
       <p role="status" data-return-status></p>
       <div data-return-details></div>
       <label class="field"><span>Return date</span><input name="returned_on" type="date" required max="${esc(today)}" value="${esc(today)}"></label>
@@ -51,32 +51,15 @@ export function openSalesReturn(env) {
         console.error("Sales return lookup failed.", error);
         status.textContent = `Unable to load return references: ${error.message}`;
       };
-      const find = async () => {
-        const query = form.elements.reference.value.trim();
-        const token = ++revision;
-        clear();
-        form.elements.invoice.innerHTML = '<option value="">Choose a sales invoice</option>';
-        if (query.length < 2) { status.textContent = "Enter at least 2 characters."; return; }
-        status.textContent = "Finding invoices...";
-        try {
-          const matches = await rpc("search_return_sales", { p_query: query });
-          if (token !== revision) return;
-          form.elements.invoice.innerHTML += matches.map(row => `<option value="${esc(row.id)}">${esc(`${row.invoice_number} \u00b7 ${row.customer_name} \u00b7 ${row.sold_on} \u00b7 ${row.branch_name}`)}</option>`).join("");
-          status.textContent = matches.length ? "Choose an invoice to load its remaining returnable products." : "No returnable invoices match within your sales access.";
-          if (matches.length === 1) {
-            form.elements.invoice.value = matches[0].id;
-            await load();
-          }
-        } catch (error) { if (token === revision) fail(error); }
-      };
       const load = async () => {
-        const id = form.elements.invoice.value, token = ++revision;
+        const id = saleId, token = ++revision;
         clear();
-        if (!id) { status.textContent = "Choose a sales invoice."; return; }
+        if (!id) { status.textContent = "Open the original transaction first."; return; }
         status.textContent = "Loading invoice...";
         try {
           const loaded = await rpc("return_sale_details", { p_sale: id });
           if (token !== revision) return;
+          if (!loaded || loaded.sale?.id !== saleId) throw new Error("The original transaction could not be verified.");
           detail = loaded;
           const sale = detail.sale;
           form.elements.returned_on.min = sale.sold_on;
@@ -90,20 +73,11 @@ export function openSalesReturn(env) {
                 <td data-label="Return qty"><input type="number" data-return-quantity aria-label="Return quantity for ${esc(line.barcode)}" min="${line.promotion_group ? line.quantity : 1}" max="${line.remaining}" step="1" value="${line.remaining > 0 ? (line.promotion_group ? line.quantity : 1) : 0}" ${line.promotion_group ? "readonly" : ""} disabled></td>
                 <td data-label="Serials to restore"><div class="return-serials">${line.serials.length ? line.serials.map(serial => `<label class="check-row"><input type="checkbox" data-return-serial value="${esc(serial)}" disabled><span>${esc(serial)}</span></label>`).join("") : "No recorded serials; serial cells will stay blank."}</div></td></tr>`).join("")}</tbody></table></div>`;
           status.textContent = "Select returned products and exact recorded serials. Bundles must be returned in full; selecting one bundle item selects its complete group. Review older imported returns before posting; they are not automatically linked.";
-          submit.disabled = false;
+          const hasRemaining = detail.lines.some(line => Number(line.remaining) > 0);
+          if (!hasRemaining) status.textContent = "All eligible products have already been returned.";
+          submit.disabled = !hasRemaining;
         } catch (error) { if (token === revision) { clear(); fail(error); } }
       };
-      let timer;
-      form.querySelector("[data-return-find]").addEventListener("click", () => { clearTimeout(timer); find(); });
-      form.elements.reference.addEventListener("input", () => {
-        ++revision; clear(); clearTimeout(timer);
-        form.elements.invoice.innerHTML = '<option value="">Finding matching invoices...</option>';
-        timer = setTimeout(find, 300);
-      });
-      form.elements.reference.addEventListener("keydown", event => {
-        if (event.key === "Enter") { event.preventDefault(); find(); }
-      });
-      form.elements.invoice.addEventListener("change", load);
       form.addEventListener("change", event => {
         if (!event.target.matches("[data-return-select]")) return;
         const row = event.target.closest("[data-return-line]");
@@ -118,10 +92,11 @@ export function openSalesReturn(env) {
           });
         });
       });
+      void load();
     },
     onSubmit: async form => {
       if (pending) throw new Error("This return is already being posted.");
-      if (!detail || form.elements.invoice.value !== detail.sale.id) throw new Error("Find and choose the original invoice first.");
+      if (!detail || saleId !== detail.sale.id || form.elements.invoice.value !== saleId) throw new Error("Open the original transaction first.");
       const selected = [...form.querySelectorAll("[data-return-line]")].filter(row => row.querySelector("[data-return-select]").checked)
         .map(row => ({ line_id: row.dataset.returnLine, quantity: row.querySelector("[data-return-quantity]").value,
           serials: [...row.querySelectorAll("[data-return-serial]:checked")].map(input => input.value) }));
