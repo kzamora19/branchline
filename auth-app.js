@@ -4868,15 +4868,11 @@
       onSubmit: async form => {
         if (!preview) throw new Error("Preview and validate both reports before replacing inventory.");
         window.BranchlineInventory.assertReportBranch(preview.location, liveData.branches.find(branch => branch.id === form.elements.branch.value));
-        const result = await client.rpc("import_inventory", { p_branch: form.elements.branch.value, p_reported_at: `${form.elements.reported.value}:00+08:00`,
+        await guardedBusinessWrite("Inventory replacement", () => client.rpc("import_inventory", { p_branch: form.elements.branch.value, p_reported_at: `${form.elements.reported.value}:00+08:00`,
           p_files: `${form.elements.stock.files[0].name} + ${form.elements.serials.files[0].name}`,
           p_items: preview.items.map(item => ({ ...item, source_location: preview.location, description: uppercaseEntry(item.description),
-            category: uppercaseEntry(item.category), sub_category: uppercaseEntry(item.sub_category) })) });
-        if (result.error?.code === "57014" || /statement timeout/i.test(result.error?.message || "")) {
-          throw new Error("The inventory import timed out and was rolled back; no changes from this attempt were saved. Ask your administrator to apply the inventory import performance update (20261111000000), then retry both reports.");
-        }
-        mustRpc(result);
-        await refreshData();
+            category: uppercaseEntry(item.category), sub_category: uppercaseEntry(item.sub_category) })) }));
+        await refreshConfirmedWrite("Inventory replacement");
       },
     });
   }
@@ -6391,33 +6387,33 @@
             throw new Error("Central sale not confirmed. Retry the same unchanged invoice, or use Verify previous central receipt after reopening. Ticket "+centralTicketId+". "+friendlyError(error));
           }
         } else if (savedPromotions.length) {
-          mustRpc(await client.rpc("update_bundle_sale", {
+          await guardedBusinessWrite("Sale correction", () => client.rpc("update_bundle_sale", {
             ...common, p_sale_id: sale.id, p_expected_updated_at: sale.updated_at,
             p_bundles: bundles, p_regular_lines: regularLines, p_reconcile: Boolean(form.elements.reconcile.checked),
           }));
         } else if (sale && bundles.length) {
-          mustRpc(await client.rpc("edit_sale_with_promotions", {
+          await guardedBusinessWrite("Sale correction", () => client.rpc("edit_sale_with_promotions", {
             ...common, p_sale_id: sale.id, p_bundles: bundles, p_regular_lines: regularLines,
             p_reconcile: Boolean(form.elements.reconcile.checked),
           }));
         } else if (bundles.length) {
           if (bundles.length === 1) {
             const [bundle] = bundles;
-            mustRpc(await client.rpc("save_promotion_sale", {
+            await guardedBusinessWrite("Promotion sale", () => client.rpc("save_promotion_sale", {
               ...common, p_promotion: bundle.promotion, p_bundle_total: bundle.bundle_total,
               p_acknowledge_warnings: bundle.acknowledge_warnings, p_regular_lines: regularLines,
             }));
           } else {
-            mustRpc(await client.rpc("save_promotion_sales", { ...common, p_bundles: bundles, p_regular_lines: regularLines }));
+            await guardedBusinessWrite("Promotion sale", () => client.rpc("save_promotion_sales", { ...common, p_bundles: bundles, p_regular_lines: regularLines }));
           }
         } else {
-          mustRpc(await client.rpc("save_sale_with_delivery", {
+          await guardedBusinessWrite("Sale submission", () => client.rpc("save_sale_with_delivery", {
             ...common, p_lines: regularLines, p_sale_id: sale ? sale.id : null,
             p_reconcile: Boolean(form.elements.reconcile?.checked),
           }));
         }
         activePage = "sales";
-        await refreshData();
+        await refreshConfirmedWrite("Sale");
       },
     });
   }
@@ -7795,6 +7791,7 @@
 
   // onSubmit(form) may return HTML to show as a result view; returning nothing closes the modal.
   function openModal({ title, intro = "", body, submitLabel = "Save", wide = false, inline = false, readOnly = false, headerAction = "", onSubmit, onReady }) {
+    if (workspaceWrites) throw new Error("A save is still in progress. Finish it before opening another form.");
     if (!inline) closeModal();
     const root = document.createElement("div");
     root.className = inline ? "inventory-form-panel" : "dlg-backdrop";
@@ -7810,9 +7807,9 @@
     else { modalRoot = root; document.body.appendChild(root); }
     const form = root.querySelector("form");
     const error = root.querySelector(".dlg-error");
-    if (headerAction) root.querySelector(".dlg-close")?.addEventListener("click", closeModal);
+    if (headerAction) root.querySelector(".dlg-close")?.addEventListener("click", () => { if (!workspaceWrites) closeModal(); });
     if (!inline) root.addEventListener("pointerdown", event => {
-      if (event.target === root || event.target.closest("[data-modal-close]")) closeModal();
+      if (!workspaceWrites && (event.target === root || event.target.closest("[data-modal-close]"))) closeModal();
     });
     if (readOnly) root.addEventListener("keydown", event => {
       if (event.key !== "Tab") return;
@@ -7823,7 +7820,7 @@
     });
     form.addEventListener("submit", async event => {
       event.preventDefault();
-      if (readOnly) return;
+      if (readOnly || workspaceWrites || form.dataset.writeState === "review") return;
       const submit = form.querySelector('[type="submit"]');
       error.hidden = true;
       if (!form.checkValidity()) {
@@ -7831,6 +7828,7 @@
         return;
       }
       submit.disabled = true;
+      form.setAttribute("aria-busy","true");
       workspaceWrites++;
       try {
         const result = await onSubmit(form);
@@ -7846,12 +7844,15 @@
         }
       } catch (caught) {
         console.error(title, caught);
-        error.textContent = friendlyError(caught);
+        if (caught?.requiresReconciliation === true) {
+          form.dataset.writeState = "review";
+          error.textContent = caught.message;
+        } else error.textContent = friendlyError(caught);
         error.hidden = false;
-        submit.disabled = false;
       } finally {
         workspaceWrites--;
-        submit.disabled = false;
+        form.removeAttribute("aria-busy");
+        submit.disabled = form.dataset.writeState === "review";
       }
     });
     onReady?.(form);
@@ -7936,6 +7937,36 @@
     if (result.error) throw result.error;
     return result.data;
   }
+  // A non-idempotent write with a lost/unknown response is not a confirmed failure.
+  // Keep the current form locked; never replay an uncertain financial/stock write.
+  function reconciliationRequired(message) {
+    const error = new Error(message);
+    error.requiresReconciliation = true;
+    return error;
+  }
+  async function guardedBusinessWrite(operation, send) {
+    let response;
+    try { response = await send(); }
+    catch { throw reconciliationRequired(operation + " outcome is unknown. Do not submit again. Verify the existing record with an authorized manager before starting another operation."); }
+    if (response && !response.error && Object.hasOwn(response, "data")) return response.data;
+    // Only an actual PostgreSQL/PostgREST rejection is treated as a failed write.
+    // Unknown transport errors, missing responses and proxy/server failures are not.
+    const code = String(response?.error?.code || "");
+    if (/^(?:22[A-Z0-9]{3}|23[A-Z0-9]{3}|40[A-Z0-9]{3}|42501|42883|P0001|57014|PGRST202)$/.test(code)) throw response.error;
+    throw reconciliationRequired(operation + " outcome is unknown. Do not submit again. Verify the existing record with an authorized manager before starting another operation.");
+  }
+  async function refreshConfirmedWrite(operation) {
+    try {
+      await refreshData();
+      if (!currentProfile || !liveData || workspaceDataPending) throw Error("Refresh incomplete");
+    } catch {
+      throw reconciliationRequired(operation + " was confirmed by the server, but the workspace could not refresh. Do not submit again. Reopen the workspace and verify the saved record.");
+    }
+  }
+  window.addEventListener("beforeunload", event => {
+    if (workspaceWrites) { event.preventDefault(); event.returnValue = ""; }
+  });
+
 
   function knownBrands() {
     return [...new Set(liveData.products.map(product => product.brand.trim()).filter(Boolean))].sort(natural);
