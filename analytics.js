@@ -972,7 +972,90 @@
       suppressedGeographyGroups:[...geography.values()].filter(row=>row.customers.size<5).length};
   }
 
+  // Coaching-only indicators: no composite score unless every approved component is verifiable.
+  function executiveCoaching({facts=[],sales=[],profiles=[],targets=[],psCounts=[],branchIds=[],from,to}){
+    const ids=new Set(branchIds),active=profiles.filter(p=>p.active&&p.role==="ps"&&ids.has(p.branch_id));
+    const counts=new Map(),goals=new Map(),rows=new Map(),invoiceMap=new Map();
+    active.forEach(p=>counts.set(p.branch_id,(counts.get(p.branch_id)||0)+1));
+    targets.forEach(t=>{if(ids.has(t.branch_id)&&Number(t.amount)>0)goals.set(t.branch_id,(goals.get(t.branch_id)||0)+Number(t.amount));});
+    active.forEach(p=>{
+      const goal=goals.get(p.branch_id),count=counts.get(p.branch_id);
+      rows.set(p.id,{id:p.id,branchId:p.branch_id,name:p.full_name||"PS",target:goal>0?Math.ceil(goal/count/50000)*50000:null,net:0,days:new Set(),invoices:new Map(),assists:new Map(),categories:new Map()});
+    });
+    for(const sale of sales)if(ids.has(sale.branch_id)&&sale.sold_on>=from&&sale.sold_on<=to)invoiceMap.set(sale.id,sale);
+    for(const f of facts){
+      const sale=invoiceMap.get(f.saleId),r=sale&&rows.get(sale.ps_id);
+      if(!r||r.branchId!==sale.branch_id||!Number.isFinite(f.amount)||!Number.isFinite(f.quantity))continue;
+      r.net+=f.amount;
+      if(f.quantity>0){
+        r.days.add(f.date);
+        const inv=r.invoices.get(f.saleId)||{date:f.date,amount:0,codes:new Set()};
+        inv.amount+=f.amount;if(f.barcode)inv.codes.add(f.barcode);r.invoices.set(f.saleId,inv);
+        const category=f.category||"Unclassified";r.categories.set(category,(r.categories.get(category)||0)+f.amount);
+      }
+    }
+    for(const c of psCounts){
+      const r=rows.get(c.ps_id),date=String(c.counted_on||"").slice(0,10),n=Number(c.clients_assisted);
+      if(r&&r.branchId===c.branch_id&&date>=from&&date<=to&&c.clients_assisted!=null&&Number.isFinite(n)&&n>=0)r.assists.set(date,n);
+    }
+    return [...rows.values()].map(r=>{
+      const inv=[...r.invoices.values()],matched=inv.filter(i=>r.assists.has(i.date)).length,assists=[...r.assists.values()].reduce((a,b)=>a+b,0);
+      const category=[...r.categories].sort((a,b)=>b[1]-a[1])[0];
+      return {id:r.id,branchId:r.branchId,name:r.name,target:r.target,net:r.net,achievement:r.target? r.net/r.target:null,
+        recordedPurchaseDays:r.days.size,purchaseInvoices:inv.length,avgPurchase:inv.length?inv.reduce((a,b)=>a+b.amount,0)/inv.length:null,
+        multiProductRate:inv.length?inv.filter(i=>i.codes.size>1).length/inv.length:null,assistDays:r.assists.size,assists,matched,
+        conversion:assists>0?matched/assists:null,topCategory:category?.[0]||null,score:null};
+    }).sort((a,b)=>b.net-a.net);
+  }
+
+  // Aggregate customer activity from the selected branch's recorded detail, not identity inference across branches.
+  function executiveCustomers({sales=[],facts=[],branchIds=[],from,to,minCustomers=5}){
+    const ids=new Set(branchIds),bySale=new Map(),customers=new Map();
+    for(const f of facts){
+      if(!ids.has(f.branchId)||f.date>to||f.summary||!Number.isFinite(f.amount)||!Number.isFinite(f.quantity))continue;
+      const a=bySale.get(f.saleId)||{purchases:0,net:0};a.net+=f.amount;if(f.quantity>0)a.purchases++;bySale.set(f.saleId,a);
+    }
+    const norm=v=>String(v||"").trim().toLowerCase().replace(/\s+/g," ");
+    let unidentified=0;
+    for(const s of sales){
+      const amount=bySale.get(s.id);if(!ids.has(s.branch_id)||s.sold_on>to||!amount)continue;
+      const name=norm(s.customer_name),city=norm(s.city),barangay=norm(s.barangay);
+      if(!name||!city||!barangay){if(amount.purchases&&s.sold_on>=from)unidentified++;continue;}
+      const key=JSON.stringify([s.branch_id,name,city,barangay]),r=customers.get(key)||{purchaseIds:new Set(),periodIds:new Set(),last:null,net:0};
+      if(amount.purchases){r.purchaseIds.add(s.id);if(s.sold_on>=from)r.periodIds.add(s.id);if(!r.last||s.sold_on>r.last)r.last=s.sold_on;}
+      r.net+=amount.net;customers.set(key,r);
+    }
+    const current=[...customers.values()].filter(r=>r.periodIds.size),enough=current.length>=minCustomers;
+    const returning=current.filter(r=>r.purchaseIds.size>1),visits=current.reduce((a,r)=>a+r.periodIds.size,0);
+    const inactive=[...customers.values()].filter(r=>r.last&&r.last<addDays(to,-90));
+    return {active:enough?current.length:null,repeatRate:enough?returning.length/current.length:null,
+      frequency:enough?visits/current.length:null,averageRecordedLifetime:enough?current.reduce((a,r)=>a+r.net,0)/current.length:null,
+      inactive90:inactive.length>=minCustomers?inactive.length:null,unidentified};
+  }
+
+  // Measured change decomposition using comparable recorded traffic days only.
+  function executiveDrivers(current,prior){
+    const valid=x=>x&&[x.visitors,x.purchases,x.sales].every(Number.isFinite)&&x.visitors>0&&x.purchases>0;
+    if(!valid(current)||!valid(prior))return null;
+    const c0=prior.purchases/prior.visitors,c1=current.purchases/current.visitors,t0=prior.sales/prior.purchases,t1=current.sales/current.purchases;
+    return {traffic:(current.visitors-prior.visitors)*c0*t0,conversion:current.visitors*(c1-c0)*t0,ticket:current.visitors*c1*(t1-t0),change:current.sales-prior.sales};
+  }
+
+  // Cost inputs must be explicit, period-matched accounting records; never substitute SRP.
+  function executiveProfitability({netSales,costOfGoods,otherIncome,operatingExpenses,fixedCosts,variableCosts,averageInventoryCost,complete=false}={}){
+    const valid=v=>typeof v==="number"&&Number.isFinite(v);
+    const out={grossProfit:null,grossMargin:null,netIncome:null,netMargin:null,expenseRatio:null,breakEven:null,gmroi:null};
+    if(!complete||!valid(netSales)||!valid(costOfGoods))return out;
+    out.grossProfit=netSales-costOfGoods;
+    if(netSales>0)out.grossMargin=out.grossProfit/netSales;
+    if(valid(otherIncome)&&valid(operatingExpenses)){out.netIncome=out.grossProfit+otherIncome-operatingExpenses;if(netSales>0){out.netMargin=out.netIncome/netSales;out.expenseRatio=operatingExpenses/netSales;}}
+    if(netSales>0&&valid(fixedCosts)&&valid(variableCosts)&&variableCosts<netSales)out.breakEven=fixedCosts/(1-variableCosts/netSales);
+    if(valid(averageInventoryCost)&&averageInventoryCost>0)out.gmroi=out.grossProfit/averageInventoryCost;
+    return out;
+  }
+
   const api = {
+    executiveCoaching, executiveCustomers, executiveDrivers, executiveProfitability,
     executiveMetrics, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
     salesLineAmount,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
