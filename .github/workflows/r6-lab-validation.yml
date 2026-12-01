@@ -1,0 +1,23 @@
+name: R6 BI Lab Validation (NO DEPLOY)
+on:
+  push:
+    branches:
+      - r6-bi-reliability-lab
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify test-only configuration
+        run: |
+          node -e 'global.window={};require("./supabase-config.js");const c=window.BRANCHLINE_SUPABASE_CONFIG;if(!c.labMode||c.url||c.publishableKey)process.exit(1)'
+      - name: Validate JavaScript and executive regression cases
+        run: |
+          node --check auth-app.js
+          node --check analytics.js
+          node --test executive-dashboard-r6.test.cjs
