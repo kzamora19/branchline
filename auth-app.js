@@ -2,6 +2,7 @@
   "use strict";
 
   const config = window.BRANCHLINE_SUPABASE_CONFIG;
+  const localLab = config?.labMode === true && !config?.url && !config?.publishableKey;
   const authScreen = document.querySelector("#auth-screen");
   const authMessage = document.querySelector("#auth-message");
   const configWarning = document.querySelector("#auth-config-warning");
@@ -2724,6 +2725,7 @@
       const catalogLabel = "Illustrative products only · no sign-in needed · Philippine calendar";
       const catalogStamp = "illustrative-v4";
       demoStore = window.BranchlineDemo.create({ storage: localStorage, catalog, catalogLabel, catalogStamp });
+      if (localLab) demoStore.setRole("admin");
       client = demoStore.client;
       closeModal();
       resetUi();
@@ -2749,6 +2751,7 @@
     document.querySelector("#sign-out").textContent = "Sign out";
     document.querySelector(".connected-topbar > span").innerHTML = 'BRANCHLINE <span class="live-indicator">● LIVE DATA</span>';
     clearWorkspace();
+    if (localLab) setAuthMessage("R6 test mode. Use the sample demo button to reopen the local workspace.");
   }
 
   // Summary totals cover empty 2025 branch/months and replace incomplete October 2026 sales.
@@ -10511,7 +10514,13 @@
     configWarning.textContent = window.supabase?.createClient
       ? "Supabase is not configured yet. Add the project's public publishable key to supabase-config.js. Never use a secret/service-role key here."
       : "The Supabase client could not load. Connect to the internet, reload the app, or use the sample demo.";
-    setAuthMessage("Live sign-in is not configured yet.", true);
+    if (localLab) {
+      loginForm.hidden = true;
+      configWarning.hidden = false;
+      configWarning.textContent = "R6 TEST ONLY · Local fictional data. No official credentials or live connection required.";
+      setAuthMessage("Opening local test workspace…");
+      void startDemo();
+    } else setAuthMessage("Live sign-in is not configured yet.", true);
   }
 
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
