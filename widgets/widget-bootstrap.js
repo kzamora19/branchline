@@ -8,7 +8,7 @@ const MODULES=Object.freeze({sales:"/branchline",ptg:"/first-megasaver-ptg",mega
 function moduleFor(path){
  if(typeof path!=="string")return null;
  const clean=path.replace(/\/index\.html$/,"").replace(/\/$/,"");
- if(clean==="/branchline"||clean==="/branchline/apps")return "sales";
+ if(clean==="/branchline"||clean==="/branchline/apps"||clean==="/branchline/apps/persistent")return "sales";
  if(clean==="/megaframe-studio/studio")return "megaframe";
  if(clean==="/flyer-studio/studio")return "flyer";
  const valid=["dashboard","products","price-memos/import","price-memos/subdealer","admin/accounts","admin/logos","product-master","data-desk","studios","workspace/mobile"];
@@ -29,11 +29,12 @@ function create(root,options={}){
  const doc=root.document;let controller=null,starting=null,disposed=false,observer=null;
  const isEligible=()=>eligible(root.location.pathname,Boolean(root.chrome?.webview),doc.documentElement.classList.contains("bl-parent-bell"),root.top===root);
  const module=moduleFor(root.location.pathname),mobile=module==="ptg"&&root.location.pathname.includes("/workspace/mobile");
+ const persistent=/^\/branchline\/apps\/persistent(?:\/index\.html)?\/?$/.test(root.location.pathname);
  const studio=module==="megaframe"||module==="flyer";
  const visible=s=>{const el=doc.querySelector(s);return !!(el&&!el.hidden&&el.getClientRects().length>0);};
  const isWorkspaceVisible=()=>studio?visible("#studio-editor-frame"):module==="ptg"?(mobile?visible(".mobile-workspace"):visible(".ptg-unified-host")):root.location.pathname.includes("/apps/")||["#connected-shell","#demo-app"].some(visible);
  const currentContext=()=>{
-  if(mobile){const frame=doc.querySelector(".mobile-workspace iframe:not([hidden])");
+  if(mobile||persistent){const frame=doc.querySelector(persistent?"#workspace-content iframe:not([hidden])":".mobile-workspace iframe:not([hidden])");
    try{const url=new URL(frame.contentWindow.location.href);if(url.origin===root.location.origin&&moduleFor(url.pathname))return root.BranchlineGuideContent.contextFor(url.pathname,url.search);}catch{}
    return "workspace";}
   return root.BranchlineGuideContent.contextFor(root.location.pathname,root.location.search);
