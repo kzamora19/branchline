@@ -48,8 +48,10 @@ const assert = require("node:assert/strict");
       const expected=["ptg.png","sales.png","megaframe.png","megaflyer.png","megapost.svg"];
       for(const width of [1440,390]){
         await headerPage.setViewportSize({width,height:920});
-        const icons=await images.evaluateAll(imgs=>imgs.map(img=>({file:img.getAttribute("src").split("/").pop(),width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,loaded:img.complete&&img.naturalWidth>0})));
+        const icons=await images.evaluateAll(imgs=>imgs.map(img=>({file:img.getAttribute("src").split("?")[0].split("/").pop(),filter:getComputedStyle(img).filter,width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,loaded:img.complete&&img.naturalWidth>0})));
         assert.deepEqual(icons.map(icon=>icon.file),expected.map(name=>"Approved."+name));
+        assert.ok(icons.slice(0,4).every(icon=>icon.filter.includes("workspace-app-icon-outline")),"Four original icons use cyan contour");
+        assert.equal(icons[4].filter,"none","MegaPost retains its built-in cyan border");
         assert.ok(icons.every(icon=>icon.loaded&&icon.width>0&&Math.abs(icon.width-icon.height)<1),"All five official header icons must load as squares");
         assert.ok(icons.slice(0,4).every(icon=>Math.abs(icon.width-icons[0].width)<1),"Other four header icons remain equally sized");
         assert.ok(Math.abs(icons[4].width/icons[0].width-.86/.93)<.01,"MegaPost has only the intended optical size compensation");
