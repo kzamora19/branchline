@@ -190,7 +190,7 @@
   }
   function choice(app,compact){
     const button=document.createElement("button");button.type="button";button.dataset.app=app.id;button.title=app.name;button.setAttribute("aria-label","Open "+app.name);
-    const img=document.createElement("img");img.src=artwork+app.icon+(app.id==="megapost"?"?v=2026120115":"");img.alt="";button.append(img);
+    const img=document.createElement("img");img.src=artwork+app.icon+(app.id==="megapost"?"?v=2026120115":"");img.alt="";if(compact){const tile=document.createElement("span");tile.className="workspace-icon-tile";tile.append(img);button.append(tile);}else button.append(img);
     if(!compact){
       button.className="dashboard-card";
       const copy=document.createElement("span");copy.className="dashboard-card-copy";
