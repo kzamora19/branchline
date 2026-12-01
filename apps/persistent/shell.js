@@ -4,7 +4,7 @@
 (() => {
   "use strict";
   const apps = [
-    {id:"ptg",name:"Price Tag Generator",icon:"ptg.png",path:"/first-megasaver-ptg/"},
+    {id:"ptg",name:"Price Tag Generator",icon:"ptg.png",path:"/first-megasaver-ptg/demo/"},
     {id:"sales",name:"Sales Tracker",icon:"sales.png",path:"/branchline/"},
     {id:"megaframe",name:"MegaFrame Studio",icon:"megaframe.png",path:"/first-megasaver-ptg/studios/?studio=megaframe"},
     {id:"flyer",name:"MegaFlyer Studio",icon:"megaflyer.png",path:"/first-megasaver-ptg/studios/?studio=flyer"},
@@ -12,7 +12,7 @@
     {id:"desk",name:"Data Desk",icon:"data-desk.png",path:"/first-megasaver-ptg/data-desk/",tool:true},
   ];
   const descriptions=Object.freeze({
-    ptg:"Search products, manage prices, and generate price tags.",
+    ptg:"Search fictional sample products and generate test price tags. Use staging sign-in for authorized protected features.",
     sales:"Monitor sales, performance, targets, and inventory.",
     megaframe:"Create photo frames, collages, and personalized layouts.",
     flyer:"Create promotional flyers and marketing artwork.",
