@@ -19,6 +19,7 @@
   const accountRole=document.getElementById("account-role");
   const accountStatus=document.getElementById("account-status");
   const notifications=document.getElementById("workspace-notifications");
+  const appNotices=document.getElementById("workspace-app-notices");
   const account=document.getElementById("workspace-account");
   const accountControls=document.getElementById("account-controls");
   const recover=document.getElementById("workspace-recover");
@@ -93,7 +94,10 @@
   function syncNotifications(appBell){
     const floating=window.BranchlineReleaseUpdates?.isFloating?.();
     const bell=appBell||parentBell();
-    notifications.hidden=!!floating&&!appBell;
+    notifications.hidden=!!floating;
+    appNotices.hidden=!floating||!appBell;
+    setText(appNotices,appBell?.classList.contains("has-notices")||appBell?.classList.contains("has-update")?
+      "Application notifications • New":"Application notifications");
     notifications.classList.toggle("has-notices",!!bell&&(bell.classList.contains("has-notices")||bell.classList.contains("has-update")));
     notifications.disabled=!bell;
   }
@@ -182,13 +186,16 @@
     // credentials are accessed and no account state is synthesized in the shell.
     action.button?.click();sync();
   });
-  notifications.addEventListener("click",event=>{
+  function showNotifications(event){
     event.stopPropagation();
+    account.open=false;
     const doc=activeDocument(),bell=doc?.querySelector("#bl-release-check>.bl-update-bell");
     if(bell){window.BranchlineReleaseUpdates?.close?.();doc.documentElement.classList.add("bl-parent-bell");bell.click();}
     else parentBell()?.click();
     sync();
-  });
+  }
+  notifications.addEventListener("click",showNotifications);
+  appNotices.addEventListener("click",showNotifications);
   // Only update the text and badge, never recreate the header or active frame.
   window.setInterval(sync,350);
   const requested=new URLSearchParams(location.search).get("app");
