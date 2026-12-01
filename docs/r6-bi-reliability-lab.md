@@ -154,3 +154,35 @@ Owner requested that official app improvements be incorporated into R6 rather th
 - PTG synchronized build [46685795688](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46685795688) passed 34 unit cases, static build and production-reference isolation. Its independent local sample recovery browser suite **passed** real offline commit, stale-writer protection, unsaved backup download/import, reload and damaged-history quarantine. The separate three-editor regression passed latest/previous restore for MegaFrame and MegaFlyer sample editors and committed two MegaPost revisions, then failed because the MegaPost canvas toolbar intercepted the Restore saved draft button. This is a real pointer-interaction/layout failure, not a demonstrated data loss. Fixed local-only shell/layout and control stacking in PTG commit `a416b839087143d0ed70a14a3e6da7d950ae4bac`; retain actual click assertions. Final browser acceptance is not yet confirmed.
 - Branchline unit validation [46685890635](https://github.com/kzamora19/branchline/actions/runs/46685890635) passed. Existing full browser run 46684346618 failed the management-answer reveal after account role change. Commit `1544a06499121e11cbec9651feed3ae28c5f8a07` avoids redundant same-app sync and confirms the selected authorized answer remains open and visible after a render before acknowledging navigation; adds failure diagnostics. Retest pending.
 - No protected editor, cross-device transaction reconciliation, backup/restore/rollback or synchronization acceptance claimed. No deployment, database write or installer rebuild. Improvement 1 remains active.
+
+### Consolidated sequential completion instruction — December 2, 2026
+Owner directs completion of all twenty improvements in one continuing workstream, without requesting approval or giving a completion report after each item. Complete implementation, integration, tests, correction and acceptance of the current item before starting the next. Keep the existing official-to-R6 reconciliation process. This is a development instruction, not permission to deploy official applications. Do not mark items complete on source changes alone. If an actual acceptance blocker exists, record it; do not skip or weaken the gate. One final consolidated R6 Windows installer only after all acceptance gates pass.
+
+| Order | Improvement | Acceptance gate (all gates pending unless independently verified) |
+|---:|---|---|
+| 1 | System Reliability and Recovery | Local and protected recovery, interrupted writes, duplicate prevention, isolated backups/restore, sync, rollback and authorization verification |
+| 2 | Data Quality Center | Scoped record-level validation, remediation, history and permission tests |
+| 3 | System Health Center | Truthful per-app and backend readiness, diagnostics, safe recovery controls |
+| 4 | Unified Data and Performance Optimization | Verified integrated data scope, preserved app state and header, original loader, measured performance |
+| 5 | Advanced Sales Analytics | Correct signed measures, verified source coverage, reconciliation and role tests |
+| 6 | Universal Analytical Drill-down | Company-to-transaction hierarchy, preserved date/branch filters and scoped authorization |
+| 7 | Executive Dashboard and Profitability | Cumulative pace and projection, verified cost evidence, unavailable data clearly marked |
+| 8 | PS Performance Scorecard | PS-only targets, round up to PHP 50,000, AE excluded, approved weights and benchmarks |
+| 9 | Sales Diagnostic Analysis | Signed traffic/conversion/ticket attribution with evidence coverage |
+| 10 | Customer Intelligence | Privacy-preserving scoped insights with no unsupported market claims |
+| 11 | Inventory Health Analysis | Verified stock/history, ABC/XYZ and actionable review, scoped inventory tests |
+| 12 | PTG Daily Price Change Center | Applicable memo history, approved authority/date rules and verified tag replacement history |
+| 13 | Data Desk Improvements | Authorized imports, reconciliation, safe retention, last valid record preservation |
+| 14 | MegaFrame Studio Improvements | Protected editor recovery, batch operations, templates, quality inspection and export |
+| 15 | MegaFlyer Studio Improvements | Protected drafts, product placement, preflight, revision and branch variants |
+| 16 | MegaPost Studio Improvements | Preserve official text/templates, image quality, calendar, batch and approved multi-format export |
+| 17 | Integrated Campaign Architecture | Controlled cross-app interfaces, campaign tracking, no session credential sharing |
+| 18 | Intelligent Assistant | Authorized evidence-based navigation, no data leakage, no paid service |
+| 19 | Automated Management Reports | Accurate authorized PDF/Excel outputs and reconciliation |
+| 20 | Final Regression Testing and Windows Installer | All six apps, production isolation, security and acceptance; one consolidated installer |
+
+**Current acceptance evidence (item 1):** [PTG run 46770841290](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46770841290) is fully successful: 34 unit cases, static build, production isolation, real offline and competing-window recovery, backup/restore/quarantine, all three local editors' latest/previous revision recovery and multi-format regression. Corrected MegaPost local canvas accessible label. This is local sample acceptance only. Protected MegaPost commit `afd9faf7698aa4e1e1f3c0bda24f86fd4162b95f` adds account/role/branch rechecks and blocks local saves/new-project clearing when prior recovery fails. Latest protected changes still need targeted authorized runtime testing; no claim of cross-window protected CAS. [Run 46771119901](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46771119901) pending at this checkpoint.
+
+Branchline assistant browser diagnostics showed static hidden legacy forms were mistaken for an active dialog; commit `d63b336a7732f04738acbe17c81d694a10d28ef8` fixes visibility checking and tests visible-dialog protection. The answer reveal then succeeded, but the immediate helper-close assertion raced the delayed acknowledgment. Commit `fffc07b83b7774d3d1d3cde892e713f23d44c88f` awaits real panel closure before asserting. Retest required. Unit validation passed on the modal fix.
+
+The designated integration staging project was confirmed ACTIVE_HEALTHY; read-only schema inspection verified RLS-enabled PTG/MegaPost/backup/template tables, but there is no Sales Tracker sales/inventory transaction schema in that staging project. It is not safe to claim durable Sales Tracker database idempotency, restore or rollback acceptance from this backend; a compatible isolated schema/fixture and tests are required. No production database was accessed or modified. No staging DB changes were made. No production deployment or installer build. Item 1 remains active; no subsequent item is accepted or newly started in this cycle.
