@@ -150,3 +150,20 @@ test("R6 inventory distinguishes unknown stock from zero and campaigns require c
   const events=[{title:"Sample",campaign_type:"sale",starts_on:"2026-11-03",ends_on:"2026-11-03",branch_ids:["s"]}];
   const r=A.executiveCampaigns({events,facts,branchIds:["s"],through:"2026-11-30"});assert.equal(r[0].difference,-400);assert.equal(r[0].after.amount,null);
 });
+
+test("R6 traffic diagnostic requires matching branch-days, not just matching counts",()=>{
+  const facts=[{branchId:"s",date:"2026-11-01",amount:100},{branchId:"s",date:"2026-11-02",amount:200}];
+  const base={index:A.executiveCoverageIndex(facts),branchIds:["s"],from:"2026-11-01",to:"2026-11-02",transactions:[{branchId:"s",date:"2026-11-01",id:"a"},{branchId:"s",date:"2026-11-02",id:"b"}]};
+  const good=[{branch_id:"s",counted_on:"2026-11-01",visitors:10},{branch_id:"s",counted_on:"2026-11-02",visitors:20}];
+  assert.deepEqual(A.executiveDriverInputs({...base,storeCounts:good}),{visitors:30,purchases:2,sales:300});
+  assert.equal(A.executiveDriverInputs({...base,storeCounts:[good[0],{...good[1],branch_id:"other"}]}),null);
+  assert.equal(A.executiveDriverInputs({...base,storeCounts:[good[0],good[0],good[1]]}),null);
+  assert.equal(A.executiveDriverInputs({...base,storeCounts:[good[0],{...good[1],visitors:null}]}),null);
+});
+test("R6 management assistant withholds pace advice without complete coverage",()=>{
+  const input={metrics:{achievement:.2,expected:.5},coverage:{complete:false},quality:{missingTargets:1,duplicateInvoiceGroups:2},inventory:[{review:"Stockout candidate"}]};
+  const rows=A.executiveReviewActions(input);
+  assert.deepEqual(rows.map(r=>r.key),["coverage","targets","invoices","stock"]);
+  assert.ok(A.executiveReviewActions({...input,coverage:{complete:true}}).some(r=>r.key==="pace"));
+  assert.deepEqual(A.executiveReviewActions({coverage:{complete:true}}),[]);
+});
