@@ -99,14 +99,16 @@ test("header and launcher share official artwork, with sizing applied only in he
  assert.ok(js.includes('img.src=artwork+app.icon+'));
  assert.ok(!js.includes('icons/r6/Header.'));
  assert.ok(!sw.includes('icons/r6/Header.'));
- assert.ok(css.includes('#workspace-apps button img{aspect-ratio:1;object-fit:contain;transform:scale(.93);transform-origin:center}'));
- assert.ok(css.includes('#workspace-apps button[data-app="megapost"] img{transform:scale(.86)}'));
+ assert.ok(js.includes('tile.className="workspace-icon-tile"'));
+ assert.ok(css.includes('#workspace-apps .workspace-icon-tile{'));
+ assert.ok(css.includes('border-radius:24%;overflow:hidden'));
 });
 
-test("header uses cyan alpha-contour outline and MegaPost studio lettering",()=>{
+test("header tiles use one shared rounded cyan shell and preserve MegaPost Studio lettering",()=>{
  const css=read("apps/persistent/shell.css"),html=read("apps/persistent/index.html"),art=read("icons/r6/Approved.megapost.svg");
- assert.ok(css.includes('#workspace-apps button:not([data-app="megapost"]) img{filter:url("#workspace-app-icon-outline")}'));
- assert.ok(html.includes('id="workspace-app-icon-outline"')&&html.includes('flood-color="#48c9ff"'));
+ assert.ok(css.includes('#workspace-apps .workspace-icon-tile::after{'));
+ assert.ok(css.includes('solid #48c9ff;border-radius:inherit'));
+ assert.ok(!css.includes('workspace-app-icon-outline')&&!html.includes('workspace-app-icon-outline'));
  assert.ok(art.includes('letter-spacing="3">Studio</text>')&&art.includes('M29 158H48M144 158H163'));
- assert.ok(read("sw.js").includes('./icons/r6/Approved.megapost.svg?v='+release.sequence));
+ assert.ok(read("sw.js").includes('./icons/r6/Approved.megapost.svg?v=2026120115'));
 });

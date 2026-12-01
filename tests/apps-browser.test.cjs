@@ -48,23 +48,23 @@ const assert = require("node:assert/strict");
       const expected=["ptg.png","sales.png","megaframe.png","megaflyer.png","megapost.svg"];
       for(const width of [1440,390]){
         await headerPage.setViewportSize({width,height:920});
-        const icons=await images.evaluateAll(imgs=>imgs.map(img=>({file:img.getAttribute("src").split("?")[0].split("/").pop(),filter:getComputedStyle(img).filter,width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,loaded:img.complete&&img.naturalWidth>0})));
+        const icons=await images.evaluateAll(imgs=>imgs.map(img=>{
+          const tile=img.parentElement,r=tile.getBoundingClientRect(),style=getComputedStyle(tile),border=getComputedStyle(tile,"::after"),button=tile.parentElement.getBoundingClientRect();
+          return {file:img.getAttribute("src").split("?")[0].split("/").pop(),width:r.width,height:r.height,radius:style.borderRadius,overflow:style.overflow,borderColor:border.borderTopColor,borderWidth:border.borderTopWidth,borderRadius:border.borderRadius,buttonWidth:button.width,buttonHeight:button.height,loaded:img.complete&&img.naturalWidth>0,filter:getComputedStyle(img).filter};
+        }));
         assert.deepEqual(icons.map(icon=>icon.file),expected.map(name=>"Approved."+name));
-        assert.ok(icons.slice(0,4).every(icon=>icon.filter.includes("workspace-app-icon-outline")),"Four original icons use cyan contour");
-        assert.equal(icons[4].filter,"none","MegaPost retains its built-in cyan border");
-        assert.ok(icons.every(icon=>icon.loaded&&icon.width>0&&Math.abs(icon.width-icon.height)<1),"All five official header icons must load as squares");
-        assert.ok(icons.slice(0,4).every(icon=>Math.abs(icon.width-icons[0].width)<1),"Other four header icons remain equally sized");
-        assert.ok(Math.abs(icons[4].width/icons[0].width-.86/.93)<.01,"MegaPost has only the intended optical size compensation");
-        const buttons=await headerPage.locator("#workspace-apps button").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
-        assert.ok(buttons.every(w=>Math.abs(w-buttons[0])<1),"All five button hit areas remain equal");
+        const first=icons[0];
+        assert.ok(icons.every(icon=>icon.loaded&&icon.width>0&&Math.abs(icon.width-icon.height)<1&&Math.abs(icon.width-first.width)<1),"All five visible tile shells have the same square dimensions");
+        assert.ok(icons.every(icon=>icon.radius===first.radius&&icon.radius==="24%"&&icon.overflow==="hidden"&&icon.borderRadius===first.borderRadius&&icon.borderColor==="rgb(72, 201, 255)"&&icon.borderWidth===first.borderWidth&&parseFloat(icon.borderWidth)>0&&icon.filter==="none"),"All icons share one clipped corner shape and cyan border");
+        assert.ok(icons.every(icon=>Math.abs(icon.buttonWidth-first.buttonWidth)<1&&Math.abs(icon.buttonHeight-first.buttonHeight)<1),"All five navigation hit areas remain equal");
       }
       await headerPage.setViewportSize({width:1440,height:920});
-      for(let i=0;i<4;i++){
-        const button=headerPage.locator("#workspace-apps button").nth(i),img=images.nth(i);
-        const outlined=(await button.screenshot()).toString("base64");
-        await img.evaluate(el=>el.style.filter="none");
-        const original=(await button.screenshot()).toString("base64");
-        await img.evaluate(el=>el.style.removeProperty("filter"));
+      const tiles=headerPage.locator("#workspace-apps .workspace-icon-tile");
+      for(let i=0;i<5;i++){
+        const tile=tiles.nth(i),outlined=(await tile.screenshot()).toString("base64");
+        const hideBorder=await headerPage.addStyleTag({content:"#workspace-apps .workspace-icon-tile::after{visibility:hidden!important}"});
+        const original=(await tile.screenshot()).toString("base64");
+        await hideBorder.evaluate(el=>el.remove());
         const cyanPixels=await headerPage.evaluate(async ({outlined,original})=>{
           async function pixels(encoded){
             const image=new Image();image.src="data:image/png;base64,"+encoded;await image.decode();
@@ -76,9 +76,9 @@ const assert = require("node:assert/strict");
           for(let j=0;j<a.length;j+=4)if(a[j+1]>b[j+1]+12&&a[j+2]>b[j+2]+12&&a[j+1]>a[j]+35)count++;
           return count;
         },{outlined,original});
-        assert.ok(cyanPixels>8,"The cyan contour must actually render on "+expected[i]+": "+cyanPixels);
+        assert.ok(cyanPixels>8,"Shared cyan border renders on "+expected[i]+": "+cyanPixels);
       }
-      console.log("PASS: all five official header icons load with optical sizing; all four cyan outlines render in Chromium.");
+      console.log("PASS: all five original icons load inside identical visible rounded shells on desktop and mobile; cyan borders render.");
     } finally {await headerPage.close();}
   } finally {
     await browser.close();
