@@ -5551,19 +5551,7 @@
   // Registry preview uses the Sales Tracker access token only with the fixed PTG project.
   // The existing local promotion review and sale transaction remain authoritative.
   async function centralRegistryCall(lookupClient,action,fields) {
-    if(config?.centralPromotionPreview!==true || !config?.ptgRegistryPublishableKey) throw new Error("Central promotion registry is disabled.");
-    const {data,error}=await lookupClient.auth.getSession();
-    if(error||!data.session?.access_token)throw new Error("Sales Tracker sign-in required.");
-    const ticket=action==="sales-registry-authorize";
-    if(ticket&&config?.centralPromotionSales!==true)throw new Error("Central promotion sales are disabled.");
-    const endpoint=ticket?"https://psoopubvdpwztzkdyifa.supabase.co/functions/v1/central-promotion-ticket":"https://agknxlowackphvwyvxge.supabase.co/functions/v1/ptg-products";
-    const response=await fetch(endpoint,{
-      method:"POST",headers:{"Content-Type":"application/json",apikey:ticket?config.publishableKey:config.ptgRegistryPublishableKey,Authorization:"Bearer "+data.session.access_token},
-      body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(20000),redirect:"error",cache:"no-store"
-    });
-    const payload=await response.json();
-    if(!response.ok||payload.ok!==true)throw new Error(payload.message||"Central registry unavailable.");
-    return payload;
+    throw new Error("Central promotion registry is disabled in R6 local test mode.");
   }
   async function readCentralPromotionCandidates(lookupClient,branchId,barcode) {
     const payload=await centralRegistryCall(lookupClient,"sales-registry-candidates",{branchId,barcode});
