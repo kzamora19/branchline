@@ -130,12 +130,18 @@ try {
  assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
  // Verify the shell never confers access on its own: server-side denial
  // must be handled by the real protected page, not by an identity cache.
+ const eventsBeforeDenial=gatewayEvents.length;
  denied=true;
  await page.locator("#workspace-account summary").click();
  await page.locator("#workspace-desk").click();
- const desk=page.frameLocator("iframe[data-app=desk]");
- await desk.locator("body").waitFor({state:"visible",timeout:45000});
- await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Account",{},{timeout:45000});
+ // A 401 clears the PTG session marker. The shell must then discard every
+ // PTG-backed frame, including Data Desk, and return to the welcome view.
+ await page.waitForFunction(()=>document.querySelectorAll("#workspace-content iframe").length===0,
+   undefined,{timeout:45000});
+ await page.locator("#workspace-welcome").waitFor({state:"visible"});
+ assert.ok(gatewayEvents.slice(eventsBeforeDenial).some(event=>
+   event.endpoint==="ptg-auth"&&event.action==="session"),"The denied request reached PTG authorization");
+ assert.equal(await page.locator("#account-name").textContent(),"Branchline Workspace");
  assert.equal(await page.locator("#account-controls").isDisabled(),true);
  assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
  console.log("PASS: actual MegaPost, PTG and protected Studio launchers in retained shell; synthetic projects retained, opaque sandbox unchanged, server denial not bypassed.");
