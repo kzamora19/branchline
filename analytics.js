@@ -818,7 +818,34 @@
     return Number(price) * Number(line.quantity);
   }
 
+  // R6 BI lab: pure, read-only executive metrics. Callers supply authorized, reconciled selling-price data only.
+  function executiveMetrics({ month, through, today, daily, rules, target, transactions = [], storeCounts = [], priorAvailable = false, currentAvailable = false, targetCoverageComplete = false }) {
+    const start = monthStart(month), end = monthEnd(month);
+    const inRange = row => row.date >= start && row.date <= through;
+    const current = through >= start && through <= end && currentAvailable;
+    const actual = current ? sumDaily(daily, start, through) : null;
+    const previousEnd = sameDayPriorYear(through);
+    const previous = priorAvailable ? sumDaily(daily, monthStart(previousEnd.slice(0, 7)), previousEnd) : null;
+    const goal = targetCoverageComplete && Number(target) > 0 ? Number(target) : null;
+    const forecast = current ? forecastMonth({ month, refDate: through, daily, rules, partialDay: through === today }) : { status: "insufficient", value: null, rate: null };
+    const purchaseCount = current ? new Set(transactions.filter(inRange).map(row => row.id)).size : null;
+    // Store counts only; PS-assistance records may double-count customers.
+    const walk = current ? walkInSummary({ from: start, to: through, storeCounts, transactions }) : { conversion: null, coveredDays: 0, visitors: 0, transactions: 0 };
+    const coverage = current ? [...new Set(storeCounts.filter(row => row.counted_on >= start && row.counted_on <= through).map(row => row.branch_id + "|" + row.counted_on))].length : 0;
+    const expected = current && goal !== null ? expectedFraction({ month, refDate: through, rules, partialDay: through === today }) : null;
+    const series = current ? cumulativeSeries({ month, refDate: through, daily, rules, rate: forecast.status === "projected" ? forecast.rate : null }) : { actual: [], forecast: [], days: daysInMonth(month) };
+    const totalWeight = countSellingDays(start, end, rules);
+    const expectedSeries = goal !== null && totalWeight > 0 ? Array.from({length:daysInMonth(month)}, (_, i) => ({day:i+1,value:goal*countSellingDays(start,addDays(start,i),rules)/totalWeight})) : [];
+    return { actual, previous, yoy: actual !== null && previous !== null ? growth(actual, previous) : null,
+      target: goal, achievement: actual !== null && goal !== null ? achievement(actual, goal) : null,
+      forecast, transactions: purchaseCount, netSalesPerPurchase: purchaseCount > 0 ? actual / purchaseCount : null,
+      conversion: walk.conversion, trafficCoverage: coverage, visitors: walk.visitors, matchedPurchases: walk.transactions,
+      expected, series, expectedSeries,
+      grossProfit: null, grossMargin: null };
+  }
+
   const api = {
+    executiveMetrics,
     salesLineAmount,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
     paymentMix, comparisonPaymentMode, buildInsights, UNSPECIFIED,
