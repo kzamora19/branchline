@@ -133,8 +133,8 @@ try {
  // must be handled by the real protected page, not by an identity cache.
  const eventsBeforeDenial=gatewayEvents.length;
  denied=true;
- await page.locator("#workspace-account summary").click();
- await page.locator("#workspace-desk").click();
+ await page.locator("#workspace-account > summary").click();
+ await page.locator("#workspace-account-tools > summary").click();await page.locator("#workspace-desk").click();
  // A 401 clears the PTG session marker. The shell must then discard every
  // PTG-backed frame, including Data Desk, and return to the welcome view.
  await page.waitForFunction(()=>document.querySelectorAll("#workspace-content iframe").length===0,

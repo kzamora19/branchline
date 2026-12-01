@@ -53,3 +53,14 @@
 @media(max-width:360px){#workspace-choices{grid-template-columns:1fr}}
 @media(min-width:761px){:root[data-bl-widget-side=left] #workspace-welcome{padding-left:max(84px,6.5vw)}}
 @media(max-width:760px){:root[data-bl-widget-side=left] #workspace-welcome{padding:20px 16px 24px 64px}}
+
+/* The compact R6 account panel keeps the account action above workspace shortcuts. */
+#workspace-header:has(#workspace-account[open]){z-index:9001}
+#workspace-account .account-dropdown{top:100%;width:min(200px,calc(100vw - 16px));padding:12px;border:0;box-shadow:0 4px 14px #0004}
+#workspace-header #account-controls{min-height:36px;padding:0 12px;border:1px solid #45617e;border-radius:6px;background:transparent;color:#dce7f2;font-size:12px;font-weight:700;text-align:center}
+#workspace-header #account-controls:hover:not(:disabled){background:#173d64}
+#workspace-account-tools{margin-top:8px;font-size:12px}
+#workspace-account-tools summary{padding:4px 3px;color:#d8e6f2}
+#workspace-account-tools summary::after{content:" ▾"}
+#workspace-account-tools[open] summary::after{content:" ▴"}
+#account-status:empty{display:none}
