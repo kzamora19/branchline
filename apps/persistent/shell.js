@@ -230,7 +230,7 @@
   }
   // Lab-only navigation bridge. It passes fixed question identifiers, never sales
   // records, session credentials, private content, arbitrary URLs or selectors.
-  const labLocal=location.protocol==="http:"&&["127.0.0.1","localhost"].includes(location.hostname)&&/^\/branchline\/apps\/persistent(?:\/index\.html)?\/?$/.test(location.pathname)&&document.documentElement.hasAttribute("data-r6-local-lab");
+  const labLocal=window.top===window&&location.protocol==="http:"&&["127.0.0.1","localhost"].includes(location.hostname)&&/^\/branchline\/apps\/persistent(?:\/index\.html)?\/?$/.test(location.pathname)&&document.documentElement.hasAttribute("data-r6-local-lab");
   const managementKeys=new Set(["target-pace","projection","ps-coaching","replenishment","promotion-products","expiring-promotions","barangays","transfers","data-quality"]);
   if(labLocal)document.addEventListener("branchline-r6-management-navigation",event=>{
     const request=event.detail;
