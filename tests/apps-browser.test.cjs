@@ -58,7 +58,27 @@ const assert = require("node:assert/strict");
         const buttons=await headerPage.locator("#workspace-apps button").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
         assert.ok(buttons.every(w=>Math.abs(w-buttons[0])<1),"All five button hit areas remain equal");
       }
-      console.log("PASS: all five approved header icons load with MegaPost optical sizing on desktop and mobile.");
+      await headerPage.setViewportSize({width:1440,height:920});
+      for(let i=0;i<4;i++){
+        const button=headerPage.locator("#workspace-apps button").nth(i),img=images.nth(i);
+        const outlined=(await button.screenshot()).toString("base64");
+        await img.evaluate(el=>el.style.filter="none");
+        const original=(await button.screenshot()).toString("base64");
+        await img.evaluate(el=>el.style.removeProperty("filter"));
+        const cyanPixels=await headerPage.evaluate(async ({outlined,original})=>{
+          async function pixels(encoded){
+            const image=new Image();image.src="data:image/png;base64,"+encoded;await image.decode();
+            const canvas=document.createElement("canvas");canvas.width=image.width;canvas.height=image.height;
+            const ctx=canvas.getContext("2d");ctx.drawImage(image,0,0);
+            return ctx.getImageData(0,0,canvas.width,canvas.height).data;
+          }
+          const a=await pixels(outlined),b=await pixels(original);let count=0;
+          for(let j=0;j<a.length;j+=4)if(a[j+1]>b[j+1]+12&&a[j+2]>b[j+2]+12&&a[j+1]>a[j]+35)count++;
+          return count;
+        },{outlined,original});
+        assert.ok(cyanPixels>8,"The cyan contour must actually render on "+expected[i]+": "+cyanPixels);
+      }
+      console.log("PASS: all five official header icons load with optical sizing; all four cyan outlines render in Chromium.");
     } finally {await headerPage.close();}
   } finally {
     await browser.close();
