@@ -2,6 +2,7 @@
   "use strict";
 
   const config = window.BRANCHLINE_SUPABASE_CONFIG;
+  const localLab = config?.labMode === true && !config?.url && !config?.publishableKey;
   const authScreen = document.querySelector("#auth-screen");
   const authMessage = document.querySelector("#auth-message");
   const configWarning = document.querySelector("#auth-config-warning");
@@ -2724,6 +2725,7 @@
       const catalogLabel = "Illustrative products only · no sign-in needed · Philippine calendar";
       const catalogStamp = "illustrative-v4";
       demoStore = window.BranchlineDemo.create({ storage: localStorage, catalog, catalogLabel, catalogStamp });
+      if (localLab) demoStore.setRole("admin");
       client = demoStore.client;
       closeModal();
       resetUi();
@@ -2749,6 +2751,7 @@
     document.querySelector("#sign-out").textContent = "Sign out";
     document.querySelector(".connected-topbar > span").innerHTML = 'BRANCHLINE <span class="live-indicator">● LIVE DATA</span>';
     clearWorkspace();
+    if (localLab) setAuthMessage("R6 test mode. Use the sample demo button to reopen the local workspace.");
   }
 
   // Summary totals cover empty 2025 branch/months and replace incomplete October 2026 sales.
@@ -2768,11 +2771,11 @@
     return history.length ? [...real, ...window.BranchlineDailyHistory.historyWalkins(history, real)] : real;
   }
 
-  function analyticsFacts(ids) {
+  function analyticsFacts(ids, basis = ui.salesBasis, excludeTest = false) {
     const sales = isSalesStaff(currentProfile.role) ? visibleSales() : liveData.sales;
     const facts = [];
     sales.forEach(sale => {
-      if (!ids.has(sale.branch_id)) return;
+      if (!ids.has(sale.branch_id) || (excludeTest && isTestSale(sale, liveData.testPsIds))) return;
       linesForSale(sale.id).forEach(line => {
         facts.push({
           date: sale.sold_on.slice(0, 10),
@@ -2786,7 +2789,7 @@
           product: (line.model_description || "").trim() || "Unnamed product",
           barcode: line.barcode,
           quantity: Number(line.quantity),
-          amount: window.BranchlineAnalytics.salesLineAmount(line, ui.salesBasis),
+          amount: window.BranchlineAnalytics.salesLineAmount(line, basis),
           srpAmount: line.srp != null && Number(line.srp) > 0 && Number(line.selling_price) > 0 ? Number(line.srp) * Number(line.quantity) : 0,
           soldAmount: line.srp != null && Number(line.srp) > 0 && Number(line.selling_price) > 0 ? Number(line.selling_price) * Number(line.quantity) : 0,
         });
@@ -2838,20 +2841,21 @@
     </svg></div><p class="an-note">Daily actuals, not cumulative or forecast. On desktop, click a day to open its sales log, then choose a transaction for details. Hover a day, focus it with the keyboard, or long press on mobile for date, weekday, number of sales, total, ${isPs ? "clients assisted" : "walk-ins"} and conversion rate. Conversion uses transactions from branches with recorded traffic only; no count or zero traffic shows n/a. Scroll sideways to see all days. Future days are not recorded.</p>`;
   }
 
-  function openDailySalesLog(date, fromTable = false) {
+  function openDailySalesLog(date, fromTable = false, executive = false) {
     if ((!fromTable && !window.matchMedia("(min-width: 901px)").matches) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date > localISODate()) return;
-    const ids = panelIds("dsBranch", scopeBranchIds());
+    const ids = executive ? scopeBranchIds() : panelIds("dsBranch", scopeBranchIds());
+    const basis = executive ? "price" : ui.salesBasis;
     const rows = visibleSales().filter(sale => sale.sold_on === date && ids.has(sale.branch_id) && !isTestSale(sale, liveData.testPsIds))
       .sort((a,b) => natural(a.invoice_number,b.invoice_number) || String(a.id).localeCompare(String(b.id)))
       .map(sale => ({
         sale, branch: branchName(sale.branch_id),
         person: liveData.profiles.find(profile => profile.id === sale.ps_id)?.full_name || titleCase(sale.ps_name || "") || "Staff member",
-        total: saleTotal(sale),
+        total: saleTotal(sale,basis),
       }));
     const total = rows.reduce((sum,row) => sum + row.total,0);
     hidePieTip();
     openModal({ title: `Daily sales log · ${date}`, readOnly: true, wide: true,
-      intro: `${rows.length} recorded transaction${rows.length === 1 ? "" : "s"} · ${formatMoney(total)} · ${ui.salesBasis === "srp" ? "SRP comparison" : "Selling price"} basis. Follows the daily chart's branch access; excludes TEST sales. Summary-only historical amounts may differ because they have no individual invoices.`,
+      intro: `${rows.length} recorded transaction${rows.length === 1 ? "" : "s"} · ${formatMoney(total)} · ${basis === "srp" ? "SRP comparison" : "Selling price"} basis. Follows the selected branch access; excludes TEST sales. Summary-only historical amounts may differ because they have no individual invoices.`,
       body: `<p>Choose a transaction to view its products, quantities, serials and original prices.</p>
         <div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Transaction / Invoice</th><th>Customer</th><th>Sale date</th><th>Product Specialist</th><th>Branch</th><th>Total</th></tr></thead>
         <tbody>${rows.length ? rows.map(saleSummaryRowHTML).join("") : '<tr><td colspan="6">No individual sales transactions are recorded for this day within your access.</td></tr>'}</tbody></table></div>`,
@@ -3639,13 +3643,15 @@
 
         const current = { from: monthStart, to: through };
         const previous = { from: A.monthStart(A.shiftMonth(month, -1)), to: A.sameDayPriorMonth(through) };
-        const dims = [["brand", "Brand"], ["product", "Product"]];
+        const dims = [["brand", "Brand"], ["category", "Category"], ["subcategory", "Subcategory"], ["product", "Product"]];
         if (!isPs) dims.push(["ps", "Product Specialist"]);
         if (!isPs && ids.size > 1) dims.push(["branch", "Branch"]);
         if (!isPs && new Set([...ids].map(id => liveData.branches.find(b => b.id === id)?.district_id)).size > 1) dims.push(["district", "District"]);
         const dim = dims.some(([value]) => value === ui.anDim) ? ui.anDim : "brand";
         const keyOf = {
           brand: f => f.brand,
+          category: f => f.category || "Unclassified",
+          subcategory: f => `${f.category || "Unclassified"} / ${f.subCategory || "Unclassified"}`,
           product: f => f.product,
           ps: f => liveData.profiles.find(p => p.id === f.psId)?.full_name || titleCase(f.psName || "") || "Staff member",
           branch: f => branchName(f.branchId),
@@ -3756,6 +3762,167 @@
     );
   }
 
+  // R6 BI lab only. Reuses authorized branch scope and established history reconciliation.
+  function openExecutiveDrilldown(){
+    if(!["manager","district_manager","admin"].includes(currentProfile.role))return;
+    const A=window.BranchlineAnalytics,ids=scopeBranchIds(),month=anchorMonth(),today=localISODate();
+    const from=A.monthStart(month),to=ui.period==="day"?periodDay():month===today.slice(0,7)?today:A.monthEnd(month);
+    if(!ids.size||from>to||to>today)return;
+    const invoices=new Map(visibleSales().filter(s=>ids.has(s.branch_id)&&!isTestSale(s,liveData.testPsIds)).map(s=>[s.id,s.invoice_number]));
+    const facts=analyticsFacts(ids,"price",true).filter(f=>invoices.has(f.saleId)&&f.date>=from&&f.date<=to).map(f=>({...f,invoiceNumber:invoices.get(f.saleId)}));
+    const branches=liveData.branches.filter(b=>ids.has(b.id)).map(b=>({...b,districtName:districtName(b.district_id)}));
+    const owner=currentProfile.id,scope=JSON.stringify([...ids].sort()),path=[],labels=[];
+    const stillAuthorized=()=>currentProfile?.id===owner&&["manager","district_manager","admin"].includes(currentProfile.role)&&JSON.stringify([...scopeBranchIds()].sort())===scope;
+    openModal({title:"Universal analytical drill-down",wide:true,readOnly:true,
+      intro:from+" to "+to+" · "+ids.size+" authorized branch(es) · recorded selling-price detail only. Historical summary amounts are excluded.",
+      body:'<div data-r6-drill-body></div>',
+      onReady:form=>{
+        const body=form.querySelector("[data-r6-drill-body]");let page=0,rows=[],level="";
+        function render(){
+          if(!stillAuthorized()){closeModal();return;}
+          const result=A.executiveDrilldown({facts,branches,branchIds:[...ids],from,to,path});
+          rows=result?.rows||[];level=result?.level||"";
+          const maxPage=Math.max(0,Math.ceil(rows.length/40)-1);page=Math.min(page,maxPage);
+          body.innerHTML=`<p class="an-note">${escapeHTML(["All selected records",...labels].join(" → "))}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="button button-outline button-small" data-r6-drill-back ${path.length?"":"disabled"}>Back one level</button><button type="button" class="button button-outline button-small" data-r6-drill-root ${path.length?"":"disabled"}>Start over</button></div><h3>${escapeHTML(level.charAt(0).toUpperCase()+level.slice(1))}</h3><p class="an-note">${rows.length} group(s) · ${result?.invalid||0} invalid detail line(s) excluded. Transaction counts are distinct within each group and must not be summed across groups.</p><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Group / invoice</th><th>Recorded net amount</th><th>Net units</th><th>Transactions</th></tr></thead><tbody>${rows.slice(page*40,page*40+40).map((r,i)=>`<tr><td><button type="button" class="button button-outline button-small" data-r6-drill-row="${page*40+i}">${escapeHTML(r.label)}</button></td><td>${escapeHTML(formatMoney(r.amount))}</td><td>${r.units}</td><td>${r.transactions}</td></tr>`).join("")||'<tr><td colspan="4">No valid detail records in this scope.</td></tr>'}</tbody></table></div><div style="display:flex;gap:8px;align-items:center"><button type="button" class="button button-outline button-small" data-r6-drill-prev ${page===0?"disabled":""}>Previous</button><span>Page ${page+1} of ${maxPage+1}</span><button type="button" class="button button-outline button-small" data-r6-drill-next ${page===maxPage?"disabled":""}>Next</button></div>`;
+        }
+        form.addEventListener("click",event=>{
+          if(!stillAuthorized()){closeModal();return;}
+          const button=event.target.closest("button");if(!button)return;
+          if(button.hasAttribute("data-r6-drill-back")){path.pop();labels.pop();page=0;render();}
+          else if(button.hasAttribute("data-r6-drill-root")){path.length=labels.length=0;page=0;render();}
+          else if(button.hasAttribute("data-r6-drill-prev")){page=Math.max(0,page-1);render();}
+          else if(button.hasAttribute("data-r6-drill-next")){page++;render();}
+          else if(button.hasAttribute("data-r6-drill-row")){
+            const row=rows[Number(button.dataset.r6DrillRow)];if(!row)return;
+            if(level==="transaction"){if(invoices.has(row.key))openSaleDetails(row.key);return;}
+            path.push(row.key);labels.push(row.label);page=0;render();
+          }
+        });render();
+      }});
+  }
+
+  function executiveDashboardPanel() {
+    if (!["manager","district_manager","admin"].includes(currentProfile.role)) return "";
+    const A = window.BranchlineAnalytics, ids = scopeBranchIds(), month = anchorMonth(), today = localISODate();
+    if (!ids.size || month > today.slice(0,7)) return "";
+    const through = ui.period === "day" ? periodDay() : month === today.slice(0,7) ? today : A.monthEnd(month);
+    if (through > today || through.slice(0,7)!==month) return "";
+    const facts = analyticsFacts(ids, "price", true);
+    const reconciled = withHistoryFacts(facts, ids, false);
+    const rulesByBranch = Object.fromEntries([...ids].map(id=>[id,calendarForecastRules(new Set([id]))]));
+    const coverageIndex=A.executiveCoverageIndex(reconciled);
+    const coverage=(from,to)=>A.executiveCoverage({index:coverageIndex,branchIds:[...ids],rulesByBranch,from,to});
+    const priorThrough=A.sameDayPriorYear(through);
+    const currentCoverage=coverage(A.monthStart(month),through);
+    const priorCoverage=coverage(A.monthStart(priorThrough.slice(0,7)),priorThrough);
+    const finishedThrough=through===today?A.addDays(through,-1):through;
+    const forecastCoverage=coverage(A.monthStart(month),finishedThrough);
+    // Only monitoring months that supplied the reconciled amounts may replace invoice counts here.
+    const summaryMonths=new Set(reconciled.filter(row=>row.summary).map(row=>JSON.stringify([row.branchId,row.date.slice(0,7)])));
+    const matchingHistory=(liveData.dailyHistory||[]).filter(row=>summaryMonths.has(JSON.stringify([row.branch_id,String(row.day).slice(0,7)])));
+    const purchaseFacts=facts.filter(row=>row.quantity>0);
+    const transactions=window.BranchlineDailyHistory.transactionFacts(matchingHistory,purchaseFacts,ids);
+    const targets = liveData.targets.filter(row=>ids.has(row.branch_id) && row.month.slice(0,7)===month && Number(row.amount)>0);
+    const m = A.executiveMetrics({
+      month, through, today, daily:A.dailyTotals(reconciled), rules:calendarForecastRules(ids),
+      target:targets.reduce((sum,row)=>sum+Number(row.amount),0),
+      targetCoverageComplete:new Set(targets.map(row=>row.branch_id)).size===ids.size,
+      transactions,
+      storeCounts:storeCountsFor(ids,false),
+      currentAvailable:currentCoverage.amount!==null,
+      priorAvailable:currentCoverage.complete && priorCoverage.complete,
+    });
+    // Do not publish a month-end projection from unconfirmed elapsed selling days.
+    if (!forecastCoverage.complete) { m.forecast={status:"coverage",value:null,rate:null};m.series.forecast=[]; }
+    if (!currentCoverage.complete) m.expected=null;
+    const periods=A.executivePeriodComparisons({through,index:coverageIndex,branchIds:[...ids],rulesByBranch});
+    const ops=A.executiveOperations({sales:liveData.sales.filter(sale=>!isTestSale(sale,liveData.testPsIds)),facts,branchIds:[...ids],
+      from:A.monthStart(month),to:through,staff:liveData.profiles,deliveryFees:liveData.deliveryGuaranties||[]});
+    const quality = A.executiveDataQuality({sales:liveData.sales.filter(sale=>!isTestSale(sale,liveData.testPsIds)), facts, branchIds:[...ids], targetBranchIds:targets.map(row=>row.branch_id), from:A.monthStart(month),to:through});
+    const money = v=>v==null?"Unavailable":formatMoney(v);
+    const rate = v=>v==null?"Unavailable":(v*100).toFixed(1)+"%";
+    const card=(label,value,note)=>`<article class="connected-metric"><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong><small>${escapeHTML(note)}</small></article>`;
+    const cards=[
+      card("Recorded net sales",money(m.actual),m.yoy==null?`${currentCoverage.observed}/${currentCoverage.expected} selling branch-days with evidence; YoY unconfirmed`:`${rate(m.yoy)} vs same elapsed month last year`),
+      card("Recorded monthly target achievement",rate(m.achievement),`Target: ${money(m.target)} · ${currentCoverage.complete?"recorded coverage":"partial or unconfirmed coverage"}`),
+      card("Projected month-end",money(m.forecast.value),m.forecast.status==="projected"?"Projection, not a commitment":m.forecast.status==="final"?"Recorded month result":m.forecast.status==="coverage"?"Elapsed selling-day coverage unconfirmed":"Insufficient data"),
+      card("Store conversion",rate(m.conversion),`${m.trafficCoverage} recorded branch-days; store counts only`),
+      card("Net sales per purchase invoice",money(m.netSalesPerPurchase),"Net sales includes returns; purchase count excludes return-only invoices where detail is available."),
+      card("Projected target achievement",rate(m.forecast.value!=null&&m.target>0?m.forecast.value/m.target:null),"Based on the recorded projection and valid monthly target"),
+      card("Gross profit","Unavailable","Verified acquisition-cost records required"),
+      card("Gross profit margin","Unavailable","Verified acquisition-cost records required"),
+      card("Net income","Unavailable","Verified income and expense records required"),
+      card("Net profit margin","Unavailable","Verified income and expense records required")
+    ].join("");
+    const scaleMax=Math.max(1,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value),...m.expectedSeries.map(p=>p.value));
+    const scaleMin=Math.min(0,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value));
+    const pts=points=>points.map(p=>`${40+(p.day-1)*680/Math.max(1,m.series.days-1)},${185-(p.value-scaleMin)*155/(scaleMax-scaleMin)}`).join(" ");
+    const chart=m.series.actual.length?`<div class="connected-table-wrap"><svg role="img" aria-label="Monthly cumulative net sales, expected pace and forecast" viewBox="0 0 760 220" style="width:100%;min-width:300px;max-height:300px"><line x1="40" y1="185" x2="720" y2="185" stroke="#cbd5e1"/><polyline points="${pts(m.expectedSeries)}" fill="none" stroke="#64748b" stroke-width="2"/><polyline points="${pts(m.series.actual)}" fill="none" stroke="#1457c8" stroke-width="3"/><polyline points="${pts(m.series.forecast)}" fill="none" stroke="#0e9688" stroke-width="3" stroke-dasharray="7 5"/><text x="40" y="208" font-size="12" fill="currentColor">Day 1</text><text x="720" y="208" text-anchor="end" font-size="12" fill="currentColor">Day ${m.series.days}</text></svg><p class="an-note">Blue: recorded cumulative sales (not a confirmation of zero on unrecorded days) · Gray: expected target pace · Dashed teal: forecast</p></div>`:"";
+    const qualityRows=[["Missing city/barangay",quality.missingAddress],["Missing invoice numbers",quality.missingInvoice],["Potential duplicate invoice groups",quality.duplicateInvoiceGroups],["Unassigned invoices",quality.unassignedInvoices],["Unclassified product lines",quality.unclassifiedLines],["Invalid line amounts",quality.invalidLineAmounts],["Branches missing a target",quality.missingTargets]];
+    const qualityRecords=A.executiveQualityRecords({sales:visibleSales().filter(s=>!isTestSale(s,liveData.testPsIds)),facts,branchIds:[...ids],targetBranchIds:targets.map(row=>row.branch_id),from:A.monthStart(month),to:through});
+    const qualityHTML=`<details id="r6-quality"><summary>Data quality signals (${quality.invoicesReviewed} purchase invoices reviewed)</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Check</th><th>Records flagged</th></tr></thead><tbody>${qualityRows.map(([label,count])=>`<tr><td>${escapeHTML(label)}</td><td>${count}</td></tr>`).join("")}</tbody></table></div><p class="an-note">Flags are review signals, not proven errors. Historical summary-only data cannot be audited at invoice level.</p><h3>Data Quality Center</h3><p class="an-note">Read-only review queue · ${qualityRecords.length} record-level flags. Severity reflects proposed review priority, not proven misconduct or confirmed errors. Assignment, correction status and resolution audit require a separately authorized persistent workflow.</p>${["high","review"].map(severity=>{const entries=qualityRecords.filter(r=>r.severity===severity);return `<details><summary>${severity==="high"?"High priority":"Review"} · ${entries.length}</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Issue</th><th>Branch</th><th>Date</th><th>Invoice</th><th>Evidence</th><th>Source record</th></tr></thead><tbody>${entries.slice(0,100).map(r=>`<tr><td>${escapeHTML(r.kind)}</td><td>${escapeHTML(branchName(r.branchId))}</td><td>${escapeHTML(r.date||"—")}</td><td>${escapeHTML(r.invoice||"—")}</td><td>${escapeHTML(r.detail)}</td><td>${r.saleId?`<button type="button" class="button button-outline button-small" data-r6-quality-sale="${escapeHTML(r.saleId)}">Review transaction</button>`:"Review monthly targets"}</td></tr>`).join("")||'<tr><td colspan="6">No recorded flags for this priority.</td></tr>'}</tbody></table></div>${entries.length>100?"<p>Showing first 100 flags in this priority; narrow the authorized branch or month to review more.</p>":""}</details>`;}).join("")}</details>`;
+    const evidence=c=>`${c.observed}/${c.expected} selling branch-days${c.summaryDays?` · ${c.summaryDays} summary day(s)`:""}${c.status==="partial"?" · partial":c.status==="invalid"?" · invalid":c.status==="unavailable"?" · unavailable":""}`;
+    const esc=escapeHTML;
+    const periodTable=`<details><summary>Period comparisons & source coverage</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Period</th><th>Current dates / coverage</th><th>Recorded sales</th><th>Prior dates / coverage</th><th>Prior sales</th><th>Growth</th></tr></thead><tbody>${periods.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.from+" to "+p.to)}<br><small>${esc(evidence(p.current))}</small></td><td>${esc(money(p.current.amount))}</td><td>${esc(p.priorFrom+" to "+p.priorTo)}<br><small>${esc(evidence(p.prior))}</small></td><td>${esc(money(p.prior.amount))}</td><td>${esc(rate(p.growth))}</td></tr>`).join("")}</tbody></table></div><p class="an-note">Growth is withheld if either period lacks evidence for its selling branch-days. Transaction presence is not certification of a complete import. Missing days are not treated as confirmed zero.</p></details>`;
+    const groupTable=(title,rows)=>`<h3>${esc(title)}</h3><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Group</th><th>Purchase invoices</th><th>Recorded sales</th></tr></thead><tbody>${rows.length?rows.map(r=>`<tr><td>${esc(r.key)}</td><td>${r.count}</td><td>${esc(money(r.amount))}</td></tr>`).join(""):'<tr><td colspan="3">No detail records available.</td></tr>'}</tbody></table></div>`;
+    const operations=`<details><summary>Returns, fulfillment and staff sales</summary><p class="an-note">Transaction-detail data only; historical monitoring summaries are excluded from these breakdowns. Staff role reflects the current recorded profile, not historical assignments. Delivery Guarranty is separate from sales.</p><div class="connected-metrics">${card("Recorded purchase sales",money(ops.purchases?ops.gross:null),`${ops.purchases} purchase invoice(s)`)}${card("Recorded return value",money(ops.returnInvoices?ops.returned:ops.purchases?0:null),`${ops.returnInvoices} invoice(s) with negative-quantity lines`)}${card("Return value / purchase sales",rate(ops.returnValueRatio),"Period value ratio; not a product defect or cohort return rate")}${card("Recorded Delivery Guarranty",money(ops.fulfillment.some(r=>r.key==="Delivery")?ops.feesTotal:null),`${ops.feeMissing} deliveries with no fee record; partial amounts possible`)}</div>${groupTable("Staff sales (net)",ops.staff)}${groupTable("Fulfillment (purchase sales)",ops.fulfillment)}<p class="an-note">${ops.unknown} invoice(s) have no valid detail lines for these breakdowns.</p></details>`;
+    const geography=`<details id="r6-geography"><summary>Geographical purchase activity</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>City / Municipality</th><th>Barangay</th><th>Purchase invoices</th><th>Recorded purchase sales</th></tr></thead><tbody>${ops.geography.length?ops.geography.map(r=>`<tr><td>${esc(r.city)}</td><td>${esc(r.barangay)}</td><td>${r.count}</td><td>${esc(money(r.amount))}</td></tr>`).join(""):'<tr><td colspan="4">No location group meets the minimum reporting threshold.</td></tr>'}</tbody></table></div><p class="an-note">Aggregated purchase activity only. ${ops.suppressedGeographyGroups} small groups withheld (fewer than five distinct recorded customer names); no customer names or individual addresses are shown. Missing address records and historical summary-only sales are excluded.</p></details>`;
+    const from=A.monthStart(month),staff=liveData.profiles.filter(p=>!isTestProfile(p));
+    const eligibleSales=liveData.sales.filter(s=>!isTestSale(s,liveData.testPsIds));
+    const coaching=A.executiveCoaching({facts,sales:eligibleSales,profiles:staff,targets,psCounts:liveData.psWalkins,branchIds:[...ids],from,to:through});
+    const customers=A.executiveCustomers({sales:eligibleSales,facts,branchIds:[...ids],from,to:through});
+    const reportTable=(headers,rows)=>`<div class="connected-table-wrap"><table class="connected-table"><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`).join(""):`<tr><td colspan="${headers.length}">No records available.</td></tr>`}</tbody></table></div>`;
+    const coachingHeaders=["Branch","PS","Recorded net sales","Monthly target","Achievement","Purchase days","Purchase invoices","Avg. purchase","Multi-product invoices","Assisted days","Conversion on counted days","Top category"];
+    const coachingRows=coaching.map(r=>[branchName(r.branchId),r.name,money(r.net),money(r.target),rate(r.achievement),r.recordedPurchaseDays,r.purchaseInvoices,money(r.avgPurchase),rate(r.multiProductRate),r.assistDays,rate(r.conversion),r.topCategory||"Unavailable"]);
+    const scoreLabels={achievement:"Target achievement",conversion:"Customer conversion",average:"Average transaction value",attachment:"Product attachment",consistency:"Sales consistency",compliance:"Reporting compliance"};
+    const scorecardHTML=`<section id="r6-ps-scorecard" aria-label="PS Performance Scorecard"><h3>PS Performance Scorecard</h3><p class="an-note">Proposed weights · current active PS only · AE excluded. Monthly target rounded up to ₱50,000. Recorded indicators are not an approved personnel rating.</p><details><summary>Preview scorecard weights</summary><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">${Object.entries(A.executiveScorecardWeights).map(([key,w])=>`<label>${esc(scoreLabels[key])} (%) <input type="number" min="0" max="100" step="1" value="${w}" data-r6-score-weight="${key}" style="width:100%"/></label>`).join("")}</div><button type="button" class="button button-outline button-small" data-r6-score-preview>Validate draft weights</button><p data-r6-score-status role="status">Proposed total: 100%. Draft only; not saved as management policy.</p></details>${coaching.length?coaching.slice(0,100).map(r=>{const progress=Number.isFinite(r.achievement)?Math.max(0,Math.min(100,r.achievement*100)):null;return `<details><summary>${esc(r.name)} · ${esc(branchName(r.branchId))} · recorded achievement ${esc(rate(r.achievement))}</summary><p>${progress===null?"Target unavailable":`<progress max="100" value="${progress}" aria-label="Recorded target achievement" style="width:100%"></progress> ${esc(rate(r.achievement))}`}</p>${reportTable(["Metric","Recorded indicator"],[["Target achievement",rate(r.achievement)],["Customer conversion on counted days",rate(r.conversion)],["Average purchase",money(r.avgPurchase)],["Multi-product invoice proxy",rate(r.multiProductRate)],["Sales consistency","Verified attendance required"],["Reporting compliance","Verified reporting schedule required"],["Composite score","Unavailable — approved benchmarks and complete evidence required"]])}</details>`;}).join(""):"<p>No active PS records in the selected scope.</p>"}${coaching.length>100?"<p>First 100 PS records displayed; the management coaching export contains all recorded rows.</p>":""}</section>`;
+    const coachingHTML=`<details><summary>PS coaching indicators</summary>${reportTable(coachingHeaders,coachingRows)}<p class="an-note">Current active PS roster only; AE excluded. Monthly targets use the branch target divided by active PS count, rounded upward to ₱50,000. Purchase days are not verified attendance. No composite score is published without validated attendance, reporting coverage and approved scoring benchmarks.</p></details>`;
+    const customerHTML=`<details><summary>Recorded customer retention and purchase frequency</summary><div class="connected-metrics">${card("Active customer groups",customers.active??"Unavailable","Same normalized name, city and barangay within a branch")}${card("Repeat purchase share",rate(customers.repeatRate),"More than one recorded purchase invoice through cutoff")}${card("Purchase frequency",customers.frequency==null?"Unavailable":customers.frequency.toFixed(2),"Invoices per active group in period")}${card("Average recorded lifetime net sales",money(customers.averageRecordedLifetime),"Available transaction history only")}${card("No recorded purchase in 90+ days",customers.inactive90??"Unavailable","Historical customer groups; not confirmed inactivity")}</div><p class="an-note">Groups below five are withheld; ${customers.unidentified} purchase invoice(s) lack identity/address fields. No cross-branch identity matching, marketing consent inference or individual customer information.</p></details>`;
+    const driverRange=(a,b)=>A.executiveDriverInputs({index:coverageIndex,branchIds:[...ids],rulesByBranch,from:a,to:b,storeCounts:storeCountsFor(ids,false),transactions});
+    const previousMonth=A.shiftMonth(month,-1),previousEnd=A.sameDayPriorMonth(through);
+    const drivers=A.executiveDrivers(driverRange(from,through),driverRange(A.monthStart(previousMonth),previousEnd));
+    const driverBars=drivers?(()=>{const values=[["Traffic",drivers.traffic],["Conversion",drivers.conversion],["Net sales per purchase",drivers.ticket]];const max=Math.max(1,...values.map(([,v])=>Math.abs(v)));return `<svg role="img" aria-label="Positive and negative contributions to recorded sales change" viewBox="0 0 680 150" style="width:100%;max-height:220px"><line x1="400" x2="400" y1="10" y2="130" stroke="#94a3b8"/>${values.map(([label,v],i)=>{const w=Math.abs(v)/max*220,y=17+i*38;return `<text x="8" y="${y+15}" fill="currentColor" font-size="13">${esc(label)}</text><rect x="${v<0?400-w:400}" y="${y}" width="${w}" height="22" fill="${v<0?"#b45309":"#187d73"}"><title>${esc(label+": "+money(v))}</title></rect>`;}).join("")}<text x="400" y="145" font-size="12" fill="currentColor" text-anchor="middle">0 · negative left / positive right</text></svg>`;})():"";
+    const driverHTML=`<details id="r6-sales-diagnostic"><summary>Sales change diagnostic</summary>${driverBars}${drivers?reportTable(["Measured contribution","Amount"],[["Traffic",money(drivers.traffic)],["Conversion",money(drivers.conversion)],["Net sales per purchase",money(drivers.ticket)],["Total recorded change",money(drivers.change)]]):'<p>Comparable full-period recorded sales and store counts are required before attributing the change.</p>'}<p class="an-note">Sequential mathematical decomposition, not evidence of causation. Compare customer objections, availability and financing separately.</p></details>`;
+    const campaignRows=A.executiveCampaigns({events:liveData.calendar?.error?[]:liveData.calendar?.events||[],facts:reconciled,branchIds:[...ids],through,rulesByBranch}).map(r=>[r.title,r.from,r.to,r.branches,money(r.before.amount),evidence(r.before),money(r.during.amount),evidence(r.during),money(r.after?.amount),r.after?evidence(r.after):"Not elapsed",money(r.difference)]);
+    const campaignHTML=`<details><summary>Campaign before / during / after comparison</summary>${reportTable(["Event","From","Through","Branches","Before sales","Before coverage","During sales","During coverage","After sales","After coverage","Recorded difference"],campaignRows)}<p class="an-note">Contiguous calendar campaigns only. Compares equal-length periods, after period only when elapsed. Difference is not causal campaign lift; product attribution, sell-through and costs need linked data.</p></details>`;
+    const stockRows=liveData.inventoryPending||liveData.inventoryError?[]:A.executiveInventory({products:A.inventorySummary({catalog:liveData.inventoryCatalog||[],stock:liveData.inventoryStock||[],serials:liveData.inventorySerials||[],facts:[],branchIds:ids,today,from:today,to:today}).products,facts,coverageFacts:reconciled,rulesByBranch,branchIds:[...ids],today});
+    const actions=A.executiveReviewActions({metrics:m,coverage:currentCoverage,quality,inventory:stockRows,coaching});
+    const attention=(actions.map(a=>a.title+": "+a.detail).join(" ")||"No review prompt triggered. This does not certify complete data.");
+    const questions=[
+      ["Why are we behind our monthly target?",!currentCoverage.complete||m.achievement==null||m.expected==null?"Target pace cannot be established with the available coverage and target records.":m.achievement<m.expected?"Recorded achievement "+rate(m.achievement)+" is below expected pace "+rate(m.expected)+". Review comparable traffic, conversion and transaction value; the decomposition does not establish causation.":"Recorded achievement is on or above expected pace.","r6-sales-diagnostic"],
+      ["Are we likely to achieve our target?",m.forecast.value==null||m.target==null?"A comparable projection or complete target is unavailable.":`Recorded projection ${money(m.forecast.value)} versus target ${money(m.target)} (${rate(m.forecast.value/m.target)}). Projection is not a commitment.`,"r6-executive-kpis"],
+      ["Which PS needs coaching?",coaching.length?`${coaching.length} active PS record(s) available for coaching review. Composite rankings are withheld without validated benchmarks and coverage. Compare recorded achievement and counted-day conversion.`:"No active PS records available.","r6-ps-scorecard"],
+      ["What stocks should we replenish?",stockRows.length?`${stockRows.filter(r=>r.review==="Stockout candidate").length} stockout candidate position(s); verify available balances, lead times and demand before ordering.`:"Inventory snapshot unavailable.","r6-inventory-health"],
+      ["Which products should we promote?",stockRows.length?"Review inventory health and verified approved promotional prices before selecting products. Stock conditions alone are not proof of promotional suitability.":"Inventory evidence unavailable.","r6-inventory-health"],
+      ["Which promotions are expiring?","This dashboard does not have an authorized complete PTG price registry. Open PTG and review the applicable branch prices and selling periods.",null],
+      ["Which barangays generate the highest sales?",ops.geography.length?`${ops.geography.length} location group(s) meet the privacy threshold. Review recorded purchase sales, not inferred market penetration.`:"No barangay group meets the reporting threshold or detail is missing.","r6-geography"],
+      ["Which products should be transferred to other branches?","Verified receiving-branch demand, available stock and transfer constraints are required before making transfer recommendations.","r6-inventory-health"],
+      ["Which records require correction?",attention,"r6-quality"]
+    ];
+    const questionKeys=["target-pace","projection","ps-coaching","replenishment","promotion-products","expiring-promotions","barangays","transfers","data-quality"];
+    const questionsHTML=`<div aria-label="Suggested management questions">${questions.map(([q,a,target],index)=>`<details data-r6-management-question="${questionKeys[index]}"><summary>${esc(q)}</summary><p>${esc(a)}</p>${target?`<button type="button" class="button button-outline button-small" data-r6-evidence="${esc(target)}">View supporting analysis</button>`:""}</details>`).join("")}</div>`;
+    const actionHTML=`<section aria-label="Management review assistant"><h3>Management review assistant</h3><p class="an-note">Rule-based review suggestions from currently recorded evidence. No records are modified, no paid AI service is used, and no cause is assumed.</p>${questionsHTML}${actions.length?reportTable(["Priority","Suggested action","Reason"],actions.map(r=>[r.priority,r.title,r.detail])):'<p>No review prompts triggered by the available indicators. This does not certify data completeness.</p>'}</section>`;
+    const stockHeaders=["Branch","Barcode","Product","Current units","90-day recorded net units","90-day recorded net sales","ABC (recorded positive net sales)","XYZ (weekly purchase variability)","Days of supply","Detail coverage","Known 90+ day serials","Review signal"];
+    const stockData=stockRows.map(r=>[branchName(r.branchId),r.barcode,r.product,r.stock??"Unavailable",r.netUnits??"Unavailable",money(r.netSales),r.abc||"Unavailable",r.xyz||"Unavailable",r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1),r.detailCoverage,r.oldSerials,r.review]);
+    const health=A.executiveInventoryHealth(stockRows);
+    const healthColors=["#187d73","#d97706","#2563eb","#b91c1c","#94a3b8","#64748b"];
+    const healthTotal=health.reduce((sum,g)=>sum+g.count,0);
+    let healthOffset=0;
+    const healthChart=healthTotal?`<svg viewBox="0 0 220 220" role="group" aria-label="Inventory health distribution by branch and barcode" style="width:100%;max-width:240px;display:block;margin:0 auto"><circle cx="110" cy="110" r="79" fill="none" stroke="#e2e8f0" stroke-width="25"/>${health.map((g,i)=>{const offset=healthOffset;healthOffset+=g.count/healthTotal*100;if(!g.count)return "";return `<a href="#r6-inventory-group-${i}" aria-label="${esc(g.label+": "+g.count+" positions")}" tabindex="0"><circle cx="110" cy="110" r="79" fill="none" stroke="${healthColors[i]}" stroke-width="25" pathLength="100" stroke-dasharray="${g.count/healthTotal*100} ${100-g.count/healthTotal*100}" stroke-dashoffset="${-offset}" transform="rotate(-90 110 110)"><title>${esc(g.label+": "+g.count)}</title></circle></a>`;}).join("")}<text x="110" y="105" font-size="26" font-weight="bold" fill="currentColor" text-anchor="middle">${healthTotal}</text><text x="110" y="125" font-size="12" fill="currentColor" text-anchor="middle">stock positions</text></svg>`:"<p>No inventory positions available.</p>";
+    const healthHTML=`<section id="r6-inventory-health" aria-label="Inventory Health Analysis"><h3>Inventory Health Analysis</h3>${healthChart}<p class="an-note">Advisory classifications by branch/barcode, not inventory value. At least 90 days of detail-day evidence required. Slow-moving: at most 3 purchase days; overstock: more than 90 days of supply after the slow-moving check; dead stock candidate: no purchases and zero net movement. Verify stock age before liquidation. Unknown or insufficient evidence and zero balances are separate.</p>${health.map((g,i)=>`<details><summary><span aria-hidden="true" style="display:inline-block;width:.75em;height:.75em;border-radius:50%;background:${healthColors[i]}"></span> ${esc(g.label)} · ${g.count} (${healthTotal?(g.count/healthTotal*100).toFixed(1):"0"}%)</summary><div id="r6-inventory-group-${i}">${reportTable(["Branch","Barcode","Product","Stock","Purchase days","Days of supply"],g.rows.slice(0,100).map(r=>[branchName(r.branchId),r.barcode,r.product,r.stock??"Unavailable",r.purchaseDays,r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1)]))}${g.count>100?'<p class="an-note">First 100 positions shown. The full inventory report is available in Management report downloads.</p>':""}</div></details>`).join("")}</section>`;
+    const stockHTML=`<details><summary>Inventory review · current stock, last 90 days</summary>${reportTable(stockHeaders,stockData.slice(0,100))}<p class="an-note">Showing up to 100 recorded products, sorted by net sales. ABC is an advisory recorded-sales contribution classification, not profit. XYZ describes 12 weekly gross purchase buckets (X: CV ≤ 0.5, Y: CV ≤ 1, Z: CV > 1). XYZ and days of supply are withheld where complete detail-day evidence is absent. Missing activity is not proof of dead stock. Serial aging covers known receipt dates only. Current stock is not a historical snapshot.</p></details>`;
+    const exportAction=(key,title,headers,rows)=>manualExport(key,title,headers,rows,row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`);
+    const reports=`<details><summary>Management report downloads</summary><p class="an-note">Recorded data · ${esc(from)} to ${esc(through)} · ${ids.size} authorized branch(es). Stock report is a current snapshot. Download buttons use existing export controls.</p>${exportAction("r6-coaching","R6 PS coaching "+month,coachingHeaders,coachingRows)}${exportAction("r6-inventory","R6 inventory review "+today,stockHeaders,stockData)}${exportAction("r6-campaign","R6 campaign review "+through,["Event","From","Through","Branches","Before sales","Before coverage","During sales","During coverage","After sales","After coverage","Recorded difference"],campaignRows)}</details>`;
+    const dayRows=[];
+    for(let date=A.monthStart(month);date<=through;date=A.addDays(date,1)){
+      const c=coverage(date,date);
+      dayRows.push(`<tr><td>${esc(date)}</td><td>${esc(money(c.amount))}</td><td>${esc(evidence(c))}</td><td><button class="button button-outline button-small" type="button" data-executive-day="${esc(date)}">View recorded invoices</button></td></tr>`);
+    }
+    const dailyDetail=`<details><summary>Daily source breakdown and transaction drill-down</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Date</th><th>Recorded net sales</th><th>Coverage</th><th>Details</th></tr></thead><tbody>${dayRows.join("")}</tbody></table></div><p class="an-note">Invoice details use recorded transaction data, which may differ from authoritative historical summary amounts. Existing authorization and transaction actions are preserved.</p></details>`;
+    const status=m.achievement==null||m.expected==null?"Target pace cannot be evaluated with the available records.":m.achievement>=m.expected?"Recorded sales are on or above expected pace.":"Recorded sales are behind expected pace. Review the existing traffic and brand insights.";
+    return `<section class="connected-panel" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p><div id="r6-executive-kpis" class="connected-metrics">${cards}</div>${chart}<p><button type="button" class="button button-outline" data-r6-drill-open>Explore company-to-transaction drill-down</button></p><p role="status">${escapeHTML(status)}</p>${actionHTML}${qualityHTML}${periodTable}${operations}${geography}${scorecardHTML}${coachingHTML}${customerHTML}${driverHTML}${campaignHTML}${healthHTML}${stockHTML}${reports}${dailyDetail}<p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
+  }
+
   function renderOverview() {
     return mountPage(
       pageHeading("Overview", demoStore ? `Local demo data for ${monthLabel(ui.month)}. Role preview only—not a real account.` : `Live data for ${monthLabel(ui.month)}. Access is enforced by Supabase.`),
@@ -3778,7 +3945,7 @@
           charts.push(pieChart("Sales by branch", label, rows.map(row => ({ label: row.branch.name, value: row.actual })), { tableKey: "branches" }));
         }
         charts.push(brandPie("Sales by brand", label, brands.map(row => ({ label: row.brand, value: row.actual }))));
-        return `<div class="connected-metrics">
+        return `${executiveDashboardPanel()}<div class="connected-metrics">
             <article class="connected-metric"><span>Branches in view</span><strong>${rows.length}</strong></article>
             <article class="connected-metric"><span>Sales · ${escapeHTML(label)}</span><strong>${formatMoney(totalSales)}</strong></article>
             <article class="connected-metric"><span>${periodTargetLabel}</span><strong>${formatMoney(totalTarget)}</strong></article>
@@ -4701,15 +4868,11 @@
       onSubmit: async form => {
         if (!preview) throw new Error("Preview and validate both reports before replacing inventory.");
         window.BranchlineInventory.assertReportBranch(preview.location, liveData.branches.find(branch => branch.id === form.elements.branch.value));
-        const result = await client.rpc("import_inventory", { p_branch: form.elements.branch.value, p_reported_at: `${form.elements.reported.value}:00+08:00`,
+        await guardedBusinessWrite("Inventory replacement", () => client.rpc("import_inventory", { p_branch: form.elements.branch.value, p_reported_at: `${form.elements.reported.value}:00+08:00`,
           p_files: `${form.elements.stock.files[0].name} + ${form.elements.serials.files[0].name}`,
           p_items: preview.items.map(item => ({ ...item, source_location: preview.location, description: uppercaseEntry(item.description),
-            category: uppercaseEntry(item.category), sub_category: uppercaseEntry(item.sub_category) })) });
-        if (result.error?.code === "57014" || /statement timeout/i.test(result.error?.message || "")) {
-          throw new Error("The inventory import timed out and was rolled back; no changes from this attempt were saved. Ask your administrator to apply the inventory import performance update (20261111000000), then retry both reports.");
-        }
-        mustRpc(result);
-        await refreshData();
+            category: uppercaseEntry(item.category), sub_category: uppercaseEntry(item.sub_category) })) }));
+        await refreshConfirmedWrite("Inventory replacement");
       },
     });
   }
@@ -5447,19 +5610,7 @@
   // Registry preview uses the Sales Tracker access token only with the fixed PTG project.
   // The existing local promotion review and sale transaction remain authoritative.
   async function centralRegistryCall(lookupClient,action,fields) {
-    if(config?.centralPromotionPreview!==true || !config?.ptgRegistryPublishableKey) throw new Error("Central promotion registry is disabled.");
-    const {data,error}=await lookupClient.auth.getSession();
-    if(error||!data.session?.access_token)throw new Error("Sales Tracker sign-in required.");
-    const ticket=action==="sales-registry-authorize";
-    if(ticket&&config?.centralPromotionSales!==true)throw new Error("Central promotion sales are disabled.");
-    const endpoint=ticket?"https://psoopubvdpwztzkdyifa.supabase.co/functions/v1/central-promotion-ticket":"https://agknxlowackphvwyvxge.supabase.co/functions/v1/ptg-products";
-    const response=await fetch(endpoint,{
-      method:"POST",headers:{"Content-Type":"application/json",apikey:ticket?config.publishableKey:config.ptgRegistryPublishableKey,Authorization:"Bearer "+data.session.access_token},
-      body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(20000),redirect:"error",cache:"no-store"
-    });
-    const payload=await response.json();
-    if(!response.ok||payload.ok!==true)throw new Error(payload.message||"Central registry unavailable.");
-    return payload;
+    throw new Error("Central promotion registry is disabled in R6 local test mode.");
   }
   async function readCentralPromotionCandidates(lookupClient,branchId,barcode) {
     const payload=await centralRegistryCall(lookupClient,"sales-registry-candidates",{branchId,barcode});
@@ -6236,33 +6387,33 @@
             throw new Error("Central sale not confirmed. Retry the same unchanged invoice, or use Verify previous central receipt after reopening. Ticket "+centralTicketId+". "+friendlyError(error));
           }
         } else if (savedPromotions.length) {
-          mustRpc(await client.rpc("update_bundle_sale", {
+          await guardedBusinessWrite("Sale correction", () => client.rpc("update_bundle_sale", {
             ...common, p_sale_id: sale.id, p_expected_updated_at: sale.updated_at,
             p_bundles: bundles, p_regular_lines: regularLines, p_reconcile: Boolean(form.elements.reconcile.checked),
           }));
         } else if (sale && bundles.length) {
-          mustRpc(await client.rpc("edit_sale_with_promotions", {
+          await guardedBusinessWrite("Sale correction", () => client.rpc("edit_sale_with_promotions", {
             ...common, p_sale_id: sale.id, p_bundles: bundles, p_regular_lines: regularLines,
             p_reconcile: Boolean(form.elements.reconcile.checked),
           }));
         } else if (bundles.length) {
           if (bundles.length === 1) {
             const [bundle] = bundles;
-            mustRpc(await client.rpc("save_promotion_sale", {
+            await guardedBusinessWrite("Promotion sale", () => client.rpc("save_promotion_sale", {
               ...common, p_promotion: bundle.promotion, p_bundle_total: bundle.bundle_total,
               p_acknowledge_warnings: bundle.acknowledge_warnings, p_regular_lines: regularLines,
             }));
           } else {
-            mustRpc(await client.rpc("save_promotion_sales", { ...common, p_bundles: bundles, p_regular_lines: regularLines }));
+            await guardedBusinessWrite("Promotion sale", () => client.rpc("save_promotion_sales", { ...common, p_bundles: bundles, p_regular_lines: regularLines }));
           }
         } else {
-          mustRpc(await client.rpc("save_sale_with_delivery", {
+          await guardedBusinessWrite("Sale submission", () => client.rpc("save_sale_with_delivery", {
             ...common, p_lines: regularLines, p_sale_id: sale ? sale.id : null,
             p_reconcile: Boolean(form.elements.reconcile?.checked),
           }));
         }
         activePage = "sales";
-        await refreshData();
+        await refreshConfirmedWrite("Sale");
       },
     });
   }
@@ -7655,9 +7806,9 @@
     else { modalRoot = root; document.body.appendChild(root); }
     const form = root.querySelector("form");
     const error = root.querySelector(".dlg-error");
-    if (headerAction) root.querySelector(".dlg-close")?.addEventListener("click", closeModal);
+    if (headerAction) root.querySelector(".dlg-close")?.addEventListener("click", () => { if (!workspaceWrites) closeModal(); });
     if (!inline) root.addEventListener("pointerdown", event => {
-      if (event.target === root || event.target.closest("[data-modal-close]")) closeModal();
+      if (!workspaceWrites && (event.target === root || event.target.closest("[data-modal-close]"))) closeModal();
     });
     if (readOnly) root.addEventListener("keydown", event => {
       if (event.key !== "Tab") return;
@@ -7668,7 +7819,7 @@
     });
     form.addEventListener("submit", async event => {
       event.preventDefault();
-      if (readOnly) return;
+      if (readOnly || workspaceWrites || form.dataset.writeState === "review") return;
       const submit = form.querySelector('[type="submit"]');
       error.hidden = true;
       if (!form.checkValidity()) {
@@ -7676,6 +7827,7 @@
         return;
       }
       submit.disabled = true;
+      form.setAttribute("aria-busy","true");
       workspaceWrites++;
       try {
         const result = await onSubmit(form);
@@ -7691,12 +7843,15 @@
         }
       } catch (caught) {
         console.error(title, caught);
-        error.textContent = friendlyError(caught);
+        if (caught?.requiresReconciliation === true) {
+          form.dataset.writeState = "review";
+          error.textContent = caught.message;
+        } else error.textContent = friendlyError(caught);
         error.hidden = false;
-        submit.disabled = false;
       } finally {
         workspaceWrites--;
-        submit.disabled = false;
+        form.removeAttribute("aria-busy");
+        submit.disabled = form.dataset.writeState === "review";
       }
     });
     onReady?.(form);
@@ -7781,6 +7936,36 @@
     if (result.error) throw result.error;
     return result.data;
   }
+  // A non-idempotent write with a lost/unknown response is not a confirmed failure.
+  // Keep the current form locked; never replay an uncertain financial/stock write.
+  function reconciliationRequired(message) {
+    const error = new Error(message);
+    error.requiresReconciliation = true;
+    return error;
+  }
+  async function guardedBusinessWrite(operation, send) {
+    let response;
+    try { response = await send(); }
+    catch { throw reconciliationRequired(operation + " outcome is unknown. Do not submit again. Verify the existing record with an authorized manager before starting another operation."); }
+    if (response && !response.error && Object.hasOwn(response, "data")) return response.data;
+    // Only an actual PostgreSQL/PostgREST rejection is treated as a failed write.
+    // Unknown transport errors, missing responses and proxy/server failures are not.
+    const code = String(response?.error?.code || "");
+    if (/^(?:22[A-Z0-9]{3}|23[A-Z0-9]{3}|40[A-Z0-9]{3}|42501|42883|P0001|57014|PGRST202)$/.test(code)) throw response.error;
+    throw reconciliationRequired(operation + " outcome is unknown. Do not submit again. Verify the existing record with an authorized manager before starting another operation.");
+  }
+  async function refreshConfirmedWrite(operation) {
+    try {
+      await refreshData();
+      if (!currentProfile || !liveData || workspaceDataPending) throw Error("Refresh incomplete");
+    } catch {
+      throw reconciliationRequired(operation + " was confirmed by the server, but the workspace could not refresh. Do not submit again. Reopen the workspace and verify the saved record.");
+    }
+  }
+  window.addEventListener("beforeunload", event => {
+    if (workspaceWrites) { event.preventDefault(); event.returnValue = ""; }
+  });
+
 
   function knownBrands() {
     return [...new Set(liveData.products.map(product => product.brand.trim()).filter(Boolean))].sort(natural);
@@ -9823,6 +10008,32 @@
     }
     const brandSale = event.target.closest("[data-brand-sale]");
     if (brandSale) openBrandSale(brandSale.dataset.brandSale);
+    const r6QualitySale=event.target.closest("[data-r6-quality-sale]");
+    if(r6QualitySale&&["manager","district_manager","admin"].includes(currentProfile.role)){
+      const sale=visibleSales().find(s=>s.id===r6QualitySale.dataset.r6QualitySale&&scopeBranchIds().has(s.branch_id)&&!isTestSale(s,liveData.testPsIds));
+      if(sale)openSaleDetails(sale.id);
+    }
+    const r6Drill=event.target.closest("[data-r6-drill-open]");
+    if(r6Drill&&["manager","district_manager","admin"].includes(currentProfile.role))openExecutiveDrilldown();
+    const r6Evidence=event.target.closest("[data-r6-evidence]");
+    if(r6Evidence&&["manager","district_manager","admin"].includes(currentProfile.role)){
+      const target=document.getElementById(r6Evidence.dataset.r6Evidence);
+      if(target){if(target.tagName==="DETAILS")target.open=true;target.scrollIntoView({block:"start"});}
+    }
+    const r6ScorePreview=event.target.closest("[data-r6-score-preview]");
+    if(r6ScorePreview&&["manager","district_manager","admin"].includes(currentProfile.role)){
+      const root=r6ScorePreview.closest("details"),status=root.querySelector("[data-r6-score-status]");
+      try{const weights=Object.fromEntries([...root.querySelectorAll("[data-r6-score-weight]")].map(input=>[input.dataset.r6ScoreWeight,input.value.trim()===""?NaN:Number(input.value)]));
+        window.BranchlineAnalytics.executiveScorecard({weights});status.textContent="Draft valid: 100%. No policy was saved and no score was issued.";
+      }catch(error){status.textContent=error.message;}
+    }
+    const r6Health=event.target.closest('a[href^="#r6-inventory-group-"]');
+    if(r6Health&&["manager","district_manager","admin"].includes(currentProfile.role)){
+      event.preventDefault();const target=document.getElementById(r6Health.getAttribute("href").slice(1));
+      if(target){target.closest("details").open=true;target.scrollIntoView({block:"nearest"});}
+    }
+    const executiveDay = event.target.closest("[data-executive-day]");
+    if (executiveDay && ["manager","district_manager","admin"].includes(currentProfile.role)) openDailySalesLog(executiveDay.dataset.executiveDay, true, true);
     const salesDay = event.target.closest("[data-daily-sales-table-date]");
     if (salesDay) openDailySalesLog(salesDay.dataset.dailySalesTableDate, true);
     const editProduct = event.target.closest("[data-edit-product]");
@@ -10423,7 +10634,13 @@
     configWarning.textContent = window.supabase?.createClient
       ? "Supabase is not configured yet. Add the project's public publishable key to supabase-config.js. Never use a secret/service-role key here."
       : "The Supabase client could not load. Connect to the internet, reload the app, or use the sample demo.";
-    setAuthMessage("Live sign-in is not configured yet.", true);
+    if (localLab) {
+      loginForm.hidden = true;
+      configWarning.hidden = false;
+      configWarning.textContent = "R6 TEST ONLY · Local fictional data. No official credentials or live connection required.";
+      setAuthMessage("Opening local test workspace…");
+      void startDemo();
+    } else setAuthMessage("Live sign-in is not configured yet.", true);
   }
 
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {

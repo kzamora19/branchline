@@ -1,0 +1,36 @@
+name: Official Sales Tracker analytics and recovery (NO DEPLOY)
+on:
+  push:
+    branches: [official-improvements-candidate-20261202]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate portable source and regression
+        run: |
+          node --check auth-app.js
+          node --check analytics.js
+          node --check apps/persistent/shell.js
+          node --test executive-dashboard-r6.test.cjs tests/r6-write-safety.test.cjs tests/applications.test.mjs tests/web-release.test.cjs
+      - name: Install isolated browser
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Verify official UI source with ephemeral synthetic data fixture
+        run: |
+          cp supabase-config.js "$RUNNER_TEMP/original-supabase-config.js"
+          trap 'cp "$RUNNER_TEMP/original-supabase-config.js" supabase-config.js' EXIT
+          printf '%s\n' 'window.BRANCHLINE_SUPABASE_CONFIG=Object.freeze({labMode:true});' > supabase-config.js
+          mkdir -p "$RUNNER_TEMP/candidate-web"
+          ln -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/candidate-web/branchline"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/candidate-web" >/tmp/candidate-web.log 2>&1 &
+          node tests/official-analytics-browser.cjs

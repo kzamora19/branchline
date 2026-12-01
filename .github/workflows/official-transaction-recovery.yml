@@ -1,0 +1,53 @@
+name: Official transaction recovery (DISPOSABLE DATABASE ONLY)
+on:
+  push:
+    branches: [official-improvements-candidate-20261202]
+
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: central_test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: disposable_ci_only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise existing promotion sale, ticket, stock and recovery SQL
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/tests/central-promotion-fixture.sql \
+            -f supabase/central-promotion-consumer-foundation.sql \
+            -f supabase/central-promotion-sale-transaction.sql \
+            -f supabase/central-promotion-sale-payment-profile.sql \
+            -f supabase/central-promotion-receipt-recovery.sql \
+            -f supabase/central-promotion-ticket-release-switch.sql \
+            -f supabase/central-promotion-controlled-activation.sql \
+            -c 'update branchline_private.central_promotion_ticket_switch set enabled=true' \
+            -f supabase/tests/central-promotion-transaction.test.sql
+      - name: Backup disposable fixture and restore into separate disposable database
+        run: |
+          pg_dump -h 127.0.0.1 -U postgres -d central_test -Fc -f "$RUNNER_TEMP/central-test.dump"
+          createdb -h 127.0.0.1 -U postgres central_restore
+          pg_restore -h 127.0.0.1 -U postgres -d central_restore --exit-on-error "$RUNNER_TEMP/central-test.dump"
+          for db in central_test central_restore; do
+            psql -h 127.0.0.1 -U postgres -d "$db" -v ON_ERROR_STOP=1 -f supabase/tests/central-promotion-recovery-restore.test.sql
+          done
+      - name: Compare restored transaction evidence
+        run: |
+          for db in central_test central_restore; do
+            psql -h 127.0.0.1 -U postgres -d "$db" -v ON_ERROR_STOP=1 -At -c "select jsonb_build_object('sales',(select jsonb_agg(to_jsonb(s) order by id) from public.sales s),'stock',(select jsonb_agg(to_jsonb(s) order by branch_id,barcode) from public.inventory_stock s),'serials',(select jsonb_agg(to_jsonb(s) order by serial) from public.inventory_serials s),'tickets',(select jsonb_agg(to_jsonb(t) order by id) from public.central_promotion_sale_tickets t),'refs',(select jsonb_agg(to_jsonb(r) order by ticket_id) from public.central_promotion_sale_refs r));" > "$RUNNER_TEMP/$db.json"
+          done
+          cmp "$RUNNER_TEMP/central_test.json" "$RUNNER_TEMP/central_restore.json"
+          echo 'PASS: synthetic transaction evidence identical after backup and restoration.'

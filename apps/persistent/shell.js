@@ -20,6 +20,37 @@
     desk:"Access data imports and administrative tools."
   });
   const frames = new Map();
+  const observations = new Map();
+  const loadStarts = new WeakMap();
+  const healthDialog=document.getElementById("workspace-health");
+  function observed(id,patch){observations.set(id,{...observations.get(id),...patch,at:new Date().toISOString()});if(healthDialog?.open)renderHealth();}
+  function renderHealth(){
+    const tbody=document.getElementById("workspace-health-rows");if(!tbody)return;
+    tbody.replaceChildren();
+    for(const app of apps){
+      const row=document.createElement("tr"),f=frames.get(app.id),o=observations.get(app.id);
+      const status=!f?(o?"Frame removed":"Not opened"):o?.error?"Frame error observed":f.dataset.ready==="true"?(knownDocument(f)?"Local document observed":"Document inaccessible or route unrecognized"):"Waiting for document";
+      const ms=v=>Number.isFinite(v)?Math.round(v)+" ms":"Not measured";
+      for(const value of [app.name,status,o?.at?new Date(o.at).toLocaleTimeString():"Not observed",ms(o?.loadMs),ms(o?.switchMs)]){
+        const td=document.createElement("td");td.style.padding="8px";td.style.borderBottom="1px solid #e2e8f0";td.textContent=value;row.append(td);
+      }
+      tbody.append(row);
+    }
+  }
+  let storageCheck=0;
+  async function showHealth(){
+    if(!healthDialog)return;
+    account.open=false;renderHealth();if(!healthDialog.open)healthDialog.showModal();
+    const storage=document.getElementById("workspace-health-storage"),check=++storageCheck;
+    storage.textContent="Checking local browser storage estimate…";
+    try{
+      if(!navigator.storage?.estimate)throw Error("unavailable");
+      const info=await navigator.storage.estimate();if(check!==storageCheck)return;
+      if(!Number.isFinite(info.usage)||!Number.isFinite(info.quota)||info.quota<=0)throw Error("unavailable");
+      storage.textContent="Local origin storage: approximately "+(info.usage/1048576).toFixed(1)+" MB used / "+(info.quota/1048576).toFixed(1)+" MB quota. Browser estimate, not database usage.";
+    }catch{if(check===storageCheck)storage.textContent="Local storage estimate unavailable.";}
+  }
+
   const artwork="../../icons/r6/Approved.";
   const content=document.getElementById("workspace-content");
   const welcome=document.getElementById("workspace-welcome");
@@ -170,6 +201,7 @@
     account.open=false;setText(accountStatus,"");
     window.BranchlineReleaseUpdates?.close?.();
     current=id;
+    const switchStarted=performance.now();
     if(id&&!frames.has(id)){
       const app=apps.find(a=>a.id===id);
       const frame=document.createElement("iframe");
@@ -177,7 +209,10 @@
       frame.referrerPolicy="no-referrer";
       frame.allow="clipboard-write; web-share";
       frame.src=new URL(app.path,location.origin).href;
-      frame.addEventListener("load",()=>{attach(frame);frame.dataset.ready="true";if(current===id){frame.hidden=false;pending.hidden=true;sync();}});
+      loadStarts.set(frame,performance.now());
+      frame.addEventListener("load",()=>{attach(frame);frame.dataset.ready="true";const start=loadStarts.get(frame),duration=Number.isFinite(start)?performance.now()-start:undefined;loadStarts.delete(frame);observed(id,{error:false,loadMs:duration,switchMs:current===id?duration:undefined});if(current===id){frame.hidden=false;pending.hidden=true;sync();}});
+      frame.addEventListener("error",()=>{loadStarts.delete(frame);observed(id,{error:true,loadMs:undefined,switchMs:undefined});});
+      observed(id,{error:false,loadMs:undefined,switchMs:undefined});
       frames.set(id,frame);content.append(frame);
     }
     for(const [key,frame] of frames){frame.hidden=key!==id||frame.dataset.ready!=="true";setForeground(frame);if(key!==id){const doc=knownDocument(frame);const bell=doc?.querySelector("#bl-release-check>.bl-update-bell");if(bell?.getAttribute("aria-expanded")==="true")bell.click();}}
@@ -187,6 +222,7 @@
     document.querySelectorAll("#workspace-apps [data-app]").forEach(b=>{if(b.dataset.app===id)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});
     if(id)attach(frames.get(id));
     sync();
+    if(id&&frames.get(id)?.dataset.ready==="true")observed(id,{switchMs:performance.now()-switchStarted});
   }
   function choice(app,compact){
     const button=document.createElement("button");button.type="button";button.dataset.app=app.id;button.title=app.name;button.setAttribute("aria-label","Open "+app.name);
@@ -216,12 +252,15 @@
   document.getElementById("workspace-installation").textContent=window.chrome?.webview||window.matchMedia("(display-mode: standalone)").matches||navigator.standalone?"Branchline Workspace is installed on this device.":"Running in browser mode.";
   for(const app of apps){if(!app.tool)document.getElementById("workspace-apps").append(choice(app,true));document.getElementById("workspace-choices").append(choice(app,false));}
   document.getElementById("workspace-desk").addEventListener("click",()=>open("desk"));
+  for(const id of ["workspace-health-open","workspace-health-menu","workspace-health-refresh"])document.getElementById(id)?.addEventListener("click",()=>void showHealth());
+  document.getElementById("workspace-health-close")?.addEventListener("click",()=>healthDialog.close());
   recover.addEventListener("click",()=>{
     if(recover.hidden||!current)return;
     const app=apps.find(a=>a.id===current),frame=frames.get(current);
     if(!app||!frame||!knownDocument(frame))return;
     if(!window.confirm("Reopen the selected application for authorization? Unsaved work in that application may be lost."))return;
     frame.dataset.ready="false";frame.hidden=true;pending.hidden=false;account.open=false;
+    loadStarts.set(frame,performance.now());observed(current,{error:false,loadMs:undefined,switchMs:undefined});
     frame.src=new URL(app.path,location.origin).href;
   });
   document.getElementById("workspace-home").addEventListener("click",()=>open(null));

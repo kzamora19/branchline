@@ -1,0 +1,75 @@
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+(async()=>{
+  const browser=await chromium.launch({headless:true});
+  try{
+    const context=await browser.newContext({serviceWorkers:"block",viewport:{width:1440,height:900}});
+    await context.route("**/*",r=>new URL(r.request().url()).origin==="http://127.0.0.1:4173"?r.continue():r.abort());
+    const page=await context.newPage(), errors=[];
+    page.on("pageerror",e=>errors.push(e.message));
+    page.on("dialog",async d=>{errors.push(d.message());await d.dismiss();});
+    await page.goto("http://127.0.0.1:4173/branchline/",{waitUntil:"domcontentloaded"});
+    await page.locator("#demo-role").waitFor({timeout:30000});
+    const panel=page.getByRole("region",{name:"Executive Management Dashboard"});
+    assert.equal(await page.locator("#demo-role").inputValue(),"admin");
+    assert.equal(await page.locator("#login-form").isVisible(),false);
+    await panel.waitFor({timeout:30000});
+    for(const label of ["Recorded net sales","PS coaching indicators","Management report downloads","Period comparisons & source coverage","Inventory review","Inventory Health Analysis","Projected target achievement","Net profit margin"]){
+      assert.ok(await panel.getByText(label,{exact:false}).first().count(),label+" absent");
+    }
+    const health=panel.getByRole("region",{name:"Inventory Health Analysis"});
+    await health.waitFor();
+    const group=health.locator("details").first();
+    await group.locator("summary").click();
+    assert.equal(await group.getAttribute("open"),"");
+    assert.equal(await group.locator("table").isVisible(),true);
+    const scorecard=panel.getByRole("region",{name:"PS Performance Scorecard"});
+    await scorecard.getByText("Preview scorecard weights",{exact:true}).click();
+    await scorecard.getByRole("button",{name:"Validate draft weights"}).click();
+    assert.match(await scorecard.locator("[data-r6-score-status]").textContent(),/Draft valid: 100%/);
+    await scorecard.locator('[data-r6-score-weight="achievement"]').fill("41");
+    await scorecard.getByRole("button",{name:"Validate draft weights"}).click();
+    assert.match(await scorecard.locator("[data-r6-score-status]").textContent(),/must total 100%/);
+    const question=panel.getByText("Why are we behind our monthly target?",{exact:true});
+    await question.click();
+    await question.locator("..").getByRole("button",{name:"View supporting analysis"}).click();
+    assert.equal(await panel.locator("#r6-sales-diagnostic").getAttribute("open"),"");
+    await panel.getByRole("button",{name:"Explore company-to-transaction drill-down"}).click();
+    const drill=page.getByRole("dialog",{name:"Universal analytical drill-down"});
+    await drill.waitFor();
+    const first=drill.locator("[data-r6-drill-row]").first();
+    if(await first.count()){
+      await first.click();assert.ok(await drill.getByRole("heading",{name:"District",exact:true}).count());
+      await drill.getByRole("button",{name:"Back one level"}).click();
+      assert.ok(await drill.getByRole("heading",{name:"Company",exact:true}).count());
+    }
+    await drill.getByRole("button",{name:"Close",exact:true}).last().click();
+    await page.locator("#demo-role").selectOption("ps");
+    await panel.waitFor({state:"detached",timeout:30000});
+    assert.deepEqual(errors,[]);
+    const workspace=await context.newPage();
+    const shellErrors=[];workspace.on("pageerror",e=>shellErrors.push(e.message));
+    await workspace.goto("http://127.0.0.1:4173/branchline/apps/persistent/",{waitUntil:"domcontentloaded"});
+    await workspace.getByRole("button",{name:"View local workspace health"}).click();
+    const healthDialog=workspace.getByRole("dialog",{name:"Workspace Health · Local observation"});
+    await healthDialog.waitFor();
+    assert.equal(await healthDialog.locator("tbody tr").count(),6);
+    assert.equal(await healthDialog.getByText("Not opened",{exact:true}).count(),6);
+    await healthDialog.getByRole("button",{name:"Close",exact:true}).click();
+    await workspace.locator("#workspace-apps [data-app='sales']").click();
+    const salesFrame=workspace.locator("iframe[data-app='sales']");
+    await salesFrame.waitFor();
+    await workspace.waitForFunction(()=>document.querySelector("iframe[data-app='sales']")?.dataset.ready==="true");
+    await salesFrame.evaluate(f=>f.dataset.r6TestIdentity="kept");
+    await workspace.getByRole("button",{name:"Branchline Workspace Home"}).click();
+    await workspace.getByRole("button",{name:"View local workspace health"}).click();
+    const row=healthDialog.getByRole("row").filter({hasText:"Sales Tracker"});
+    assert.match(await row.innerText(),/Local document observed/);
+    await healthDialog.getByRole("button",{name:"Close",exact:true}).click();
+    await workspace.locator("#workspace-apps [data-app='sales']").click();
+    assert.equal(await salesFrame.getAttribute("data-r6-test-identity"),"kept");
+    assert.deepEqual(shellErrors,[]);
+    await workspace.close();
+    console.log("PASS: isolated management analytics, role restrictions, retained Sales Tracker frame and local health observations.");
+  }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

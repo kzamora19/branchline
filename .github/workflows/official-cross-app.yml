@@ -1,0 +1,63 @@
+name: Official candidate cross-application regression (NO DEPLOY)
+on:
+  push:
+    branches: [official-improvements-candidate-20261202]
+
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/first-megasaver-ptg
+          ref: 519df4a1beb3af8d8102135194fb7f78ab9e3a43
+          path: integration/ptg
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/megaframe-studio
+          ref: 574f97be5f411eca2bb29553e534abe79d5cad2d
+          path: integration/megaframe
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/flyer-studio
+          ref: 0833db614ff0adb05a33740f3962de61c6626453
+          path: integration/flyer
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build PTG and MegaPost against a synthetic API origin
+        working-directory: integration/ptg
+        env:
+          GITHUB_PAGES: "true"
+          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: synthetic-test-key
+          NEXT_PUBLIC_SALES_TRACKER_SUPABASE_URL: https://sales-test.supabase.co
+          NEXT_PUBLIC_SALES_TRACKER_SUPABASE_PUBLISHABLE_KEY: synthetic-test-key
+          NEXT_PUBLIC_PTG_USE_EDGE_AUTH: "true"
+          NEXT_PUBLIC_PTG_USE_EDGE_DATA: "true"
+          NEXT_PUBLIC_PTG_USE_EDGE_ASSETS: "true"
+          NEXT_PUBLIC_PTG_USE_EDGE_ACCOUNTS: "true"
+          NEXT_PUBLIC_PTG_ENABLE_MEGAPOST_STUDIO: "true"
+          NEXT_PUBLIC_PTG_ENABLE_CATALOG_PILOT_WRITES: "false"
+          NEXT_PUBLIC_STUDIO_MEGAFRAME_LAUNCH_URL: https://kzamora19.github.io/megaframe-studio/studio/
+          NEXT_PUBLIC_STUDIO_FLYER_LAUNCH_URL: https://kzamora19.github.io/flyer-studio/studio/
+        run: |
+          # Pin the available patch for the synthetic build. The newer tarball returned 404 in CI.
+          npm pkg set "overrides.@aws-sdk/credential-provider-ini=3.973.32"
+          npm install
+          npm run build
+      - name: Install Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.56.1
+          npx playwright install chromium --only-shell
+      - name: Verify actual application code with isolated synthetic authorization
+        run: node tests/persistent-cross-app.mjs

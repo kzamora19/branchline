@@ -818,7 +818,451 @@
     return Number(price) * Number(line.quantity);
   }
 
+  // R6 BI lab: pure, read-only executive metrics. Callers supply authorized, reconciled selling-price data only.
+  function executiveMetrics({ month, through, today, daily, rules, target, transactions = [], storeCounts = [], priorAvailable = false, currentAvailable = false, targetCoverageComplete = false }) {
+    const start = monthStart(month), end = monthEnd(month);
+    const inRange = row => row.date >= start && row.date <= through;
+    const current = through >= start && through <= end && currentAvailable;
+    const actual = current ? sumDaily(daily, start, through) : null;
+    const previousEnd = sameDayPriorYear(through);
+    const previous = priorAvailable ? sumDaily(daily, monthStart(previousEnd.slice(0, 7)), previousEnd) : null;
+    const goal = targetCoverageComplete && Number(target) > 0 ? Number(target) : null;
+    const forecast = current ? forecastMonth({ month, refDate: through, daily, rules, partialDay: through === today }) : { status: "insufficient", value: null, rate: null };
+    const purchaseCount = current ? new Set(transactions.filter(inRange).map(row => row.id)).size : null;
+    // Store counts only; PS-assistance records may double-count customers.
+    const walk = current ? walkInSummary({ from: start, to: through, storeCounts, transactions }) : { conversion: null, coveredDays: 0, visitors: 0, transactions: 0 };
+    const coverage = current ? [...new Set(storeCounts.filter(row => row.counted_on >= start && row.counted_on <= through).map(row => row.branch_id + "|" + row.counted_on))].length : 0;
+    const expected = current && goal !== null ? expectedFraction({ month, refDate: through, rules, partialDay: through === today }) : null;
+    const series = current ? cumulativeSeries({ month, refDate: through, daily, rules, rate: forecast.status === "projected" ? forecast.rate : null }) : { actual: [], forecast: [], days: daysInMonth(month) };
+    const totalWeight = countSellingDays(start, end, rules);
+    const expectedSeries = goal !== null && totalWeight > 0 ? Array.from({length:daysInMonth(month)}, (_, i) => ({day:i+1,value:goal*countSellingDays(start,addDays(start,i),rules)/totalWeight})) : [];
+    return { actual, previous, yoy: actual !== null && previous !== null ? growth(actual, previous) : null,
+      target: goal, achievement: actual !== null && goal !== null ? achievement(actual, goal) : null,
+      forecast, transactions: purchaseCount, netSalesPerPurchase: purchaseCount > 0 ? actual / purchaseCount : null,
+      conversion: walk.conversion, trafficCoverage: coverage, visitors: walk.visitors, matchedPurchases: walk.transactions,
+      expected, series, expectedSeries,
+      grossProfit: null, grossMargin: null };
+  }
+
+  // Aggregate quality signals only. Scope and source selection are the caller's responsibility.
+  function executiveDataQuality({ sales = [], facts = [], branchIds = [], targetBranchIds = [], from, to }) {
+    const ids = new Set(branchIds), scope = sales.filter(sale => ids.has(sale.branch_id) && sale.sold_on >= from && sale.sold_on <= to && !/^RET-/i.test(sale.invoice_number || ""));
+    const seen = new Map();
+    for (const sale of scope) {
+      const invoice = String(sale.invoice_number || "").trim().toLowerCase();
+      if (invoice) {
+        const key = JSON.stringify([sale.branch_id, invoice]);
+        seen.set(key,(seen.get(key)||0)+1);
+      }
+    }
+    const scopedFacts = facts.filter(row=>ids.has(row.branchId)&&row.date>=from&&row.date<=to&&!row.summary);
+    return {
+      invoicesReviewed: scope.length,
+      missingAddress: scope.filter(row=>!String(row.city||"").trim()||!String(row.barangay||"").trim()).length,
+      missingInvoice: scope.filter(row=>!String(row.invoice_number||"").trim()).length,
+      duplicateInvoiceGroups: [...seen.values()].filter(n=>n>1).length,
+      unassignedInvoices: scope.filter(row=>!row.ps_id).length,
+      unclassifiedLines: scopedFacts.filter(row=>!String(row.category||"").trim()||!String(row.subCategory||"").trim()).length,
+      invalidLineAmounts: scopedFacts.filter(row=>!Number.isFinite(row.amount)||!Number.isFinite(row.quantity)).length,
+      missingTargets: [...ids].filter(id=>!targetBranchIds.includes(id)).length
+    };
+  }
+
+  // Read-only review records, not a persisted incident/assignment workflow.
+  function executiveQualityRecords({sales=[],facts=[],branchIds=[],targetBranchIds=[],from,to}={}){
+    const allowed=new Set(branchIds),targetSet=new Set(targetBranchIds),groups=new Map(),issues=[];
+    const scope=sales.filter(s=>allowed.has(s.branch_id)&&typeof s.sold_on==="string"&&s.sold_on>=from&&s.sold_on<=to);
+    const byId=new Map(scope.map(s=>[s.id,s]));
+    const add=(kind,severity,s,detail)=>issues.push({kind,severity,branchId:s.branch_id,date:s.sold_on||null,saleId:s.id||null,invoice:String(s.invoice_number||"").trim()||null,detail});
+    for(const s of scope){
+      if(/^RET-/i.test(s.invoice_number||""))continue;
+      const invoice=String(s.invoice_number||"").trim();
+      if(!invoice)add("Missing invoice","high",s,"Invoice number is blank.");
+      else{
+        const key=JSON.stringify([s.branch_id,invoice.toLowerCase()]);
+        const list=groups.get(key)||[];list.push(s);groups.set(key,list);
+      }
+      if(!s.ps_id)add("Unassigned sale","review",s,"No recorded staff assignment.");
+      if(!String(s.city||"").trim()||!String(s.barangay||"").trim())add("Missing location","review",s,"City or barangay is blank; review applicable collection requirements.");
+    }
+    for(const list of groups.values())if(list.length>1)for(const s of list)add("Possible duplicate invoice","high",s,list.length+" purchase records share this normalized invoice number in the branch and selected period.");
+    const seen=new Set();
+    for(const f of facts){
+      const sale=byId.get(f.saleId);
+      if(f.summary||!sale||sale.branch_id!==f.branchId||f.date<from||f.date>to)continue;
+      for(const [kind,severity,flag,detail] of [
+        ["Missing product classification","review",!String(f.category||"").trim()||!String(f.subCategory||"").trim(),"One or more detail lines lack category or subcategory."],
+        ["Invalid line amount","high",!Number.isFinite(f.amount)||!Number.isFinite(f.quantity),"One or more detail lines have an invalid numeric amount or quantity."]
+      ]){
+        const key=JSON.stringify([sale.id,kind]);
+        if(flag&&!seen.has(key)){seen.add(key);add(kind,severity,sale,detail);}
+      }
+    }
+    for(const id of allowed)if(!targetSet.has(id))issues.push({kind:"Missing monthly target",severity:"high",branchId:id,date:null,saleId:null,invoice:null,detail:"No positive target in the selected month."});
+    return issues.sort((a,b)=>Number(b.severity==="high")-Number(a.severity==="high")||a.kind.localeCompare(b.kind)||String(a.date||"").localeCompare(String(b.date||""))||String(a.saleId||"").localeCompare(String(b.saleId||"")));
+  }
+
+  // R6 reporting: recorded amounts are not evidence of complete periods.
+  // Evidence is tracked per authorized branch and calendar date; no missing day is silently zero-filled.
+  function executiveCoverageIndex(facts = []) {
+    const index = new Map();
+    for (const row of facts) {
+      if (!row.branchId || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) continue;
+      const dates = index.get(row.branchId) || new Map();
+      const v = dates.get(row.date) || { amount:0,valid:0,invalid:0,summary:false,detail:false };
+      if (Number.isFinite(row.amount)) { v.amount += row.amount; v.valid++; if(row.summary)v.summary=true;else v.detail=true; }
+      else v.invalid++;
+      dates.set(row.date,v);index.set(row.branchId,dates);
+    }
+    return index;
+  }
+
+  function executiveCoverage({ facts = [], index = null, branchIds = [], from, to, rulesByBranch = {} }) {
+    const ids = new Set(branchIds), source = index || executiveCoverageIndex(facts);
+    let invalid=0,amount=0,present=0,summaryDays=0,detailDays=0,expected=0,observed=0;
+    if (from <= to) for (const id of ids) {
+      const rules = rulesByBranch[id] || makeRules("all", []);
+      const dates = source.get(id);
+      for (let day = from; day <= to; day = addDays(day,1)) {
+        const v=dates?.get(day), selling=countSellingDays(day,day,rules)>0;
+        if(selling){expected++;if(v?.valid)observed++;}
+        if(!v)continue;
+        invalid+=v.invalid;
+        if(v.valid){present++;amount+=v.amount;summaryDays+=Number(v.summary);detailDays+=Number(v.detail);}
+      }
+    }
+    const complete = expected > 0 && observed === expected && invalid === 0;
+    return { amount: present && invalid===0 ? amount : null, observed, expected, summaryDays,
+      detailDays, invalid, complete, status: invalid ? "invalid" : !present ? "unavailable" : complete ? "recorded" : "partial" };
+  }
+
+  function executivePeriodComparisons({ through, facts = [], index = null, branchIds = [], rulesByBranch = {} }) {
+    const source=index||executiveCoverageIndex(facts);
+    const m = through.slice(0,7), y = Number(through.slice(0,4)), q = Math.floor((Number(m.slice(5))-1)/3);
+    const quarterStart = `${y}-${pad(q*3+1)}-01`;
+    const priorQuarterMonth = shiftMonth(m,-3);
+    const priorQuarterEnd = `${priorQuarterMonth}-${pad(Math.min(Number(through.slice(8)),daysInMonth(priorQuarterMonth)))}`;
+    const prevYearEnd = sameDayPriorYear(through);
+    const ranges = [
+      ["Day vs yesterday",through,through,addDays(through,-1),addDays(through,-1),"previous day"],
+      ["Day vs last week",through,through,addDays(through,-7),addDays(through,-7),"same weekday last week"],
+      ["Week to date",weekStart(through),through,addDays(weekStart(through),-7),addDays(through,-7),"same elapsed week"],
+      ["Month to date",monthStart(m),through,monthStart(shiftMonth(m,-1)),sameDayPriorMonth(through),"same elapsed month"],
+      ["Month to date YoY",monthStart(m),through,monthStart(prevYearEnd.slice(0,7)),prevYearEnd,"same elapsed month last year"],
+      ["Quarter to date",quarterStart,through,monthStart(shiftMonth(quarterStart.slice(0,7),-3)),priorQuarterEnd,"same elapsed quarter"],
+      ["Year to date",`${y}-01-01`,through,`${y-1}-01-01`,prevYearEnd,"same elapsed year"],
+      ["Rolling 12 months",monthStart(shiftMonth(m,-11)),through,monthStart(shiftMonth(m,-23)),prevYearEnd,"preceding matching 12 months"]
+    ];
+    return ranges.map(([name,from,to,priorFrom,priorTo,comparison])=>{
+      const current=executiveCoverage({index:source,branchIds,rulesByBranch,from,to});
+      const prior=executiveCoverage({index:source,branchIds,rulesByBranch,from:priorFrom,to:priorTo});
+      return {name,from,to,priorFrom,priorTo,comparison,current,prior,
+        growth:current.complete && prior.complete && current.amount!==null && prior.amount!==null ? growth(current.amount,prior.amount) : null};
+    });
+  }
+
+  // Detail-only operational analytics. Reconciled summary history has no customer, product or fulfillment detail.
+  function executiveOperations({ sales=[], facts=[], branchIds=[], from,to, staff=[], deliveryFees=[] }) {
+    const ids=new Set(branchIds), people=new Map(staff.map(row=>[row.id,row.role]));
+    const invoices=new Map(sales.filter(row=>ids.has(row.branch_id)&&row.sold_on>=from&&row.sold_on<=to).map(row=>[row.id,row]));
+    const items=new Map(), fees=new Map(deliveryFees.map(row=>[row.sale_id,Number(row.amount)]));
+    for(const row of facts) {
+      if(row.summary||!ids.has(row.branchId)||!invoices.has(row.saleId)||!Number.isFinite(row.amount)||!Number.isFinite(row.quantity))continue;
+      const v=items.get(row.saleId)||{positive:0,negative:0,positiveUnits:0,negativeUnits:0};
+      if(row.quantity>0){v.positive+=row.amount;v.positiveUnits+=row.quantity;}
+      if(row.quantity<0){v.negative+=row.amount;v.negativeUnits-=row.quantity;}
+      items.set(row.saleId,v);
+    }
+    const groups=new Map(), geography=new Map(), fulfillment=new Map();
+    let gross=0,returned=0,purchases=0,returnInvoices=0,unknown=0,feesTotal=0,feeMissing=0;
+    const inc=(map,key,amount,count=1)=>{const v=map.get(key)||{key,amount:0,count:0};v.amount+=amount;v.count+=count;map.set(key,v);};
+    for(const [id,sale] of invoices){
+      const v=items.get(id);
+      if(!v){unknown++;continue;}
+      const hasPurchase=v.positiveUnits>0, hasReturn=v.negativeUnits>0;
+      gross+=v.positive;returned-=v.negative;purchases+=Number(hasPurchase);returnInvoices+=Number(hasReturn);
+      const role=people.get(sale.ps_id);
+      inc(groups,role==="ae"?"Account Executive":role==="ps"?"Product Specialist":"Other / unassigned",v.positive+v.negative,Number(hasPurchase));
+      if(!hasPurchase)continue;
+      const city=String(sale.city||"").trim(),barangay=String(sale.barangay||"").trim();
+      if(city&&barangay){
+        const key=JSON.stringify([city.toLocaleLowerCase(),barangay.toLocaleLowerCase()]);
+        const row=geography.get(key)||{city,barangay,amount:0,count:0,customers:new Set()};
+        const customer=String(sale.customer_name||"").trim().toLocaleLowerCase();
+        row.amount+=v.positive;row.count++;if(customer)row.customers.add(customer);geography.set(key,row);
+      }
+      const method=sale.fulfillment_method==="delivery"?"Delivery":sale.fulfillment_method==="pickup"?"Pick up":"Not specified";
+      inc(fulfillment,method,v.positive);
+      if(method==="Delivery"){
+        const fee=fees.get(id);
+        if(Number.isFinite(fee))feesTotal+=fee;else feeMissing++;
+      }
+    }
+    const sorted=map=>[...map.values()].sort((a,b)=>b.amount-a.amount||String(a.key).localeCompare(String(b.key)));
+    return {gross,returned,net:gross-returned,purchases,returnInvoices,unknown,
+      returnValueRatio:gross>0?returned/gross:null,feesTotal,feeMissing,
+      staff:sorted(groups),fulfillment:sorted(fulfillment),
+      geography:[...geography.values()].filter(row=>row.customers.size>=5).map(({customers,...row})=>row).sort((a,b)=>b.amount-a.amount),
+      suppressedGeographyGroups:[...geography.values()].filter(row=>row.customers.size<5).length};
+  }
+
+  // Coaching-only indicators: no composite score unless every approved component is verifiable.
+  function executiveCoaching({facts=[],sales=[],profiles=[],targets=[],psCounts=[],branchIds=[],from,to}){
+    const ids=new Set(branchIds),active=profiles.filter(p=>p.active&&p.role==="ps"&&ids.has(p.branch_id));
+    const counts=new Map(),goals=new Map(),rows=new Map(),invoiceMap=new Map();
+    active.forEach(p=>counts.set(p.branch_id,(counts.get(p.branch_id)||0)+1));
+    targets.forEach(t=>{if(ids.has(t.branch_id)&&Number(t.amount)>0)goals.set(t.branch_id,(goals.get(t.branch_id)||0)+Number(t.amount));});
+    active.forEach(p=>{
+      const goal=goals.get(p.branch_id),count=counts.get(p.branch_id);
+      rows.set(p.id,{id:p.id,branchId:p.branch_id,name:p.full_name||"PS",target:goal>0?Math.ceil(goal/count/50000)*50000:null,net:0,days:new Set(),invoices:new Map(),assists:new Map(),categories:new Map()});
+    });
+    for(const sale of sales)if(ids.has(sale.branch_id)&&sale.sold_on>=from&&sale.sold_on<=to)invoiceMap.set(sale.id,sale);
+    for(const f of facts){
+      const sale=invoiceMap.get(f.saleId),r=sale&&rows.get(sale.ps_id);
+      if(!r||r.branchId!==sale.branch_id||!Number.isFinite(f.amount)||!Number.isFinite(f.quantity))continue;
+      r.net+=f.amount;
+      if(f.quantity>0){
+        r.days.add(f.date);
+        const inv=r.invoices.get(f.saleId)||{date:f.date,amount:0,codes:new Set()};
+        inv.amount+=f.amount;if(f.barcode)inv.codes.add(f.barcode);r.invoices.set(f.saleId,inv);
+        const category=f.category||"Unclassified";r.categories.set(category,(r.categories.get(category)||0)+f.amount);
+      }
+    }
+    for(const c of psCounts){
+      const r=rows.get(c.ps_id),date=String(c.counted_on||"").slice(0,10),n=Number(c.clients_assisted);
+      if(r&&r.branchId===c.branch_id&&date>=from&&date<=to&&c.clients_assisted!=null&&Number.isFinite(n)&&n>=0)r.assists.set(date,n);
+    }
+    return [...rows.values()].map(r=>{
+      const inv=[...r.invoices.values()],matched=inv.filter(i=>r.assists.has(i.date)).length,assists=[...r.assists.values()].reduce((a,b)=>a+b,0);
+      const category=[...r.categories].sort((a,b)=>b[1]-a[1])[0];
+      return {id:r.id,branchId:r.branchId,name:r.name,target:r.target,net:r.net,achievement:r.target? r.net/r.target:null,
+        recordedPurchaseDays:r.days.size,purchaseInvoices:inv.length,avgPurchase:inv.length?inv.reduce((a,b)=>a+b.amount,0)/inv.length:null,
+        multiProductRate:inv.length?inv.filter(i=>i.codes.size>1).length/inv.length:null,assistDays:r.assists.size,assists,matched,
+        conversion:assists>0?matched/assists:null,topCategory:category?.[0]||null,score:null};
+    }).sort((a,b)=>b.net-a.net);
+  }
+
+  // Aggregate customer activity from the selected branch's recorded detail, not identity inference across branches.
+  function executiveCustomers({sales=[],facts=[],branchIds=[],from,to,minCustomers=5}){
+    const ids=new Set(branchIds),bySale=new Map(),customers=new Map();
+    for(const f of facts){
+      if(!ids.has(f.branchId)||f.date>to||f.summary||!Number.isFinite(f.amount)||!Number.isFinite(f.quantity))continue;
+      const a=bySale.get(f.saleId)||{purchases:0,net:0};a.net+=f.amount;if(f.quantity>0)a.purchases++;bySale.set(f.saleId,a);
+    }
+    const norm=v=>String(v||"").trim().toLowerCase().replace(/\s+/g," ");
+    let unidentified=0;
+    for(const s of sales){
+      const amount=bySale.get(s.id);if(!ids.has(s.branch_id)||s.sold_on>to||!amount)continue;
+      const name=norm(s.customer_name),city=norm(s.city),barangay=norm(s.barangay);
+      if(!name||!city||!barangay){if(amount.purchases&&s.sold_on>=from)unidentified++;continue;}
+      const key=JSON.stringify([s.branch_id,name,city,barangay]),r=customers.get(key)||{purchaseIds:new Set(),periodIds:new Set(),last:null,net:0};
+      if(amount.purchases){r.purchaseIds.add(s.id);if(s.sold_on>=from)r.periodIds.add(s.id);if(!r.last||s.sold_on>r.last)r.last=s.sold_on;}
+      r.net+=amount.net;customers.set(key,r);
+    }
+    const current=[...customers.values()].filter(r=>r.periodIds.size),enough=current.length>=minCustomers;
+    const returning=current.filter(r=>r.purchaseIds.size>1),visits=current.reduce((a,r)=>a+r.periodIds.size,0);
+    const inactive=[...customers.values()].filter(r=>r.last&&r.last<addDays(to,-90));
+    return {active:enough?current.length:null,repeatRate:enough?returning.length/current.length:null,
+      frequency:enough?visits/current.length:null,averageRecordedLifetime:enough?current.reduce((a,r)=>a+r.net,0)/current.length:null,
+      inactive90:inactive.length>=minCustomers?inactive.length:null,unidentified};
+  }
+
+  // Measured change decomposition using comparable recorded traffic days only.
+  // Compare matched branch-days, not merely equal numbers of traffic rows.
+  function executiveDriverInputs({index,branchIds=[],rulesByBranch={},from,to,storeCounts=[],transactions=[]}){
+    const coverage=executiveCoverage({index,branchIds,rulesByBranch,from,to});
+    if(!coverage.complete||coverage.amount===null)return null;
+    const ids=new Set(branchIds),required=new Set(),counts=new Map();
+    const key=(b,d)=>JSON.stringify([b,d]);
+    for(const id of ids){
+      const rules=rulesByBranch[id]||makeRules("all",[]);
+      for(let date=from;date<=to;date=addDays(date,1)){
+        // Include recorded activity on nominally closed days, so the numerator and denominator align.
+        if(isSellingDay(date,rules)||index?.get(id)?.get(date)?.valid)required.add(key(id,date));
+      }
+    }
+    for(const row of storeCounts){
+      const date=String(row.counted_on||"").slice(0,10),k=key(row.branch_id,date),n=Number(row.visitors);
+      if(!required.has(k))continue;
+      if(row.visitors==null||!Number.isInteger(n)||n<0||counts.has(k))return null;
+      counts.set(k,n);
+    }
+    if(!required.size||counts.size!==required.size)return null;
+    const purchases=new Set();
+    for(const t of transactions){
+      if(!ids.has(t.branchId)||t.date<from||t.date>to)continue;
+      if(!required.has(key(t.branchId,t.date))||!t.id)return null;
+      purchases.add(JSON.stringify([t.branchId,t.id]));
+    }
+    const visitors=[...counts.values()].reduce((a,b)=>a+b,0);
+    if(visitors<=0||purchases.size<=0)return null;
+    return {visitors,purchases:purchases.size,sales:coverage.amount};
+  }
+
+  // Deterministic management prompts: no forecast or financial claim without source evidence.
+  function executiveReviewActions({metrics={},coverage={},quality={},inventory=[],coaching=[]}={}){
+    const out=[];
+    const add=(key,priority,title,detail)=>out.push({key,priority,title,detail});
+    if(!coverage.complete)add("coverage","high","Confirm daily sales coverage","Review missing or invalid branch-day records before interpreting performance.");
+    if(quality.missingTargets>0)add("targets","high","Review missing branch targets",quality.missingTargets+" authorized branch(es) lack a recorded target.");
+    if(quality.duplicateInvoiceGroups>0)add("invoices","high","Review possible duplicate invoices",quality.duplicateInvoiceGroups+" invoice group(s) flagged; do not delete records automatically.");
+    if(quality.invalidLineAmounts>0)add("amounts","high","Review invalid sales amounts",quality.invalidLineAmounts+" line(s) need validation against source documents.");
+    if(coverage.complete&&Number.isFinite(metrics.achievement)&&Number.isFinite(metrics.expected)&&metrics.achievement<metrics.expected)
+      add("pace","medium","Investigate below-target pace","Review counted traffic, conversion, average purchase value and stock availability before assigning a cause.");
+    const stockouts=inventory.filter(r=>r.review==="Stockout candidate").length;
+    if(stockouts)add("stock","medium","Review possible stockouts",stockouts+" product/branch record(s) have zero current stock and positive recorded net units.");
+    const missing=coaching.filter(r=>r.target==null).length;
+    if(missing)add("ps-target","medium","Verify PS target allocation",missing+" active PS record(s) lack a derived target.");
+    if(quality.missingAddress>0||quality.unclassifiedLines>0)add("classification","review","Complete record classifications","Review missing addresses and product classifications before drawing market conclusions.");
+    return out;
+  }
+
+  function executiveDrivers(current,prior){
+    const valid=x=>x&&[x.visitors,x.purchases,x.sales].every(Number.isFinite)&&x.visitors>0&&x.purchases>0;
+    if(!valid(current)||!valid(prior))return null;
+    const c0=prior.purchases/prior.visitors,c1=current.purchases/current.visitors,t0=prior.sales/prior.purchases,t1=current.sales/current.purchases;
+    return {traffic:(current.visitors-prior.visitors)*c0*t0,conversion:current.visitors*(c1-c0)*t0,ticket:current.visitors*c1*(t1-t0),change:current.sales-prior.sales};
+  }
+
+  // Cost inputs must be explicit, period-matched accounting records; never substitute SRP.
+  function executiveProfitability({netSales,costOfGoods,otherIncome,operatingExpenses,fixedCosts,variableCosts,averageInventoryCost,complete=false}={}){
+    const valid=v=>typeof v==="number"&&Number.isFinite(v);
+    const out={grossProfit:null,grossMargin:null,netIncome:null,netMargin:null,expenseRatio:null,breakEven:null,gmroi:null};
+    if(!complete||!valid(netSales)||!valid(costOfGoods))return out;
+    out.grossProfit=netSales-costOfGoods;
+    if(netSales>0)out.grossMargin=out.grossProfit/netSales;
+    if(valid(otherIncome)&&valid(operatingExpenses)){out.netIncome=out.grossProfit+otherIncome-operatingExpenses;if(netSales>0){out.netMargin=out.netIncome/netSales;out.expenseRatio=operatingExpenses/netSales;}}
+    if(netSales>0&&valid(fixedCosts)&&valid(variableCosts)&&variableCosts<netSales)out.breakEven=fixedCosts/(1-variableCosts/netSales);
+    if(valid(averageInventoryCost)&&averageInventoryCost>0)out.gmroi=out.grossProfit/averageInventoryCost;
+    return out;
+  }
+
+  // Inventory review is advisory; stock snapshots are current and demand is recorded, not certified.
+  function executiveInventory({products=[],facts=[],coverageFacts=facts,branchIds=[],rulesByBranch={},today,days=90}){
+    const ids=new Set(branchIds),from=addDays(today,1-days),activity=new Map(),key=(b,c)=>JSON.stringify([b,String(c||"")]);
+    const coverageIndex=executiveCoverageIndex(coverageFacts),detailIndex=executiveCoverageIndex(facts.filter(f=>!f.summary));
+    const branchCoverage=new Map(),invalidProducts=new Set(),weekFrom=addDays(today,-83);
+    for(const id of ids){
+      const coverage=executiveCoverage({index:coverageIndex,branchIds:[id],rulesByBranch,from,to:today});
+      const detail=executiveCoverage({index:detailIndex,branchIds:[id],rulesByBranch,from,to:today});
+      branchCoverage.set(id,{...detail,complete:coverage.complete&&detail.complete&&coverage.summaryDays===0});
+    }
+    for(const f of facts){
+      if(!ids.has(f.branchId)||f.summary||f.date<from||f.date>today)continue;
+      if(!f.barcode||!Number.isFinite(f.quantity)||!Number.isFinite(f.amount)){invalidProducts.add(f.branchId);continue;}
+      const k=key(f.branchId,f.barcode),v=activity.get(k)||{units:0,amount:0,purchaseDays:new Set(),weeks:Array(12).fill(0)};
+      v.units+=f.quantity;v.amount+=f.amount;
+      if(f.quantity>0){
+        v.purchaseDays.add(f.date);
+        if(f.date>=weekFrom){const week=Math.floor((toMs(f.date)-toMs(weekFrom))/DAY_MS/7);if(week>=0&&week<12)v.weeks[week]+=f.quantity;}
+      }
+      activity.set(k,v);
+    }
+    const rows=products.filter(p=>ids.has(p.branch_id)).map(p=>{
+      const v=activity.get(key(p.branch_id,p.barcode)),qty=p.quantity==null?null:Number(p.quantity);
+      const coverage=branchCoverage.get(p.branch_id),complete=!!coverage?.complete&&!invalidProducts.has(p.branch_id);
+      const stock=Number.isFinite(qty)&&qty>=0?qty:null,netUnits=v?v.units:complete?0:null,netSales=v?v.amount:complete?0:null,rate=netUnits>0?netUnits/days:null;
+      let xyz=null,variation=null;
+      // Twelve consecutive seven-day buckets of gross purchases; no inferred zero from missing dates.
+      if(complete&&days>=84&&v){
+        const mean=v.weeks.reduce((a,b)=>a+b,0)/12;
+        if(mean>0){variation=Math.sqrt(v.weeks.reduce((a,b)=>a+(b-mean)**2,0)/12)/mean;xyz=variation<=.5?"X":variation<=1?"Y":"Z";}
+      }
+      return {branchId:p.branch_id,barcode:p.barcode,product:p.model_description||p.barcode,stock,netUnits,netSales,
+        purchaseDays:v?.purchaseDays.size||0,historyComplete:complete,historyDays:days,daysSupply:complete&&stock!==null&&rate?stock/rate:null,
+        detailCoverage:complete?"Complete detail days":(coverage?.observed??0)+"/"+(coverage?.expected??0)+" selling days; incomplete detail",xyz,variation,
+        oldSerials:Number(p.days90)||0,review:stock===null?"Stock unconfirmed":stock===0&&netUnits>0?"Stockout candidate":stock>0&&!v?complete?"Stock with zero recorded purchases":"Stock with no recorded activity":complete&&stock>0&&rate&&stock/rate>90?"High days of supply":"Review normally",abc:null};
+    });
+    for(const id of ids){
+      const ordered=rows.filter(r=>r.branchId===id&&r.netSales>0).sort((a,b)=>b.netSales-a.netSales),total=ordered.reduce((a,r)=>a+r.netSales,0);
+      let cumulative=0;for(const r of ordered){r.abc=cumulative/total<.8?"A":cumulative/total<.95?"B":"C";cumulative+=r.netSales;}
+    }
+    return rows.sort((a,b)=>(b.netSales||0)-(a.netSales||0));
+  }
+
+  // Counts branch/barcode positions, not peso value or physical units. Classification is advisory.
+  // Incomplete demand evidence, unknown balances and zero-stock positions are not forced into a category.
+  // Proposed weights are a preview, not an approved personnel evaluation policy.
+  const executiveScorecardWeights = Object.freeze({achievement:40,conversion:20,average:15,attachment:10,consistency:10,compliance:5});
+  function executiveScorecard({values={},verified={},weights=executiveScorecardWeights,benchmarks={}}={}){
+    const keys=Object.keys(executiveScorecardWeights);
+    if(!keys.every(k=>typeof weights[k]==="number"&&Number.isFinite(weights[k])&&weights[k]>=0&&weights[k]<=100)||
+      Math.abs(keys.reduce((n,k)=>n+weights[k],0)-100)>1e-8)throw Error("Scorecard weights must total 100%");
+    const metrics=keys.map(key=>{
+      const value=typeof values[key]==="number"&&Number.isFinite(values[key])&&values[key]>=0?values[key]:null;
+      const benchmark=typeof benchmarks[key]==="number"&&Number.isFinite(benchmarks[key])&&benchmarks[key]>0?benchmarks[key]:null;
+      const score=verified[key]===true&&value!==null&&benchmark!==null?Math.min(1,value/benchmark):null;
+      return {key,weight:weights[key],value,benchmark,score,weighted:score===null?null:score*weights[key]};
+    });
+    return {metrics,score:metrics.every(r=>r.weight===0||r.score!==null)?metrics.reduce((n,r)=>n+(r.weighted??0),0):null};
+  }
+
+  // One level at a time. Never materialize a company-wide nested tree or include a summary row as an invoice.
+  const executiveDrillLevels=["company","district","branch","category","subcategory","brand","product","transaction"];
+  function executiveDrilldown({facts=[],branches=[],branchIds=[],from,to,path=[]}={}){
+    if(!Array.isArray(path)||path.length>=executiveDrillLevels.length||typeof from!=="string"||typeof to!=="string"||from>to)return null;
+    const ids=new Set(branchIds),byId=new Map(branches.filter(b=>ids.has(b.id)).map(b=>[b.id,b]));
+    const normalized=(v,fallback)=>String(v??"").trim()||fallback;
+    const groups=new Map();let matching=0,invalid=0;
+    for(const f of facts){
+      if(f.summary||!byId.has(f.branchId)||f.date<from||f.date>to||typeof f.date!=="string"||!f.saleId)continue;
+      const b=byId.get(f.branchId);
+      const barcode=normalized(f.barcode,""),product=normalized(f.product,"Unnamed product");
+      const keys=["company",String(b.district_id||""),String(b.id),normalized(f.category,"Unclassified"),normalized(f.subCategory,"Unclassified"),normalized(f.brand,"Unbranded"),JSON.stringify([barcode,barcode?"":product]),String(f.saleId)];
+      if(!path.every((v,i)=>v===keys[i]))continue;
+      matching++;
+      if(!Number.isFinite(f.amount)||!Number.isFinite(f.quantity)){invalid++;continue;}
+      const labels=["Authorized company scope",normalized(b.districtName,"Unassigned district"),normalized(b.name,"Unavailable branch"),keys[3],keys[4],keys[5],product+(barcode?" · "+barcode:""),normalized(f.invoiceNumber,"Recorded transaction")+" · "+f.date];
+      const level=path.length,key=keys[level],g=groups.get(key)||{key,label:labels[level],amount:0,units:0,invoices:new Set(),date:f.date};
+      g.amount+=f.amount;g.units+=f.quantity;g.invoices.add(String(f.saleId));groups.set(key,g);
+    }
+    return {level:executiveDrillLevels[path.length],matching,invalid,rows:[...groups.values()].map(({invoices,...g})=>({...g,transactions:invoices.size})).sort((a,b)=>b.amount-a.amount||a.label.localeCompare(b.label)||a.key.localeCompare(b.key))};
+  }
+
+  function executiveInventoryHealth(rows = [], { slowPurchaseDays = 3, overstockDays = 90, minimumHistoryDays = 90 } = {}) {
+    if (!Number.isInteger(slowPurchaseDays) || slowPurchaseDays < 1 ||
+        !Number.isFinite(overstockDays) || overstockDays <= 0 ||
+        !Number.isInteger(minimumHistoryDays) || minimumHistoryDays < 90) throw new Error("Invalid inventory health thresholds");
+    const categories = ["Healthy inventory", "Overstock", "Slow-moving inventory", "Dead stock candidate", "Unclassified", "Zero stock"];
+    const groups = Object.fromEntries(categories.map(label => [label, []]));
+    const seen = new Set();
+    for (const row of rows) {
+      const key = JSON.stringify([row.branchId, row.barcode]);
+      if (!row.branchId || !row.barcode || seen.has(key)) continue;
+      seen.add(key);
+      let category = "Unclassified";
+      if (row.stock === 0) category = "Zero stock";
+      else if (Number.isFinite(row.stock) && row.stock > 0 && row.historyComplete === true &&
+               row.historyDays >= minimumHistoryDays && Number.isInteger(row.purchaseDays) && row.purchaseDays >= 0) {
+        if (row.purchaseDays === 0 && row.netUnits === 0) category = "Dead stock candidate";
+        else if (row.purchaseDays > 0 && Number.isFinite(row.netUnits) && row.netUnits > 0) {
+          if (row.purchaseDays <= slowPurchaseDays) category = "Slow-moving inventory";
+          else if (Number.isFinite(row.daysSupply) && row.daysSupply > overstockDays) category = "Overstock";
+          else if (Number.isFinite(row.daysSupply) && row.daysSupply >= 0) category = "Healthy inventory";
+        }
+      }
+      groups[category].push(row);
+    }
+    return categories.map(label => ({ label, count: groups[label].length, rows: groups[label] }));
+  }
+
+  function executiveCampaigns({events=[],facts=[],branchIds=[],through,rulesByBranch={},maxDays=366}){
+    const index=executiveCoverageIndex(facts),ids=new Set(branchIds);
+    return events.filter(e=>!e.cancelled_at&&!e.closed&&(e.campaign_type||e.kind==="promotion")&&e.starts_on<=through&&e.ends_on>=e.starts_on).slice(0,100).map(e=>{
+      const branches=(e.branch_ids?.length?e.branch_ids:[...ids]).filter(id=>ids.has(id));
+      const end=e.ends_on<through?e.ends_on:through,days=Math.floor((toMs(end)-toMs(e.starts_on))/DAY_MS)+1;
+      if(!branches.length||days<1||days>maxDays||e.weekdays?.length)return null;
+      const calc=(from,to)=>executiveCoverage({index,branchIds:branches,from,to,rulesByBranch});
+      const before=calc(addDays(e.starts_on,-days),addDays(e.starts_on,-1)),during=calc(e.starts_on,end);
+      const afterEnd=addDays(e.ends_on,days),after=afterEnd<=through?calc(addDays(e.ends_on,1),afterEnd):null;
+      return {title:e.title,from:e.starts_on,to:end,branches:branches.length,before,during,after,
+        difference:before.complete&&during.complete&&before.amount!==null&&during.amount!==null?during.amount-before.amount:null};
+    }).filter(Boolean);
+  }
+
   const api = {
+    executiveScorecard, executiveScorecardWeights, executiveDrilldown, executiveInventory, executiveInventoryHealth, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
+    executiveMetrics, executiveQualityRecords, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
     salesLineAmount,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
     paymentMix, comparisonPaymentMode, buildInsights, UNSPECIFIED,
