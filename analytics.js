@@ -1054,8 +1054,44 @@
     return out;
   }
 
+  // Inventory review is advisory; stock snapshots are current and demand is recorded, not certified.
+  function executiveInventory({products=[],facts=[],branchIds=[],today,days=90}){
+    const ids=new Set(branchIds),from=addDays(today,1-days),activity=new Map(),key=(b,c)=>JSON.stringify([b,String(c||"")]);
+    for(const f of facts){
+      if(!ids.has(f.branchId)||f.summary||!f.barcode||f.date<from||f.date>today||!Number.isFinite(f.quantity)||!Number.isFinite(f.amount))continue;
+      const k=key(f.branchId,f.barcode),v=activity.get(k)||{units:0,amount:0,purchaseDays:new Set()};
+      v.units+=f.quantity;v.amount+=f.amount;if(f.quantity>0)v.purchaseDays.add(f.date);activity.set(k,v);
+    }
+    const rows=products.filter(p=>ids.has(p.branch_id)).map(p=>{
+      const v=activity.get(key(p.branch_id,p.barcode)),qty=p.quantity==null?null:Number(p.quantity);
+      const stock=Number.isFinite(qty)&&qty>=0?qty:null,netUnits=v?v.units:null,netSales=v?v.amount:null,rate=netUnits>0?netUnits/days:null;
+      return {branchId:p.branch_id,barcode:p.barcode,product:p.model_description||p.barcode,stock,netUnits,netSales,
+        purchaseDays:v?.purchaseDays.size||0,daysSupply:stock!==null&&rate?stock/rate:null,
+        oldSerials:Number(p.days90)||0,review:stock===null?"Stock unconfirmed":stock===0&&netUnits>0?"Stockout candidate":stock>0&&!v?"Stock with no recorded activity":stock>0&&rate&&stock/rate>90?"High days of supply":"Review normally",abc:null};
+    });
+    for(const id of ids){
+      const ordered=rows.filter(r=>r.branchId===id&&r.netSales>0).sort((a,b)=>b.netSales-a.netSales),total=ordered.reduce((a,r)=>a+r.netSales,0);
+      let cumulative=0;for(const r of ordered){r.abc=cumulative/total<.8?"A":cumulative/total<.95?"B":"C";cumulative+=r.netSales;}
+    }
+    return rows.sort((a,b)=>(b.netSales||0)-(a.netSales||0));
+  }
+
+  function executiveCampaigns({events=[],facts=[],branchIds=[],through,rulesByBranch={},maxDays=366}){
+    const index=executiveCoverageIndex(facts),ids=new Set(branchIds);
+    return events.filter(e=>!e.cancelled_at&&!e.closed&&(e.campaign_type||e.kind==="promotion")&&e.starts_on<=through&&e.ends_on>=e.starts_on).slice(0,100).map(e=>{
+      const branches=(e.branch_ids?.length?e.branch_ids:[...ids]).filter(id=>ids.has(id));
+      const end=e.ends_on<through?e.ends_on:through,days=Math.floor((toMs(end)-toMs(e.starts_on))/DAY_MS)+1;
+      if(!branches.length||days<1||days>maxDays||e.weekdays?.length)return null;
+      const calc=(from,to)=>executiveCoverage({index,branchIds:branches,from,to,rulesByBranch});
+      const before=calc(addDays(e.starts_on,-days),addDays(e.starts_on,-1)),during=calc(e.starts_on,end);
+      const afterEnd=addDays(e.ends_on,days),after=afterEnd<=through?calc(addDays(e.ends_on,1),afterEnd):null;
+      return {title:e.title,from:e.starts_on,to:end,branches:branches.length,before,during,after,
+        difference:before.complete&&during.complete&&before.amount!==null&&during.amount!==null?during.amount-before.amount:null};
+    }).filter(Boolean);
+  }
+
   const api = {
-    executiveCoaching, executiveCustomers, executiveDrivers, executiveProfitability,
+    executiveInventory, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDrivers, executiveProfitability,
     executiveMetrics, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
     salesLineAmount,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
