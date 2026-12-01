@@ -448,6 +448,10 @@ input[name="salesperson_code"], .bulk-grid-sales-code input[name$="_4"], .salesp
 .dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px 0; }
 .dlg-head h2 { margin: 0; font-size: 17px; }
 .dlg-head-actions { display: inline-flex; align-items: center; gap: 8px; }
+.dlg-head:has([data-transaction-return]) { flex-wrap: wrap; gap: 8px; }
+.dlg-head:has([data-transaction-return]) .dlg-head-actions { flex-wrap: wrap; margin-left: auto; justify-content: flex-end; }
+[data-transaction-return] { white-space: nowrap; min-height: 40px; }
+[data-transaction-return]:disabled { opacity: .55; cursor: not-allowed; }
 .dlg-head:has([data-walkin-from]) { flex-wrap: wrap; gap: 12px; }
 .dlg-head:has([data-walkin-from]) .dlg-head-actions { flex-wrap: wrap; }
 .dlg-head-actions .field { margin: 0; }
