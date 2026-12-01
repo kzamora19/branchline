@@ -3763,32 +3763,46 @@
     if (!["manager","district_manager","admin"].includes(currentProfile.role)) return "";
     const A = window.BranchlineAnalytics, ids = scopeBranchIds(), month = anchorMonth(), today = localISODate();
     if (!ids.size || month > today.slice(0,7)) return "";
-    const through = month === today.slice(0,7) ? today : A.monthEnd(month);
+    const through = ui.period === "day" ? periodDay() : month === today.slice(0,7) ? today : A.monthEnd(month);
+    if (through > today || through.slice(0,7)!==month) return "";
     const facts = analyticsFacts(ids, "price", true);
     const reconciled = withHistoryFacts(facts, ids, false);
-    const priorThrough = A.sameDayPriorYear(through);
-    const covered = (from,to) => {
-      const seen = new Set(reconciled.filter(row => row.date >= from && row.date <= to).map(row=>row.branchId));
-      return [...ids].every(id=>seen.has(id));
-    };
+    const rulesByBranch = Object.fromEntries([...ids].map(id=>[id,calendarForecastRules(new Set([id]))]));
+    const coverage=(from,to)=>A.executiveCoverage({facts:reconciled,branchIds:[...ids],rulesByBranch,from,to});
+    const priorThrough=A.sameDayPriorYear(through);
+    const currentCoverage=coverage(A.monthStart(month),through);
+    const priorCoverage=coverage(A.monthStart(priorThrough.slice(0,7)),priorThrough);
+    const finishedThrough=through===today?A.addDays(through,-1):through;
+    const forecastCoverage=coverage(A.monthStart(month),finishedThrough);
+    // Only monitoring months that supplied the reconciled amounts may replace invoice counts here.
+    const summaryMonths=new Set(reconciled.filter(row=>row.summary).map(row=>JSON.stringify([row.branchId,row.date.slice(0,7)])));
+    const matchingHistory=(liveData.dailyHistory||[]).filter(row=>summaryMonths.has(JSON.stringify([row.branch_id,String(row.day).slice(0,7)])));
+    const purchaseFacts=facts.filter(row=>row.quantity>0);
+    const transactions=window.BranchlineDailyHistory.transactionFacts(matchingHistory,purchaseFacts,ids);
     const targets = liveData.targets.filter(row=>ids.has(row.branch_id) && row.month.slice(0,7)===month && Number(row.amount)>0);
     const m = A.executiveMetrics({
       month, through, today, daily:A.dailyTotals(reconciled), rules:calendarForecastRules(ids),
       target:targets.reduce((sum,row)=>sum+Number(row.amount),0),
       targetCoverageComplete:new Set(targets.map(row=>row.branch_id)).size===ids.size,
-      transactions:withHistoryTransactions(facts.filter(row=>row.quantity>0),ids,false),
+      transactions,
       storeCounts:storeCountsFor(ids,false),
-      currentAvailable:covered(A.monthStart(month),through),
-      priorAvailable:covered(A.monthStart(priorThrough.slice(0,7)),priorThrough)
+      currentAvailable:currentCoverage.amount!==null,
+      priorAvailable:currentCoverage.complete && priorCoverage.complete,
     });
+    // Do not publish a month-end projection from unconfirmed elapsed selling days.
+    if (!forecastCoverage.complete) { m.forecast={status:"coverage",value:null,rate:null};m.series.forecast=[]; }
+    if (!currentCoverage.complete) m.expected=null;
+    const periods=A.executivePeriodComparisons({through,facts:reconciled,branchIds:[...ids],rulesByBranch});
+    const ops=A.executiveOperations({sales:liveData.sales.filter(sale=>!isTestSale(sale,liveData.testPsIds)),facts,branchIds:[...ids],
+      from:A.monthStart(month),to:through,staff:liveData.profiles,deliveryFees:liveData.deliveryGuaranties||[]});
     const quality = A.executiveDataQuality({sales:liveData.sales.filter(sale=>!isTestSale(sale,liveData.testPsIds)), facts, branchIds:[...ids], targetBranchIds:targets.map(row=>row.branch_id), from:A.monthStart(month),to:through});
     const money = v=>v==null?"Unavailable":formatMoney(v);
     const rate = v=>v==null?"Unavailable":(v*100).toFixed(1)+"%";
     const card=(label,value,note)=>`<article class="connected-metric"><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong><small>${escapeHTML(note)}</small></article>`;
     const cards=[
-      card("Net sales",money(m.actual),m.yoy==null?"Prior-year comparison unavailable":`${rate(m.yoy)} vs same elapsed month last year`),
-      card("Monthly target achievement",rate(m.achievement),`Target: ${money(m.target)}`),
-      card("Projected month-end",money(m.forecast.value),m.forecast.status==="projected"?"Projection, not a commitment":m.forecast.status==="final"?"Closed month":"Insufficient data"),
+      card("Recorded net sales",money(m.actual),m.yoy==null?`${currentCoverage.observed}/${currentCoverage.expected} selling branch-days with evidence; YoY unconfirmed`:`${rate(m.yoy)} vs same elapsed month last year`),
+      card("Recorded monthly target achievement",rate(m.achievement),`Target: ${money(m.target)} · ${currentCoverage.complete?"recorded coverage":"partial or unconfirmed coverage"}`),
+      card("Projected month-end",money(m.forecast.value),m.forecast.status==="projected"?"Projection, not a commitment":m.forecast.status==="final"?"Recorded month result":m.forecast.status==="coverage"?"Elapsed selling-day coverage unconfirmed":"Insufficient data"),
       card("Store conversion",rate(m.conversion),`${m.trafficCoverage} recorded branch-days; store counts only`),
       card("Net sales per purchase invoice",money(m.netSalesPerPurchase),"Net sales includes returns; purchase count excludes return-only invoices where detail is available."),
       card("Gross profit margin","Unavailable","Verified acquisition-cost records required")
@@ -3796,11 +3810,23 @@
     const scaleMax=Math.max(1,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value),...m.expectedSeries.map(p=>p.value));
     const scaleMin=Math.min(0,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value));
     const pts=points=>points.map(p=>`${40+(p.day-1)*680/Math.max(1,m.series.days-1)},${185-(p.value-scaleMin)*155/(scaleMax-scaleMin)}`).join(" ");
-    const chart=m.series.actual.length?`<div class="connected-table-wrap"><svg role="img" aria-label="Monthly cumulative net sales, expected pace and forecast" viewBox="0 0 760 220" style="width:100%;min-width:300px;max-height:300px"><line x1="40" y1="185" x2="720" y2="185" stroke="#cbd5e1"/><polyline points="${pts(m.expectedSeries)}" fill="none" stroke="#64748b" stroke-width="2"/><polyline points="${pts(m.series.actual)}" fill="none" stroke="#1457c8" stroke-width="3"/><polyline points="${pts(m.series.forecast)}" fill="none" stroke="#0e9688" stroke-width="3" stroke-dasharray="7 5"/><text x="40" y="208" font-size="12" fill="currentColor">Day 1</text><text x="720" y="208" text-anchor="end" font-size="12" fill="currentColor">Day ${m.series.days}</text></svg><p class="an-note">Blue: actual · Gray: expected target pace · Dashed teal: forecast</p></div>`:"";
+    const chart=m.series.actual.length?`<div class="connected-table-wrap"><svg role="img" aria-label="Monthly cumulative net sales, expected pace and forecast" viewBox="0 0 760 220" style="width:100%;min-width:300px;max-height:300px"><line x1="40" y1="185" x2="720" y2="185" stroke="#cbd5e1"/><polyline points="${pts(m.expectedSeries)}" fill="none" stroke="#64748b" stroke-width="2"/><polyline points="${pts(m.series.actual)}" fill="none" stroke="#1457c8" stroke-width="3"/><polyline points="${pts(m.series.forecast)}" fill="none" stroke="#0e9688" stroke-width="3" stroke-dasharray="7 5"/><text x="40" y="208" font-size="12" fill="currentColor">Day 1</text><text x="720" y="208" text-anchor="end" font-size="12" fill="currentColor">Day ${m.series.days}</text></svg><p class="an-note">Blue: recorded cumulative sales (not a confirmation of zero on unrecorded days) · Gray: expected target pace · Dashed teal: forecast</p></div>`:"";
     const qualityRows=[["Missing city/barangay",quality.missingAddress],["Missing invoice numbers",quality.missingInvoice],["Potential duplicate invoice groups",quality.duplicateInvoiceGroups],["Unassigned invoices",quality.unassignedInvoices],["Unclassified product lines",quality.unclassifiedLines],["Invalid line amounts",quality.invalidLineAmounts],["Branches missing a target",quality.missingTargets]];
     const qualityHTML=`<details><summary>Data quality signals (${quality.invoicesReviewed} purchase invoices reviewed)</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Check</th><th>Records flagged</th></tr></thead><tbody>${qualityRows.map(([label,count])=>`<tr><td>${escapeHTML(label)}</td><td>${count}</td></tr>`).join("")}</tbody></table></div><p class="an-note">Flags are review signals, not proven errors. Historical summary-only data cannot be audited at invoice level.</p></details>`;
+    const evidence=c=>`${c.observed}/${c.expected} selling branch-days${c.summaryDays?` · ${c.summaryDays} summary day(s)`:""}${c.status==="partial"?" · partial":c.status==="invalid"?" · invalid":c.status==="unavailable"?" · unavailable":""}`;
+    const esc=escapeHTML;
+    const periodTable=`<details><summary>Period comparisons & source coverage</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Period</th><th>Current dates / coverage</th><th>Recorded sales</th><th>Prior dates / coverage</th><th>Prior sales</th><th>Growth</th></tr></thead><tbody>${periods.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.from+" to "+p.to)}<br><small>${esc(evidence(p.current))}</small></td><td>${esc(money(p.current.amount))}</td><td>${esc(p.priorFrom+" to "+p.priorTo)}<br><small>${esc(evidence(p.prior))}</small></td><td>${esc(money(p.prior.amount))}</td><td>${esc(rate(p.growth))}</td></tr>`).join("")}</tbody></table></div><p class="an-note">Growth is withheld if either period lacks evidence for its selling branch-days. Transaction presence is not certification of a complete import. Missing days are not treated as confirmed zero.</p></details>`;
+    const groupTable=(title,rows)=>`<h3>${esc(title)}</h3><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Group</th><th>Purchase invoices</th><th>Recorded sales</th></tr></thead><tbody>${rows.length?rows.map(r=>`<tr><td>${esc(r.key)}</td><td>${r.count}</td><td>${esc(money(r.amount))}</td></tr>`).join(""):'<tr><td colspan="3">No detail records available.</td></tr>'}</tbody></table></div>`;
+    const operations=`<details><summary>Returns, fulfillment and staff sales</summary><p class="an-note">Transaction-detail data only; historical monitoring summaries are excluded from these breakdowns. Staff role reflects the current recorded profile, not historical assignments. Delivery Guarranty is separate from sales.</p><div class="connected-metrics">${card("Recorded purchase sales",money(ops.purchases?ops.gross:null),`${ops.purchases} purchase invoice(s)`)}${card("Recorded return value",money(ops.returnInvoices?ops.returned:ops.purchases?0:null),`${ops.returnInvoices} invoice(s) with negative-quantity lines`)}${card("Return value / purchase sales",rate(ops.returnValueRatio),"Period value ratio; not a product defect or cohort return rate")}${card("Recorded Delivery Guarranty",money(ops.fulfillment.some(r=>r.key==="Delivery")?ops.feesTotal:null),`${ops.feeMissing} deliveries with no fee record; partial amounts possible`)}</div>${groupTable("Staff sales (net)",ops.staff)}${groupTable("Fulfillment (purchase sales)",ops.fulfillment)}<p class="an-note">${ops.unknown} invoice(s) have no valid detail lines for these breakdowns.</p></details>`;
+    const geography=`<details><summary>Geographical purchase activity</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>City / Municipality</th><th>Barangay</th><th>Purchase invoices</th><th>Recorded purchase sales</th></tr></thead><tbody>${ops.geography.length?ops.geography.map(r=>`<tr><td>${esc(r.city)}</td><td>${esc(r.barangay)}</td><td>${r.count}</td><td>${esc(money(r.amount))}</td></tr>`).join(""):'<tr><td colspan="4">No location group meets the minimum reporting threshold.</td></tr>'}</tbody></table></div><p class="an-note">Aggregated purchase activity only. ${ops.suppressedGeographyGroups} small groups withheld; no customer names or individual addresses are shown. Missing address records and historical summary-only sales are excluded.</p></details>`;
+    const dayRows=[];
+    for(let date=A.monthStart(month);date<=through;date=A.addDays(date,1)){
+      const c=coverage(date,date);
+      dayRows.push(`<tr><td>${esc(date)}</td><td>${esc(money(c.amount))}</td><td>${esc(evidence(c))}</td><td><button class="button button-outline button-small" type="button" data-executive-day="${esc(date)}">View recorded invoices</button></td></tr>`);
+    }
+    const dailyDetail=`<details><summary>Daily source breakdown and transaction drill-down</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Date</th><th>Recorded net sales</th><th>Coverage</th><th>Details</th></tr></thead><tbody>${dayRows.join("")}</tbody></table></div><p class="an-note">Invoice details use recorded transaction data, which may differ from authoritative historical summary amounts. Existing authorization and transaction actions are preserved.</p></details>`;
     const status=m.achievement==null||m.expected==null?"Target pace cannot be evaluated with the available records.":m.achievement>=m.expected?"Recorded sales are on or above expected pace.":"Recorded sales are behind expected pace. Review the existing traffic and brand insights.";
-    return `<section class="connected-panel" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p><div class="connected-metrics">${cards}</div>${chart}<p role="status">${escapeHTML(status)}</p>${qualityHTML}<p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
+    return `<section class="connected-panel" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p><div class="connected-metrics">${cards}</div>${chart}<p role="status">${escapeHTML(status)}</p>${qualityHTML}${periodTable}${operations}${geography}${dailyDetail}<p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
   }
 
   function renderOverview() {
@@ -9870,6 +9896,8 @@
     }
     const brandSale = event.target.closest("[data-brand-sale]");
     if (brandSale) openBrandSale(brandSale.dataset.brandSale);
+    const executiveDay = event.target.closest("[data-executive-day]");
+    if (executiveDay && ["manager","district_manager","admin"].includes(currentProfile.role)) openDailySalesLog(executiveDay.dataset.executiveDay, true);
     const salesDay = event.target.closest("[data-daily-sales-table-date]");
     if (salesDay) openDailySalesLog(salesDay.dataset.dailySalesTableDate, true);
     const editProduct = event.target.closest("[data-edit-product]");
