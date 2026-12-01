@@ -53,6 +53,8 @@ jobs:
           NEXT_PUBLIC_STUDIO_MEGAFRAME_LAUNCH_URL: https://kzamora19.github.io/megaframe-studio/studio/
           NEXT_PUBLIC_STUDIO_FLYER_LAUNCH_URL: https://kzamora19.github.io/flyer-studio/studio/
         run: |
+          # Pin the available patch for the synthetic build. The newer tarball returned 404 in CI.
+          npm pkg set "overrides.@aws-sdk/credential-provider-ini=3.973.32"
           npm install
           npm run build
       - name: Install Chromium

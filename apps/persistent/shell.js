@@ -9,7 +9,7 @@
     {id:"megaframe",name:"MegaFrame Studio",icon:"megaframe.png",path:"/first-megasaver-ptg/studios/?studio=megaframe"},
     {id:"flyer",name:"MegaFlyer Studio",icon:"megaflyer.png",path:"/first-megasaver-ptg/studios/?studio=flyer"},
     {id:"megapost",name:"MegaPost Studio",icon:"megapost.svg",path:"/first-megasaver-ptg/studios/megapost/"},
-    {id:"desk",name:"Data Desk",icon:"ptg.png",path:"/first-megasaver-ptg/data-desk/",tool:true},
+    {id:"desk",name:"Data Desk",icon:"data-desk.png",path:"/first-megasaver-ptg/data-desk/",tool:true},
   ];
   const frames = new Map();
   const artwork="../../icons/r6/Approved.";
@@ -19,6 +19,7 @@
   const accountRole=document.getElementById("account-role");
   const accountStatus=document.getElementById("account-status");
   const notifications=document.getElementById("workspace-notifications");
+  const appNotices=document.getElementById("workspace-app-notices");
   const account=document.getElementById("workspace-account");
   const accountControls=document.getElementById("account-controls");
   const recover=document.getElementById("workspace-recover");
@@ -90,9 +91,19 @@
   }
   function menuAction(doc){return doc?.querySelector(".mp-sidebar button[aria-label=\"Toggle sidebar\"],.bl-web-r6 .bl-rail-brand,.ptg-web-r6 .ptg-official-brand-logo,.bl-protected-brand,#connected-menu,#mobile-menu");}
   function parentBell(){return document.querySelector("#bl-release-check>.bl-update-bell");}
+  function syncNotifications(appBell){
+    const floating=window.BranchlineReleaseUpdates?.isFloating?.();
+    const bell=appBell||parentBell();
+    notifications.hidden=!!floating;
+    appNotices.hidden=!floating||!appBell;
+    setText(appNotices,appBell?.classList.contains("has-notices")||appBell?.classList.contains("has-update")?
+      "Application notifications • New":"Application notifications");
+    notifications.classList.toggle("has-notices",!!bell&&(bell.classList.contains("has-notices")||bell.classList.contains("has-update")));
+    notifications.disabled=!bell;
+  }
   function sync(){
     const doc=activeDocument();
-    if(!doc){setText(accountName,current?"Account":"Branchline Workspace");setText(accountRole,current?"Sign in within the application":"Select an application");const bell=parentBell();notifications.classList.toggle("has-notices",!!bell&&(bell.classList.contains("has-notices")||bell.classList.contains("has-update")));notifications.disabled=!bell;accountControls.disabled=true;recover.hidden=true;menu.disabled=!current;return;}
+    if(!doc){setText(accountName,current?"Account":"Branchline Workspace");setText(accountRole,current?"Sign in within the application":"Select an application");syncNotifications(null);accountControls.disabled=true;recover.hidden=true;menu.disabled=!current;return;}
     const selectors=[".bl-r6-account summary",".ptg-r6-account summary","#workspace-account:not([hidden]) summary",".mp-account summary"];
     let identity=selectors.map(s=>doc.querySelector(s)).find(el=>el&&!el.closest("[hidden]")&&el.querySelector("strong")?.textContent.trim());
     let name=identity?.querySelector("strong")?.textContent.trim()||"";
@@ -107,9 +118,7 @@
     // Recovery is offered only when a known app has no verified identity.
     // Never silently reload an existing authorized editor or copy a session.
     recover.hidden=!!name||!["megaframe","flyer","megapost","desk"].includes(current);
-    const bell=doc.querySelector("#bl-release-check>.bl-update-bell")||parentBell();
-    notifications.classList.toggle("has-notices",!!bell&&(bell.classList.contains("has-notices")||bell.classList.contains("has-update")));
-    notifications.disabled=!bell;
+    syncNotifications(doc.querySelector("#bl-release-check>.bl-update-bell"));
     const action=accountAction(doc);accountControls.disabled=!action||!!action.button?.disabled;
     setText(accountControls,action?.label||"No signed-in account");
     const toggle=menuAction(doc);menu.disabled=!toggle;
@@ -177,13 +186,16 @@
     // credentials are accessed and no account state is synthesized in the shell.
     action.button?.click();sync();
   });
-  notifications.addEventListener("click",event=>{
+  function showNotifications(event){
     event.stopPropagation();
+    account.open=false;
     const doc=activeDocument(),bell=doc?.querySelector("#bl-release-check>.bl-update-bell");
     if(bell){window.BranchlineReleaseUpdates?.close?.();doc.documentElement.classList.add("bl-parent-bell");bell.click();}
     else parentBell()?.click();
     sync();
-  });
+  }
+  notifications.addEventListener("click",showNotifications);
+  appNotices.addEventListener("click",showNotifications);
   // Only update the text and badge, never recreate the header or active frame.
   window.setInterval(sync,350);
   const requested=new URLSearchParams(location.search).get("app");
