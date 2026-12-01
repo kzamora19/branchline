@@ -1135,7 +1135,7 @@
         if(mean>0){variation=Math.sqrt(v.weeks.reduce((a,b)=>a+(b-mean)**2,0)/12)/mean;xyz=variation<=.5?"X":variation<=1?"Y":"Z";}
       }
       return {branchId:p.branch_id,barcode:p.barcode,product:p.model_description||p.barcode,stock,netUnits,netSales,
-        purchaseDays:v?.purchaseDays.size||0,daysSupply:complete&&stock!==null&&rate?stock/rate:null,
+        purchaseDays:v?.purchaseDays.size||0,historyComplete:complete,historyDays:days,daysSupply:complete&&stock!==null&&rate?stock/rate:null,
         detailCoverage:complete?"Complete detail days":(coverage?.observed??0)+"/"+(coverage?.expected??0)+" selling days; incomplete detail",xyz,variation,
         oldSerials:Number(p.days90)||0,review:stock===null?"Stock unconfirmed":stock===0&&netUnits>0?"Stockout candidate":stock>0&&!v?complete?"Stock with zero recorded purchases":"Stock with no recorded activity":complete&&stock>0&&rate&&stock/rate>90?"High days of supply":"Review normally",abc:null};
     });
@@ -1144,6 +1144,35 @@
       let cumulative=0;for(const r of ordered){r.abc=cumulative/total<.8?"A":cumulative/total<.95?"B":"C";cumulative+=r.netSales;}
     }
     return rows.sort((a,b)=>(b.netSales||0)-(a.netSales||0));
+  }
+
+  // Counts branch/barcode positions, not peso value or physical units. Classification is advisory.
+  // Incomplete demand evidence, unknown balances and zero-stock positions are not forced into a category.
+  function executiveInventoryHealth(rows = [], { slowPurchaseDays = 3, overstockDays = 90, minimumHistoryDays = 90 } = {}) {
+    if (!Number.isInteger(slowPurchaseDays) || slowPurchaseDays < 1 ||
+        !Number.isFinite(overstockDays) || overstockDays <= 0 ||
+        !Number.isInteger(minimumHistoryDays) || minimumHistoryDays < 90) throw new Error("Invalid inventory health thresholds");
+    const categories = ["Healthy inventory", "Overstock", "Slow-moving inventory", "Dead stock candidate", "Unclassified", "Zero stock"];
+    const groups = Object.fromEntries(categories.map(label => [label, []]));
+    const seen = new Set();
+    for (const row of rows) {
+      const key = JSON.stringify([row.branchId, row.barcode]);
+      if (!row.branchId || !row.barcode || seen.has(key)) continue;
+      seen.add(key);
+      let category = "Unclassified";
+      if (row.stock === 0) category = "Zero stock";
+      else if (Number.isFinite(row.stock) && row.stock > 0 && row.historyComplete === true &&
+               row.historyDays >= minimumHistoryDays && Number.isInteger(row.purchaseDays) && row.purchaseDays >= 0) {
+        if (row.purchaseDays === 0 && row.netUnits === 0) category = "Dead stock candidate";
+        else if (row.purchaseDays > 0 && Number.isFinite(row.netUnits) && row.netUnits > 0) {
+          if (row.purchaseDays <= slowPurchaseDays) category = "Slow-moving inventory";
+          else if (Number.isFinite(row.daysSupply) && row.daysSupply > overstockDays) category = "Overstock";
+          else if (Number.isFinite(row.daysSupply) && row.daysSupply >= 0) category = "Healthy inventory";
+        }
+      }
+      groups[category].push(row);
+    }
+    return categories.map(label => ({ label, count: groups[label].length, rows: groups[label] }));
   }
 
   function executiveCampaigns({events=[],facts=[],branchIds=[],through,rulesByBranch={},maxDays=366}){
@@ -1161,7 +1190,7 @@
   }
 
   const api = {
-    executiveInventory, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
+    executiveInventory, executiveInventoryHealth, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
     executiveMetrics, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
     salesLineAmount,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
