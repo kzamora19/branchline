@@ -5,6 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const app = fs.readFileSync(path.join(__dirname, "auth-app.js"), "utf8");
+const roundedPsTarget = vm.runInNewContext(app.slice(app.indexOf("  function roundedPsTarget("), app.indexOf("  function personalTargetProgress(")) + "\nroundedPsTarget;");
 const fragment = (start, end) => {
   const a = app.indexOf(start), b = app.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, "Expected source section " + start);
@@ -14,8 +15,9 @@ const fragment = (start, end) => {
 test("manual per-PS targets are not allowed to override the equal branch share", () => {
   const block = fragment("  function personalTargetProgress(", "  function psTargetCharts(");
   const ctx = vm.createContext({
+    roundedPsTarget,
     isSalesStaff: vm.runInNewContext(app.match(/const isSalesStaff = ([^;]+);/)[1]),
-    currentProfile: { id: "ps-a", branch_id: "santiago" },
+    currentProfile: { id: "ps-a", role: "ps", branch_id: "santiago" },
     liveData: {
       psDashboard: { ps_count: 17 },
       targets: [{ branch_id: "santiago", month: "2026-11-01", amount: 9000000 }],
@@ -28,14 +30,14 @@ test("manual per-PS targets are not allowed to override the equal branch share",
   });
   const result = vm.runInContext(block + "\npersonalTargetProgress();", ctx);
   assert.equal(result.actual, 960000, "Achievement must use actual selling-price sales, not SRP");
-  assert.ok(Math.abs(result.target - 9000000 / 17) < 0.001);
+  assert.equal(result.target, 550000);
   assert.equal(result.activePsCount, 17);
   assert.equal(result.targetSource, "equal-share");
-  assert.ok(Math.abs(result.actual / result.target * 100 - 181.3333333333) < 0.01);
+  assert.ok(Math.abs(result.actual / result.target * 100 - 174.5454545455) < 0.01);
   assert.doesNotMatch(block, /individualGoals|assigned|explicit \?\?/);
 });
 
-test("PS and AE ranking includes active zero-sale members, excludes inactive/test PS, and uses selling-price sales for achievement", () => {
+test("PS ranking excludes AE and includes active zero-sale members, excludes inactive/test PS, and uses selling-price sales for achievement", () => {
   const rank = fragment("  function psRankingRows(", "  function rankFilterSelect(");
   const people = [
     { id: "a", role: "ps", active: true, branch_id: "b", full_name: "A", salesperson_code: "PS01" },
@@ -50,6 +52,7 @@ test("PS and AE ranking includes active zero-sale members, excludes inactive/tes
     { id: "s3", ps_id: "a", branch_id: "elsewhere", sold_on: "2026-11-19" },
   ];
   const ctx = vm.createContext({
+    roundedPsTarget,
     isSalesStaff: vm.runInNewContext(app.match(/const isSalesStaff = ([^;]+);/)[1]),
     liveData: {
       profiles: people, sales,
@@ -70,20 +73,21 @@ test("PS and AE ranking includes active zero-sale members, excludes inactive/tes
     branchName: () => "Santiago",
   });
   const rows = vm.runInContext(rank + "\npsRankingRows(new Set(['b']));", ctx);
-  assert.deepEqual([...rows.map(row => row.id)], ["a", "b", "c"]);
+  assert.deepEqual([...rows.map(row => row.id)], ["a", "c"]);
   assert.equal(rows[0].salesCode, "PS01");
   assert.equal(rows[0].total, 1200000, "Comparison view can show SRP");
-  assert.equal(rows[0].target, 3000000);
-  assert.ok(Math.abs(rows[0].achievement - 100 / 3) < 0.0001,
+  assert.equal(rows[0].target, 4500000);
+  assert.ok(Math.abs(rows[0].achievement - 100 / 4.5) < 0.0001,
     "Achievement must use the actual selling price instead of SRP");
   assert.equal(rows[1].total, 0);
-  assert.equal(rows[1].target, 3000000);
+  assert.equal(rows[1].target, 4500000);
   assert.equal(rows[1].achievement, 0);
 });
 
 test("manager overview replaces individual-goal editor with read-only equal-share achievements", () => {
   const block = fragment("  function psIndividualTargetPanel()", "  // Local, per-account and per-day snooze.");
   const ctx = vm.createContext({
+    roundedPsTarget,
     isSalesStaff: vm.runInNewContext(app.match(/const isSalesStaff = ([^;]+);/)[1]),
     currentProfile: { role: "manager" },
     ui: { period: "month", month: "2026-11" },
@@ -134,4 +138,11 @@ test("AE sign-in has the same navigation as PS and cannot access management page
   assert.equal(pages.ae.includes("users"), false);
   assert.equal(pages.ae.includes("targets"), false);
   assert.ok(pages.manager.includes("customers"));
+});
+
+test("PS target rounds up to a ₱50,000 increment and keeps exact multiples", () => {
+  assert.equal(roundedPsTarget(1890000, 2), 950000);
+  assert.equal(roundedPsTarget(1910000, 2), 1000000);
+  assert.equal(roundedPsTarget(1900000, 2), 950000);
+  assert.equal(roundedPsTarget(1900000, 0), 0);
 });

@@ -589,7 +589,7 @@
           data => ({ data, error: null }),
           error => ({ data: [], error })) : Promise.resolve({ data: [], error: null }),
                 fetchAll("payment_modes", "id,name,position", [["position", true], ["name", true]]),
-        isPsUser
+        profile.role === "ps"
           ? client.rpc("get_ps_dashboard", { p_month: `${psDashboardMonth}-01` })
           : Promise.resolve({ data: [], error: null }),
         fetchAll("company_holidays", "holiday_date,label", [["holiday_date", true]]),
@@ -921,6 +921,10 @@
     })).sort((a, b) => natural(a.district, b.district) || natural(a.branch.name, b.branch.name));
   }
 
+  function roundedPsTarget(storeTarget, count) {
+    return storeTarget > 0 && count > 0 ? Math.ceil(storeTarget / (count * 50000)) * 50000 : 0;
+  }
+
   function personalTargetProgress(basis = ui.salesBasis) {
     const branchId = currentProfile.branch_id;
     const activePsCount = Number(liveData.psDashboard?.ps_count) || 0;
@@ -929,7 +933,7 @@
       .reduce((total, row) => total + Number(row.amount), 0);
     // Equal store-target share is the approved PS goal. Saved manual overrides
     // never change the achievement denominator.
-    const target = activePsCount && branchTarget > 0 ? branchTarget / activePsCount : 0;
+    const target = currentProfile.role === "ps" ? roundedPsTarget(branchTarget, activePsCount) : 0;
     const targetSource = "equal-share";
     const actual = liveData.sales
       .filter(sale => sale.ps_id === currentProfile.id
@@ -1066,7 +1070,7 @@
     const profiles = new Map(liveData.profiles.map(person => [person.id, person]));
     liveData.sales.forEach(sale => {
       const person = profiles.get(sale.ps_id);
-      if (!person || !isSalesStaff(person.role) || !person.active || isTestProfile(person)
+      if (!person || person.role !== "ps" || !person.active || isTestProfile(person)
           || person.branch_id !== sale.branch_id || isTestSale(sale)
           || !ids.has(sale.branch_id) || !inPeriod(sale.sold_on)) return;
       linesForSale(sale.id).forEach(line => {
@@ -1077,7 +1081,7 @@
     });
     if (!filtered) {
       liveData.profiles.forEach(person => {
-        if (isSalesStaff(person.role) && person.active && !isTestProfile(person)
+        if (person.role === "ps" && person.active && !isTestProfile(person)
             && person.branch_id && ids.has(person.branch_id) && !totals.has(person.id)) {
           totals.set(person.id, 0);
         }
@@ -1087,12 +1091,12 @@
       const person = profiles.get(id);
       const month = ui.month;
       const count = !filtered && ui.period === "month"
-        ? liveData.profiles.filter(p => isSalesStaff(p.role) && p.active
+        ? liveData.profiles.filter(p => p.role === "ps" && p.active
           && !isTestProfile(p) && p.branch_id === person?.branch_id).length : 0;
       const storeTarget = count ? liveData.targets.filter(t =>
         t.branch_id === person.branch_id && String(t.month).slice(0, 7) === month)
         .reduce((sum, row) => sum + Number(row.amount || 0), 0) : 0;
-      const target = count && storeTarget > 0 ? storeTarget / count : null;
+      const target = roundedPsTarget(storeTarget, count) || null;
       const achievement = target ? (creditedSales.get(id) || 0) / target * 100 : null;
       return {
         id, name: person?.full_name || "Staff member",
@@ -1128,7 +1132,7 @@
     const totals = new Map(), actualPriceTotals = new Map(), transactions = new Map(), dailyByPs = new Map();
     liveData.sales.forEach(sale => {
       const person = profiles.get(sale.ps_id);
-      if (!person || !isSalesStaff(person.role) || person.active === false || isTestProfile(person)
+      if (!person || person.role !== "ps" || person.active === false || isTestProfile(person)
           || isTestSale(sale, testIds) || (person.branch_id && person.branch_id !== sale.branch_id)
           || !ids.has(sale.branch_id) || !withinAwardPeriod(sale.sold_on)) return;
       const sum = linesForSale(sale.id).filter(line => lineMatches(line, filters))
@@ -1149,7 +1153,7 @@
       (liveData.psWalkins || []).forEach(item => {
         const person = profiles.get(item.ps_id);
         const date = String(item.counted_on || "").slice(0, 10);
-        if (!person || !isSalesStaff(person.role) || person.active === false
+        if (!person || person.role !== "ps" || person.active === false
             || person.branch_id !== item.branch_id || !ids.has(item.branch_id)
             || !withinAwardPeriod(date) || isTestProfile(person)) return;
         const count = Number(item.clients_assisted);
@@ -1165,13 +1169,13 @@
       const count = transactions.get(id) || 0;
       const showTarget = certificateWindow === null && ui.period === "month" && !filters.brand && !filters.category && !filters.sub;
       const countPs = showTarget ? liveData.profiles.filter(p =>
-        isSalesStaff(p.role) && p.active && !isTestProfile(p) && p.branch_id === person.branch_id).length : 0;
+        p.role === "ps" && p.active && !isTestProfile(p) && p.branch_id === person.branch_id).length : 0;
       const storeTarget = showTarget ? liveData.targets.filter(t =>
         t.branch_id === person.branch_id && String(t.month).slice(0, 7) === ui.month)
         .reduce((sum, t) => sum + Number(t.amount || 0), 0) : 0;
-      const indicativeShare = showTarget && countPs && storeTarget > 0 ? storeTarget / countPs : null;
+      const indicativeShare = roundedPsTarget(storeTarget, countPs) || null;
       const goal = indicativeShare;
-      const targetLabel = "Equal share of monthly store target";
+      const targetLabel = "Rounded share of monthly store target";
       const today = localISODate();
       const selectedMonth = ui.month;
       const pastMonthEnd = selectedMonth && /^\d{4}-\d{2}$/.test(selectedMonth)
@@ -1381,7 +1385,7 @@
         || ui.period !== "month") return "";
     const ids = panelIds("rankBranch", scopeBranchIds());
     const people = liveData.profiles.filter(person =>
-      isSalesStaff(person.role) && person.active && !isTestProfile(person)
+      person.role === "ps" && person.active && !isTestProfile(person)
       && person.branch_id && ids.has(person.branch_id))
       .sort((a, b) => natural(branchName(a.branch_id), branchName(b.branch_id)) || natural(a.full_name, b.full_name));
     const counts = new Map(), goals = new Map(), sales = new Map();
@@ -1399,7 +1403,7 @@
     });
     const rows = people.map(person => {
       const storeTarget = goals.get(person.branch_id) || 0;
-      const target = storeTarget > 0 ? storeTarget / counts.get(person.branch_id) : null;
+      const target = roundedPsTarget(storeTarget, counts.get(person.branch_id)) || null;
       const credited = sales.get(person.id) || 0;
       const achievement = target ? credited / target : null;
       return '<tr><td><strong>' + escapeHTML(person.full_name) + '</strong></td>'
@@ -1409,7 +1413,7 @@
         + '<td>' + (target ? formatMoney(target) : "—") + '</td>'
         + '<td>' + (achievement === null ? "—" : percent(credited, target)) + '</td></tr>';
     }).join("");
-    const note = '<p class="ps-award-note">Automatic monthly PS target = store target ÷ active branch PS (including zero-sale PS).'
+    const note = '<p class="ps-award-note">Automatic monthly PS target = store target ÷ active branch PS (including zero-sale PS), rounded up to the next ₱50,000 increment.'
       + ' Achievement = recorded selling-price sales attributed to the PS ÷ that equal target.'
       + ' No manual target assignment or override is used.</p>'
       + (missingCodes ? '<p class="ps-award-note">' + missingCodes
@@ -3504,7 +3508,7 @@
         const daily = A.dailyTotals(allFacts);
         const warning = "";
 
-        const psProfiles = liveData.profiles.filter(profile => isSalesStaff(profile.role) && profile.active && !isTestProfile(profile) && ids.has(profile.branch_id));
+        const psProfiles = liveData.profiles.filter(profile => profile.role === "ps" && profile.active && !isTestProfile(profile) && ids.has(profile.branch_id));
         const psCountByBranch = new Map();
         psProfiles.forEach(profile => addTo(psCountByBranch, profile.branch_id, 1));
         const branchTargets = new Map();
@@ -3513,10 +3517,13 @@
         });
         let target;
         let targetNote;
-        if (isPs) {
+        if (currentProfile.role === "ae") {
+          target = 0;
+          targetNote = "Corporate sales";
+        } else if (isPs) {
           const count = Number(liveData.psDashboard?.ps_count) || 0;
           const store = branchTargets.get(currentProfile.branch_id) || 0;
-          target = count ? store / count : 0;
+          target = roundedPsTarget(store, count);
           targetNote = `Your share: store target ${formatMoney(store)} ÷ ${count} PS${count === 1 ? "" : "s"}`;
         } else {
           target = [...branchTargets.values()].reduce((sum, value) => sum + value, 0);
@@ -3625,7 +3632,7 @@
         if (!isPs) {
           const entries = psProfiles.map(profile => {
             const count = psCountByBranch.get(profile.branch_id) || 0;
-            const share = count ? (branchTargets.get(profile.branch_id) || 0) / count : 0;
+            const share = roundedPsTarget(branchTargets.get(profile.branch_id) || 0, count);
             const own = facts.filter(f => f.psId === profile.id && f.branchId === profile.branch_id && f.date >= monthStart && f.date <= through)
               .reduce((total, f) => total + f.amount, 0);
             return { id: profile.id, name: profile.full_name || "Staff member", branch: branchName(profile.branch_id), actual: own, target: share };
@@ -3636,7 +3643,7 @@
             const count = psCountByBranch.get(profile.branch_id) || 0;
             const own = facts.filter(f => f.psId === profile.id && f.branchId === profile.branch_id && f.date >= p.from && f.date <= p.to)
               .reduce((total, f) => total + f.amount, 0);
-            return { id: profile.id, name: profile.full_name || "Staff member", branch: branchName(profile.branch_id), actual: own, target: count ? periodTarget(profile.branch_id, p) / count : 0 };
+            return { id: profile.id, name: profile.full_name || "Staff member", branch: branchName(profile.branch_id), actual: own, target: roundedPsTarget(periodTarget(profile.branch_id, p), count) };
           }));
           const topP = resolvePeriod("pdTop", month, through);
           const attnP = resolvePeriod("pdAttn", month, through);
@@ -3663,7 +3670,7 @@
             const shown = pick(result);
             return panel(title, `${p.label}. ${detail}${notes}${p.mode === "day" ? " Daily target = monthly target ÷ days in the month." : ""}`, table(shown, expected, key), `${periodControl(key, through)}${manualExport(`an-${title.toLowerCase().replace(/\W+/g, "-")}`, title, exportHead, shown, exportRow(expected))}`);
           };
-          psPanel = `${rankPanel("Top performers", topP, "pdTop", result => result.top, "Individual target = branch target ÷ active PSs in the branch.")}
+          psPanel = `${rankPanel("Top performers", topP, "pdTop", result => result.top, "Individual target = branch target ÷ active PSs in the branch, rounded up to the next ₱50,000 increment.")}
             ${rankPanel("Needs attention", attnP, "pdAttn", result => result.bottom, "Lowest target achievement.")}`;
         }
 
@@ -3721,8 +3728,8 @@
         const totalYtdTarget = rows.reduce((total, row) => total + row.ytdTarget, 0);
         const periodTargetLabel = ui.period === "year" ? "Year-to-date target" : "Monthly target";
         const isPs = isSalesStaff(currentProfile.role);
-        const charts = isPs ? psTargetCharts(label) : [progressChart(totalSales, totalTarget, label)];
-        if (isPs) charts.push(brandProgressChart(label));
+        const charts = currentProfile.role === "ae" ? [] : isPs ? psTargetCharts(label) : [progressChart(totalSales, totalTarget, label)];
+        if (currentProfile.role === "ps") charts.push(brandProgressChart(label));
         if (rows.length > 1) {
           charts.push(pieChart("Sales by branch", label, rows.map(row => ({ label: row.branch.name, value: row.actual })), { tableKey: "branches" }));
         }
@@ -6757,7 +6764,7 @@
     <dt>{name}</dt><dd>The Product Specialist's first name. Example: <em>Maria</em></dd>
     <dt>{sold}</dt><dd>Their own sales so far this month (before today). Example: <em>₱1,250,000.00</em></dd>
     <dt>{expected}</dt><dd>How much they should have sold by now to stay on pace (their share × the share of selling days passed). Example: <em>₱1,800,000.00</em></dd>
-    <dt>{share}</dt><dd>Their individual monthly target: the branch target ÷ number of PS in the branch. Example: <em>₱4,000,000.00</em></dd>
+    <dt>{share}</dt><dd>Their individual monthly target: the branch target ÷ number of PS in the branch, rounded up to the next ₱50,000 increment.</dd>
   </dl>
   <p class="an-note">Each placeholder is replaced with that person's own figures when the alert is sent, so every PS sees their own name and numbers.</p>`;
 
@@ -9898,7 +9905,7 @@
   }
 
   function showPacePopup() {
-    if (!isSalesStaff(currentProfile?.role) || pacePopupShown || localStorage.getItem(pushOptOutKey())) return;
+    if (currentProfile?.role !== "ps" || pacePopupShown || localStorage.getItem(pushOptOutKey())) return;
     const { actual, target } = personalTargetProgress("price");
     if (!(target > 0)) return;
     pacePopupShown = true;

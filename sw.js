@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "branchline-shell-v202-web-2026120106";
+const CACHE_NAME = "branchline-shell-v202-web-2026120107";
 const APP_SHELL_URLS = [
   "./",
   "./index.html",
@@ -10,8 +10,8 @@ const APP_SHELL_URLS = [
   "./apps/?legacy=1",
   "./apps/persistent/",
   "./apps/persistent/index.html",
-  "./apps/persistent/shell.css?v=2026120106",
-  "./apps/persistent/shell.js?v=2026120106",
+  "./apps/persistent/shell.css?v=2026120107",
+  "./apps/persistent/shell.js?v=2026120107",
   "./styles.css",
   "./styles.css?v=r6-sales-ui-2026112416",
   "./apps/branchline-ui-stage.css",
@@ -56,6 +56,7 @@ const APP_SHELL_URLS = [
   "./auth-app.js?v=certificate-label-20261121",
   "./auth-app.js?v=ps-assist-review-20261121",
   "./auth-app.js?v=ae-2026113002",
+  "./auth-app.js?v=ps-targets-2026120101",
   "./ps-certificates.mjs?v=certificate-label-20261121",
   "./certificate-periods.mjs?v=certificate-label-20261121",
   "./table-ui.js",
@@ -82,8 +83,8 @@ const APP_SHELL_URLS = [
   "./sales-history.js",
   "./daily-history.js",
   "./supabase-config.js",
-  "./updates/check.js?v=2026120106",
-  "./updates/check.css?v=2026120106",
+  "./updates/check.js?v=2026120107",
+  "./updates/check.css?v=2026120107",
   "./widgets/floating-widgets.css?v=2026112504",
   "./widgets/help-panel.css?v=2026112504",
   "./widgets/floating-widgets.js?v=2026112504",
