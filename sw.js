@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "branchline-shell-v202-web-2026120111";
+const CACHE_NAME = "branchline-shell-v202-web-2026120112";
 const APP_SHELL_URLS = [
   "./",
   "./index.html",
@@ -10,10 +10,10 @@ const APP_SHELL_URLS = [
   "./apps/?legacy=1",
   "./apps/persistent/",
   "./apps/persistent/index.html",
-  "./apps/persistent/shell.css?v=2026120111",
-  "./apps/persistent/shell.js?v=2026120111",
+  "./apps/persistent/shell.css?v=2026120112",
+  "./apps/persistent/shell.js?v=2026120112",
   "./styles.css",
-  "./styles.css?v=r6-sales-ui-2026120111",
+  "./styles.css?v=r6-sales-ui-2026120112",
   "./apps/branchline-ui-stage.css",
   "./apps/dashboard-account.js?v=2026113001",
   "./apps/branchline-outlined-drawer.css",
@@ -37,7 +37,7 @@ const APP_SHELL_URLS = [
   "./styles.css?v=apps-hub-20261119",
   "./styles.css?v=ps-assist-link-20261121",
   "./auth-app.js",
-  "./auth-app.js?v=progressive-2026120111",
+  "./auth-app.js?v=progressive-2026120112",
   "./ps-certificates.mjs",
   "./management-reports.mjs",
   "./management-charts.mjs",
@@ -49,6 +49,10 @@ const APP_SHELL_URLS = [
   "./branchline-app-rail.js?v=account-2026113003",
   "./branchline-app-rail.css?v=account-2026113003",
   "./icons/r6/Approved.megapost.svg",
+  "./icons/r6/Header.ptg.svg",
+  "./icons/r6/Header.sales.svg",
+  "./icons/r6/Header.megaframe.svg",
+  "./icons/r6/Header.megaflyer.svg",
   "./branchline-applications.js?v=megaframe-pages-20261121",
   "./branchline-applications.js?v=unified-four-apps-20261122",
   "./auth-app.js?v=apps-hub-20261119",
@@ -83,8 +87,8 @@ const APP_SHELL_URLS = [
   "./sales-history.js",
   "./daily-history.js",
   "./supabase-config.js",
-  "./updates/check.js?v=2026120111",
-  "./updates/check.css?v=2026120111",
+  "./updates/check.js?v=2026120112",
+  "./updates/check.css?v=2026120112",
   "./widgets/floating-widgets.css?v=2026112504",
   "./widgets/help-panel.css?v=2026112504",
   "./widgets/floating-widgets.js?v=2026112504",
