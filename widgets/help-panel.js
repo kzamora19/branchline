@@ -35,6 +35,25 @@ function create(options){
   const q=search.value.trim(),filter=select.value;
   const items=mode==="assistant"&&q?data.answer(q,app,filter):data.searchEntries(mode==="guide"?q:"",filter);
   results.replaceChildren();suggestions.replaceChildren();
+  if(mode==="assistant"&&!q&&typeof options.managementActions==="function"){
+   const actions=options.managementActions();
+   if(actions.length){
+    const group=doc.createElement("section"),heading=doc.createElement("strong"),note=doc.createElement("p");
+    group.setAttribute("aria-label","Management questions");heading.textContent="Management intelligence";
+    note.textContent="Answers open inside authorized Sales Tracker, using its current reporting scope. No sales records are copied into this panel.";
+    group.append(heading,note);
+    for(const action of actions){
+     const b=doc.createElement("button");b.type="button";b.textContent=action.label;
+     b.addEventListener("click",async()=>{
+      b.disabled=true;note.textContent="Opening the selected analysis…";
+      try{const message=await action.run();if(!panel.hidden&&mode==="assistant")note.textContent=message;}
+      catch{if(!panel.hidden&&mode==="assistant")note.textContent="Analysis unavailable. Open Sales Tracker and use an authorized management account.";}
+      finally{b.disabled=false;}
+     });group.append(b);
+    }
+    suggestions.append(group);
+   }
+  }
   if(mode==="assistant"&&!q){for(const item of data.searchEntries("",app).slice(0,4)){const suggestion=doc.createElement("button");suggestion.type="button";suggestion.textContent=item.title;suggestion.addEventListener("click",()=>{search.value=item.title;select.value=item.app;render();});suggestions.append(suggestion);}}
   summary.textContent=items.length?(mode==="assistant"?"Suggested guidance: ":"")+items.length+" topic"+(items.length===1?"":"s"): "No matching guide. Try a different term or contact your authorized administrator.";
   for(const item of items){
