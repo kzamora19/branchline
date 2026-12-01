@@ -10,7 +10,7 @@
   // Only return to established app entry routes, never replay a signed Studio
   // ticket or use a destination supplied by a remote manifest.
   function restartPath(path){
-    if(path==="/branchline/apps/"||path==="/branchline/apps/index.html")return "/branchline/apps/";
+    if(path==="/branchline/apps/"||path==="/branchline/apps/index.html"||path==="/branchline/apps/persistent/"||path==="/branchline/apps/persistent/index.html")return "/branchline/apps/";
     if(path==="/branchline/"||path==="/branchline/index.html")return "/branchline/";
     return null;
   }
@@ -110,7 +110,7 @@
         box.classList.add("bl-release-floating");box.classList.remove("bl-bell-fallback");return;
       }
       restoreArtwork();
-      const selectors=["#connected-shell.bl-web-r6:not([hidden]) > .bl-app-rail","#demo-app.bl-web-r6:not([hidden]) > .bl-app-rail","body.bl-web-r6.bl-launcher-rail > .bl-app-rail","#connected-shell:not([hidden]) .connected-topbar","#demo-app:not([hidden]) .topbar","body.bl-launcher-rail header .brand"];
+      const selectors=["#workspace-header","#connected-shell.bl-web-r6:not([hidden]) > .bl-app-rail","#demo-app.bl-web-r6:not([hidden]) > .bl-app-rail","body.bl-web-r6.bl-launcher-rail > .bl-app-rail","#connected-shell:not([hidden]) .connected-topbar","#demo-app:not([hidden]) .topbar","body.bl-launcher-rail header .brand"];
       const header=selectors.map(s=>doc.querySelector(s)).find(e=>e&&e.getClientRects().length);
       if(header){if(box.parentElement!==header){const account=header.querySelector(".bl-r6-account");if(account)header.insertBefore(box,account);else header.append(box);}box.classList.remove("bl-bell-fallback");}
       else{if(box.parentElement!==doc.body)doc.body.append(box);box.classList.add("bl-bell-fallback");}
