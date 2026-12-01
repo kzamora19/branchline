@@ -234,7 +234,7 @@
   const managementKeys=new Set(["target-pace","projection","ps-coaching","replenishment","promotion-products","expiring-promotions","barangays","transfers","data-quality"]);
   if(labLocal)document.addEventListener("branchline-r6-management-navigation",event=>{
     const request=event.detail;
-    if(!request||!managementKeys.has(request.key)||typeof request.respond!=="function")return;
+    if(!request||!managementKeys.has(request.key)||typeof request.respond!=="function"||typeof request.isActive!=="function"||!request.isActive())return;
     const targetKey=request.key;
     if(current==="sales"&&activeDocument()?.querySelector('[role="dialog"][aria-modal="true"]')){
       request.respond("Close or save the open Sales Tracker dialog before reviewing management questions.");return;
@@ -244,6 +244,7 @@
     // answer only if its existing management-only dashboard is already rendered.
     let attempts=0;
     function reveal(){
+      if(!request.isActive())return;
       if(current!=="sales"){request.respond("Navigation cancelled because another application was selected.");return;}
       const doc=activeDocument();
       if(doc?.querySelector('[role="dialog"][aria-modal="true"]')){request.respond("Close or save the open Sales Tracker dialog first.");return;}
