@@ -29,6 +29,12 @@ try{
  // and navigation markup. No production credentials or private editor access.
  await page.goto(origin+"/apps/persistent/");
  const header=await page.locator("#workspace-header").elementHandle();
+ const cards=page.locator("#workspace-choices .dashboard-card");
+ assert.equal(await cards.count(),6,"Dashboard exposes six approved destinations");
+ assert.equal(await page.locator("#workspace-choices [data-app=desk] img").getAttribute("src"),"../../icons/r6/Approved.data-desk.png");
+ assert.equal(await page.locator(".dashboard-panel").count(),3);
+ assert.equal(await page.locator("#workspace-welcome").evaluate(el=>el.scrollHeight<=el.clientHeight+1),true,"Desktop dashboard fits without scrolling");
+ const headerHeight=await page.locator("#workspace-header").evaluate(el=>el.getBoundingClientRect().height);
  const select=async id=>{
    if(id==="desk"){await page.locator("#workspace-account summary").click();await page.locator("#workspace-desk").click();}
    else await page.locator("#workspace-apps [data-app="+id+"]").click();
@@ -49,7 +55,11 @@ try{
    assert.equal(counts.get(app.id),1,"No reload for "+app.id);
    assert.equal(await page.locator("#workspace-content iframe:visible").count(),1);
  }
- await select("megapost");
+ await page.locator("#workspace-home").click();
+ assert.equal(await page.locator("#workspace-recent button").count(),6,"Continue Working lists retained sessions");
+ await page.locator("#workspace-recent [data-app=megapost]").click();
+ assert.equal(await page.frameLocator("iframe[data-app=megapost]").getByLabel("Unsaved draft").inputValue(),"Retained megapost");
+ assert.equal(await page.locator("#workspace-header").evaluate(el=>el.getBoundingClientRect().height),headerHeight,"Header height remains stable");
  await page.locator("#workspace-menu").click();
  assert.equal(await page.frameLocator("iframe[data-app=megapost]").locator("body").getAttribute("data-menu"),"opened");
  await page.locator("#workspace-notifications").click();
@@ -76,6 +86,11 @@ try{
  await select("sales");
  assert.equal(await page.frameLocator("iframe[data-app=sales]").getByLabel("Unsaved draft").inputValue(),"Retained sales");
  assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
+ await page.setViewportSize({width:1440,height:900});
+ await page.locator("#workspace-home").click();
+ await page.setViewportSize({width:390,height:844});
+ assert.ok(await page.locator("#workspace-welcome").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Mobile dashboard does not overflow horizontally");
+ assert.equal(await page.locator("#workspace-recent button").count(),1,"Revoked sessions no longer appear in Continue Working");
  assert.deepEqual(errors,[]);
  console.log("Six application fixtures: persistent header, retained drafts, no extra loads, active controls, sign-out clearing and long mobile identity verified.");
 }finally{await browser.close();}
