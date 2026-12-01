@@ -81,5 +81,5 @@ test("persistent workspace entry and rollback retain the original installation a
  assert.ok(shell.includes('href="../?legacy=1"'));
  assert.ok(shell.includes('href="../../manifest.webmanifest"'));
  assert.ok(shell.includes('data-sequence="'+release.sequence+'"'));
- for(const p of ["./apps/persistent/","./apps/persistent/index.html","./apps/persistent/shell.css?v="+release.sequence,"./apps/persistent/shell.js?v="+release.sequence])assert.ok(sw.includes(JSON.stringify(p)),p);
+ for(const p of ["./apps/?legacy=1","./apps/persistent/","./apps/persistent/index.html","./apps/persistent/shell.css?v="+release.sequence,"./apps/persistent/shell.js?v="+release.sequence])assert.ok(sw.includes(JSON.stringify(p)),p);
 });
