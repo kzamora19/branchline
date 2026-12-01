@@ -38,6 +38,7 @@ try {
   await sales.locator('[data-live-page="overview"].active,[data-live-page="inventory"].active').waitFor({state:"visible",timeout:25000});
   const rail=sales.locator("#connected-shell > .bl-app-rail");
   assert.equal(await rail.evaluate(el=>getComputedStyle(el).display),"none","No duplicate header in actual Sales Tracker");
+  assert.equal(await sales.locator("#connected-menu").isVisible(),false,"Desktop uses the Branchline icon for the sidebar");
   const salesName=await sales.locator("#connected-user-name").textContent();
   assert.ok(salesName?.trim());
   await page.waitForFunction(n=>document.querySelector("#account-name").textContent===n,salesName.trim());
