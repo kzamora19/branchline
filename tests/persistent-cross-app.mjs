@@ -146,4 +146,9 @@ try {
  assert.equal(await page.locator("#account-controls").isDisabled(),true);
  assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
  console.log("PASS: actual MegaPost, PTG and protected Studio launchers in retained shell; synthetic projects retained, opaque sandbox unchanged, server denial not bypassed.");
+ await page.goto(origin+"/branchline/apps/?legacy=1");
+ await page.locator("nav.cards[aria-label=\"Branchline applications\"]").waitFor({state:"visible"});
+ assert.equal(new URL(page.url()).search,"?legacy=1");
+ assert.equal(await page.locator("#workspace-header").count(),0);
+ console.log("PASS: existing start URL loads persistent shell; explicit legacy fallback remains available.");
 }finally{await browser.close();}
