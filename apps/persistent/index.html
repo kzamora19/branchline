@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-r6-local-lab>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -15,7 +15,7 @@
 <link rel="stylesheet" href="/branchline/widgets/help-panel.css?v=2026112504">
 <script defer src="/branchline/widgets/floating-widgets.js?v=2026112504"></script>
 <script defer src="/branchline/widgets/guide-content.js?v=2026112504"></script>
-<script defer src="/branchline/widgets/help-panel.js?v=2026112504"></script>
+<script defer src="/branchline/widgets/help-panel.js?v=20261201-r6assistant"></script>
 <script defer src="/branchline/widgets/widget-shell.js?v=2026112504"></script>
 <script defer src="/branchline/widgets/widget-bootstrap.js?v=2026120102" data-enable-widgets></script>
 </head>
@@ -52,7 +52,8 @@
   <p>Authentication, database services, shared assets, data freshness, failed business operations, pending synchronization and backup integrity require separately authorized checks.</p>
   <p><button type="button" id="workspace-health-refresh">Refresh observations</button> <button type="button" id="workspace-health-close">Close</button></p>
 </dialog>
-<script src="./shell.js?v=20261201-r6health" defer></script>
+<script src="./shell.js?v=20261201-r6assistant" defer></script>
+<script src="./r6-local-widgets.js?v=20261201" defer data-r6-local-widgets></script>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("../../sw.js").catch(()=>{});</script>
 </body>
 </html>
