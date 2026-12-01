@@ -14,9 +14,15 @@ const assert = require("node:assert/strict");
     assert.equal(await page.locator("#demo-role").inputValue(),"admin");
     assert.equal(await page.locator("#login-form").isVisible(),false);
     await panel.waitFor({timeout:30000});
-    for(const label of ["Recorded net sales","PS coaching indicators","Management report downloads","Period comparisons & source coverage","Inventory review"]){
+    for(const label of ["Recorded net sales","PS coaching indicators","Management report downloads","Period comparisons & source coverage","Inventory review","Inventory Health Analysis","Projected target achievement","Net profit margin"]){
       assert.ok(await panel.getByText(label,{exact:false}).first().count(),label+" absent");
     }
+    const health=panel.getByRole("region",{name:"Inventory Health Analysis"});
+    await health.waitFor();
+    const group=health.locator("details").first();
+    await group.locator("summary").click();
+    assert.equal(await group.getAttribute("open"),"");
+    assert.equal(await group.locator("table").isVisible(),true);
     await page.locator("#demo-role").selectOption("ps");
     await panel.waitFor({state:"detached",timeout:30000});
     assert.deepEqual(errors,[]);
