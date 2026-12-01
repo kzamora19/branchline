@@ -54,6 +54,10 @@ try{
    assert.equal(await frame.getByLabel("Unsaved draft").inputValue(),"Retained "+app.id);
    assert.equal(counts.get(app.id),1,"No reload for "+app.id);
    assert.equal(await page.locator("#workspace-content iframe:visible").count(),1);
+   for(const other of apps){
+     const inactive=await page.frameLocator("iframe[data-app="+other.id+"]").locator("html").evaluate(el=>el.classList.contains("bl-workspace-inactive"));
+     assert.equal(inactive,other.id!==app.id,"Foreground marker matches active application");
+   }
  }
  await page.locator("#workspace-home").click();
  assert.equal(await page.locator("#workspace-recent button").count(),6,"Continue Working lists retained sessions");
@@ -72,6 +76,10 @@ try{
  await page.setViewportSize({width:390,height:844});
  assert.equal(await header.evaluate(el=>el===document.querySelector("#workspace-header")),true);
  assert.ok(await page.locator("#workspace-header").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Mobile header must not overflow horizontally");
+ await page.frameLocator("iframe[data-app=sales]").locator(".bl-r6-account strong").evaluate(el=>el.textContent="Updated identity");
+ await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Updated identity",undefined,{timeout:1000});
+ await page.frameLocator("iframe[data-app=sales]").locator(".bl-r6-account strong").evaluate((el,name)=>el.textContent=name,apps[0].name);
+ await page.waitForFunction(name=>document.querySelector("#account-name").textContent===name,apps[0].name,{timeout:1000});
  const full=await page.locator("#account-name").textContent();
  assert.equal(full,apps[0].name);
  assert.equal(await page.locator("#account-role").textContent(),apps[0].role);
