@@ -1,0 +1,25 @@
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+(async()=>{
+  const browser=await chromium.launch({headless:true});
+  try{
+    const context=await browser.newContext({serviceWorkers:"block",viewport:{width:1440,height:900}});
+    await context.route("**/*",r=>new URL(r.request().url()).origin==="http://127.0.0.1:4173"?r.continue():r.abort());
+    const page=await context.newPage(), errors=[];
+    page.on("pageerror",e=>errors.push(e.message));
+    page.on("dialog",async d=>{errors.push(d.message());await d.dismiss();});
+    await page.goto("http://127.0.0.1:4173/branchline/",{waitUntil:"domcontentloaded"});
+    await page.locator("#enter-demo").click();
+    await page.locator("#demo-role").waitFor({timeout:30000});
+    const panel=page.getByRole("region",{name:"Executive Management Dashboard"});
+    await page.locator("#demo-role").selectOption("admin");
+    await panel.waitFor({timeout:30000});
+    for(const label of ["Recorded net sales","PS coaching indicators","Management report downloads","Period comparisons & source coverage","Inventory review"]){
+      assert.ok(await panel.getByText(label,{exact:false}).first().count(),label+" absent");
+    }
+    await page.locator("#demo-role").selectOption("ps");
+    await panel.waitFor({state:"detached",timeout:30000});
+    assert.deepEqual(errors,[]);
+    console.log("PASS: local fictional-data executive dashboard appears for administrator and is not exposed to PS.");
+  }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
