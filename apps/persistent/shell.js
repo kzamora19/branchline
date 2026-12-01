@@ -228,6 +228,36 @@
     sync();
     if(id&&frames.get(id)?.dataset.ready==="true")observed(id,{switchMs:performance.now()-switchStarted});
   }
+  // Lab-only navigation bridge. It passes fixed question identifiers, never sales
+  // records, session credentials, private content, arbitrary URLs or selectors.
+  const labLocal=location.protocol==="http:"&&["127.0.0.1","localhost"].includes(location.hostname)&&/^\/branchline\/apps\/persistent(?:\/index\.html)?\/?$/.test(location.pathname)&&document.documentElement.hasAttribute("data-r6-local-lab");
+  const managementKeys=new Set(["target-pace","projection","ps-coaching","replenishment","promotion-products","expiring-promotions","barangays","transfers","data-quality"]);
+  if(labLocal)document.addEventListener("branchline-r6-management-navigation",event=>{
+    const request=event.detail;
+    if(!request||!managementKeys.has(request.key)||typeof request.respond!=="function")return;
+    const targetKey=request.key;
+    if(current==="sales"&&activeDocument()?.querySelector('[role="dialog"][aria-modal="true"]')){
+      request.respond("Close or save the open Sales Tracker dialog before reviewing management questions.");return;
+    }
+    open("sales");
+    // Do not change an internal page or reload a mounted application. Open the
+    // answer only if its existing management-only dashboard is already rendered.
+    let attempts=0;
+    function reveal(){
+      if(current!=="sales"){request.respond("Navigation cancelled because another application was selected.");return;}
+      const doc=activeDocument();
+      if(doc?.querySelector('[role="dialog"][aria-modal="true"]')){request.respond("Close or save the open Sales Tracker dialog first.");return;}
+      const region=doc?.querySelector('[aria-label="Management review assistant"]');
+      const question=region?.querySelector('[data-r6-management-question="'+targetKey+'"]');
+      if(question&&question.getClientRects().length&&!question.closest("[hidden]")){
+        question.open=true;question.scrollIntoView({block:"center"});question.querySelector("summary")?.focus();
+        request.respond("Opened the evidence-based answer inside Sales Tracker.");return;
+      }
+      if(++attempts<30){setTimeout(reveal,150);return;}
+      request.respond("Open Overview in Sales Tracker with an authorized management role, then select the question again. No management answer was exposed.");
+    }
+    reveal();
+  });
   function choice(app,compact){
     const button=document.createElement("button");button.type="button";button.dataset.app=app.id;button.title=app.name;button.setAttribute("aria-label","Open "+app.name);
     const img=document.createElement("img");img.src=artwork+app.icon+(app.id==="megapost"?"?v=2026120115":"");img.alt="";if(compact){const tile=document.createElement("span");tile.className="workspace-icon-tile";tile.append(img);button.append(tile);}else button.append(img);
