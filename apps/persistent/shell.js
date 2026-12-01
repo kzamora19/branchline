@@ -69,7 +69,7 @@
     // Only existing application switch links, never customer/project links or auth actions.
     doc.addEventListener("click",event=>{
       if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
-      const link=event.target.closest?.(".bl-rail-link,.bl-drawer-link,.ptg-official-app-choice,.bl-protected-app-link,.bl-protected-app-list-link,.ptg-universal-drawer-link,.mp-header-apps a,.bl-r6-branchline-wordart,.mp-brand-home,.mp-wordmark");
+      const link=event.target.closest?.(".bl-rail-link,.bl-drawer-link,.ptg-official-app-choice,.bl-protected-app-link,.bl-protected-app-list-link,.ptg-universal-drawer-link,.ptg-r6-branchline-wordart,.bl-startup-header a,.mp-header-apps a,.bl-r6-branchline-wordart,.mp-brand-home,.mp-wordmark");
       if(!link||!link.href)return;
       const target=new URL(link.href,location.origin);
       if(target.origin!==location.origin||target.hash||target.username||target.password)return;
@@ -89,9 +89,10 @@
     return null;
   }
   function menuAction(doc){return doc?.querySelector(".mp-sidebar button[aria-label=\"Toggle sidebar\"],.bl-web-r6 .bl-rail-brand,.ptg-web-r6 .ptg-official-brand-logo,.bl-protected-brand,#connected-menu,#mobile-menu");}
+  function parentBell(){return document.querySelector("#bl-release-check>.bl-update-bell");}
   function sync(){
     const doc=activeDocument();
-    if(!doc){setText(accountName,current?"Account":"Branchline Workspace");setText(accountRole,current?"Sign in within the application":"Select an application");notifications.classList.remove("has-notices");notifications.disabled=true;accountControls.disabled=true;recover.hidden=true;menu.disabled=!current;return;}
+    if(!doc){setText(accountName,current?"Account":"Branchline Workspace");setText(accountRole,current?"Sign in within the application":"Select an application");const bell=parentBell();notifications.classList.toggle("has-notices",!!bell&&(bell.classList.contains("has-notices")||bell.classList.contains("has-update")));notifications.disabled=!bell;accountControls.disabled=true;recover.hidden=true;menu.disabled=!current;return;}
     const selectors=[".bl-r6-account summary",".ptg-r6-account summary","#workspace-account:not([hidden]) summary",".mp-account summary"];
     let identity=selectors.map(s=>doc.querySelector(s)).find(el=>el&&!el.closest("[hidden]")&&el.querySelector("strong")?.textContent.trim());
     let name=identity?.querySelector("strong")?.textContent.trim()||"";
@@ -106,7 +107,7 @@
     // Recovery is offered only when a known app has no verified identity.
     // Never silently reload an existing authorized editor or copy a session.
     recover.hidden=!!name||!["megaframe","flyer","megapost","desk"].includes(current);
-    const bell=doc.querySelector("#bl-release-check>.bl-update-bell");
+    const bell=doc.querySelector("#bl-release-check>.bl-update-bell")||parentBell();
     notifications.classList.toggle("has-notices",!!bell&&(bell.classList.contains("has-notices")||bell.classList.contains("has-update")));
     notifications.disabled=!bell;
     const action=accountAction(doc);accountControls.disabled=!action||!!action.button?.disabled;
@@ -130,6 +131,7 @@
     if(id!==null&&!apps.some(a=>a.id===id))return;
     if(id===current&&id!==null){account.open=false;sync();return;}
     account.open=false;setText(accountStatus,"");
+    window.BranchlineReleaseUpdates?.close?.();
     current=id;
     if(id&&!frames.has(id)){
       const app=apps.find(a=>a.id===id);
@@ -175,11 +177,12 @@
     // credentials are accessed and no account state is synthesized in the shell.
     action.button?.click();sync();
   });
-  notifications.addEventListener("click",()=>{
+  notifications.addEventListener("click",event=>{
+    event.stopPropagation();
     const doc=activeDocument(),bell=doc?.querySelector("#bl-release-check>.bl-update-bell");
-    if(!bell)return;
-    doc.documentElement.classList.add("bl-parent-bell");
-    bell.click();sync();
+    if(bell){window.BranchlineReleaseUpdates?.close?.();doc.documentElement.classList.add("bl-parent-bell");bell.click();}
+    else parentBell()?.click();
+    sync();
   });
   // Only update the text and badge, never recreate the header or active frame.
   window.setInterval(sync,350);
