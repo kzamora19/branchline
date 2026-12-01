@@ -239,3 +239,23 @@ test("R6 drilldown retains scope and dates through all eight levels with signed 
  assert.equal(A.executiveDrilldown({...args,path:["company","other"]}).rows.length,0);
  assert.equal(A.executiveDrilldown({...args,path:["company","d","s","TV","LED","Demo","wrong"]}).rows.length,0);
 });
+
+test("R6 data quality review keeps transaction flags scoped, deduplicates line issues, and omits private fields",()=>{
+ const sales=[
+  {id:"a",branch_id:"s",sold_on:"2026-11-01",invoice_number:"Inv-1",ps_id:"ps",city:"City",barangay:"",customer_name:"Private"},
+  {id:"b",branch_id:"s",sold_on:"2026-11-01",invoice_number:" inv-1 ",ps_id:null,city:"City",barangay:"Area"},
+  {id:"r",branch_id:"s",sold_on:"2026-11-01",invoice_number:"RET-1"},
+  {id:"x",branch_id:"x",sold_on:"2026-11-01",invoice_number:"INV-1"},
+  {id:"old",branch_id:"s",sold_on:"2026-10-01",invoice_number:"INV-1"}
+ ];
+ const line={saleId:"a",branchId:"s",date:"2026-11-01",category:"",subCategory:"TV",amount:NaN,quantity:1};
+ const args={sales,facts:[line,line,{...line,saleId:"x",branchId:"x"},{...line,saleId:"r",summary:true}],branchIds:["s"],targetBranchIds:[],from:"2026-11-01",to:"2026-11-30"};
+ const rows=A.executiveQualityRecords(args);
+ assert.equal(rows.length,7);
+ assert.equal(rows.filter(r=>r.kind==="Possible duplicate invoice").length,2);
+ assert.equal(rows.filter(r=>r.kind==="Invalid line amount").length,1);
+ assert.equal(rows.filter(r=>r.kind==="Missing product classification").length,1);
+ assert.equal(rows.filter(r=>r.kind==="Missing monthly target").length,1);
+ assert.ok(rows.every(r=>r.branchId==="s"&&!Object.hasOwn(r,"customer_name")));
+ assert.ok(!rows.some(r=>["x","old","r"].includes(r.saleId)));
+});
