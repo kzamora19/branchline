@@ -870,46 +870,58 @@
 
   // R6 reporting: recorded amounts are not evidence of complete periods.
   // Evidence is tracked per authorized branch and calendar date; no missing day is silently zero-filled.
-  function executiveCoverage({ facts = [], branchIds = [], from, to, rulesByBranch = {} }) {
-    const ids = new Set(branchIds), present = new Set(), summary = new Set(), detailed = new Set();
-    let invalid = 0, amount = 0;
+  function executiveCoverageIndex(facts = []) {
+    const index = new Map();
     for (const row of facts) {
-      if (!ids.has(row.branchId) || row.date < from || row.date > to) continue;
-      if (!Number.isFinite(row.amount)) { invalid++; continue; }
-      const key = JSON.stringify([row.branchId,row.date]);
-      present.add(key); (row.summary ? summary : detailed).add(key); amount += row.amount;
+      if (!row.branchId || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) continue;
+      const dates = index.get(row.branchId) || new Map();
+      const v = dates.get(row.date) || { amount:0,valid:0,invalid:0,summary:false,detail:false };
+      if (Number.isFinite(row.amount)) { v.amount += row.amount; v.valid++; if(row.summary)v.summary=true;else v.detail=true; }
+      else v.invalid++;
+      dates.set(row.date,v);index.set(row.branchId,dates);
     }
-    let expected = 0, observed = 0;
+    return index;
+  }
+
+  function executiveCoverage({ facts = [], index = null, branchIds = [], from, to, rulesByBranch = {} }) {
+    const ids = new Set(branchIds), source = index || executiveCoverageIndex(facts);
+    let invalid=0,amount=0,present=0,summaryDays=0,detailDays=0,expected=0,observed=0;
     if (from <= to) for (const id of ids) {
       const rules = rulesByBranch[id] || makeRules("all", []);
+      const dates = source.get(id);
       for (let day = from; day <= to; day = addDays(day,1)) {
-        if (countSellingDays(day,day,rules) <= 0) continue;
-        expected++;
-        if (present.has(JSON.stringify([id,day]))) observed++;
+        const v=dates?.get(day), selling=countSellingDays(day,day,rules)>0;
+        if(selling){expected++;if(v?.valid)observed++;}
+        if(!v)continue;
+        invalid+=v.invalid;
+        if(v.valid){present++;amount+=v.amount;summaryDays+=Number(v.summary);detailDays+=Number(v.detail);}
       }
     }
     const complete = expected > 0 && observed === expected && invalid === 0;
-    return { amount: present.size && invalid===0 ? amount : null, observed, expected, summaryDays:summary.size,
-      detailDays:detailed.size, invalid, complete, status: invalid ? "invalid" : !present.size ? "unavailable" : complete ? "recorded" : "partial" };
+    return { amount: present && invalid===0 ? amount : null, observed, expected, summaryDays,
+      detailDays, invalid, complete, status: invalid ? "invalid" : !present ? "unavailable" : complete ? "recorded" : "partial" };
   }
 
-  function executivePeriodComparisons({ through, facts = [], branchIds = [], rulesByBranch = {} }) {
+  function executivePeriodComparisons({ through, facts = [], index = null, branchIds = [], rulesByBranch = {} }) {
+    const source=index||executiveCoverageIndex(facts);
     const m = through.slice(0,7), y = Number(through.slice(0,4)), q = Math.floor((Number(m.slice(5))-1)/3);
     const quarterStart = `${y}-${pad(q*3+1)}-01`;
     const priorQuarterMonth = shiftMonth(m,-3);
     const priorQuarterEnd = `${priorQuarterMonth}-${pad(Math.min(Number(through.slice(8)),daysInMonth(priorQuarterMonth)))}`;
     const prevYearEnd = sameDayPriorYear(through);
     const ranges = [
-      ["Day",through,through,addDays(through,-7),addDays(through,-7),"same weekday last week"],
+      ["Day vs yesterday",through,through,addDays(through,-1),addDays(through,-1),"previous day"],
+      ["Day vs last week",through,through,addDays(through,-7),addDays(through,-7),"same weekday last week"],
       ["Week to date",weekStart(through),through,addDays(weekStart(through),-7),addDays(through,-7),"same elapsed week"],
       ["Month to date",monthStart(m),through,monthStart(shiftMonth(m,-1)),sameDayPriorMonth(through),"same elapsed month"],
+      ["Month to date YoY",monthStart(m),through,monthStart(prevYearEnd.slice(0,7)),prevYearEnd,"same elapsed month last year"],
       ["Quarter to date",quarterStart,through,monthStart(shiftMonth(quarterStart.slice(0,7),-3)),priorQuarterEnd,"same elapsed quarter"],
       ["Year to date",`${y}-01-01`,through,`${y-1}-01-01`,prevYearEnd,"same elapsed year"],
       ["Rolling 12 months",monthStart(shiftMonth(m,-11)),through,monthStart(shiftMonth(m,-23)),prevYearEnd,"preceding matching 12 months"]
     ];
     return ranges.map(([name,from,to,priorFrom,priorTo,comparison])=>{
-      const current=executiveCoverage({facts,branchIds,rulesByBranch,from,to});
-      const prior=executiveCoverage({facts,branchIds,rulesByBranch,from:priorFrom,to:priorTo});
+      const current=executiveCoverage({index:source,branchIds,rulesByBranch,from,to});
+      const prior=executiveCoverage({index:source,branchIds,rulesByBranch,from:priorFrom,to:priorTo});
       return {name,from,to,priorFrom,priorTo,comparison,current,prior,
         growth:current.complete && prior.complete && current.amount!==null && prior.amount!==null ? growth(current.amount,prior.amount) : null};
     });
@@ -941,7 +953,9 @@
       const city=String(sale.city||"").trim(),barangay=String(sale.barangay||"").trim();
       if(city&&barangay){
         const key=JSON.stringify([city.toLocaleLowerCase(),barangay.toLocaleLowerCase()]);
-        const row=geography.get(key)||{city,barangay,amount:0,count:0};row.amount+=v.positive;row.count++;geography.set(key,row);
+        const row=geography.get(key)||{city,barangay,amount:0,count:0,customers:new Set()};
+        const customer=String(sale.customer_name||"").trim().toLocaleLowerCase();
+        row.amount+=v.positive;row.count++;if(customer)row.customers.add(customer);geography.set(key,row);
       }
       const method=sale.fulfillment_method==="delivery"?"Delivery":sale.fulfillment_method==="pickup"?"Pick up":"Not specified";
       inc(fulfillment,method,v.positive);
@@ -954,12 +968,12 @@
     return {gross,returned,net:gross-returned,purchases,returnInvoices,unknown,
       returnValueRatio:gross>0?returned/gross:null,feesTotal,feeMissing,
       staff:sorted(groups),fulfillment:sorted(fulfillment),
-      geography:[...geography.values()].filter(row=>row.count>=5).sort((a,b)=>b.amount-a.amount),
-      suppressedGeographyGroups:[...geography.values()].filter(row=>row.count<5).length};
+      geography:[...geography.values()].filter(row=>row.customers.size>=5).map(({customers,...row})=>row).sort((a,b)=>b.amount-a.amount),
+      suppressedGeographyGroups:[...geography.values()].filter(row=>row.customers.size<5).length};
   }
 
   const api = {
-    executiveMetrics, executiveDataQuality, executiveCoverage, executivePeriodComparisons, executiveOperations,
+    executiveMetrics, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
     salesLineAmount,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
     paymentMix, comparisonPaymentMode, buildInsights, UNSPECIFIED,
