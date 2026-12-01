@@ -208,3 +208,34 @@ test("R6 health does not classify partial history as zero demand",()=>{
   assert.equal(rows[0].historyComplete,false);
   assert.equal(A.executiveInventoryHealth(rows)[4].count,1);
 });
+
+test("R6 scorecard requires verified inputs and positive benchmarks, and rejects invalid weights",()=>{
+ const values={achievement:1.2,conversion:.4,average:1000,attachment:.3,consistency:.8,compliance:1};
+ const benchmarks={achievement:1,conversion:.5,average:1000,attachment:.5,consistency:1,compliance:1};
+ const verified=Object.fromEntries(Object.keys(values).map(k=>[k,true]));
+ const complete=A.executiveScorecard({values,benchmarks,verified});
+ assert.equal(complete.score,90);
+ assert.equal(A.executiveScorecard({values,benchmarks,verified:{...verified,compliance:false}}).score,null);
+ assert.equal(A.executiveScorecard({values,benchmarks:{...benchmarks,average:0},verified}).score,null);
+ assert.equal(A.executiveScorecard({values:{...values,conversion:null},benchmarks,verified}).score,null);
+ assert.throws(()=>A.executiveScorecard({weights:{...A.executiveScorecardWeights,achievement:41}}),/100%/);
+ assert.throws(()=>A.executiveScorecard({weights:{...A.executiveScorecardWeights,achievement:-1,conversion:61}}),/100%/);
+});
+test("R6 drilldown retains scope and dates through all eight levels with signed amounts",()=>{
+ const branches=[{id:"s",name:"Santiago",district_id:"d",districtName:"District A"},{id:"x",name:"Other",district_id:"other"}];
+ const base={branchId:"s",date:"2026-11-04",category:"TV",subCategory:"LED",brand:"Demo",product:"Model A",barcode:"0001",quantity:1,amount:100,saleId:"p",invoiceNumber:"I-1"};
+ const facts=[base,{...base,saleId:"r",invoiceNumber:"RET-1",quantity:-1,amount:-20},{...base,saleId:"excluded",branchId:"x",amount:900},{...base,saleId:"old",date:"2026-10-31",amount:700},{...base,summary:true,amount:5000},{...base,saleId:"bad",amount:NaN}];
+ const args={facts,branches,branchIds:["s"],from:"2026-11-01",to:"2026-11-30"};
+ const expected=["company","district","branch","category","subcategory","brand","product","transaction"];
+ const path=[];
+ for(const level of expected){
+   const r=A.executiveDrilldown({...args,path});
+   assert.equal(r.level,level);assert.equal(r.invalid,1);
+   assert.equal(r.rows.reduce((n,g)=>n+g.amount,0),80);
+   assert.equal(r.rows.length,level==="transaction"?2:1);
+   if(level!=="transaction")path.push(r.rows[0].key);
+   else assert.deepEqual(r.rows.map(g=>g.key),["p","r"]);
+ }
+ assert.equal(A.executiveDrilldown({...args,path:["company","other"]}).rows.length,0);
+ assert.equal(A.executiveDrilldown({...args,path:["company","d","s","TV","LED","Demo","wrong"]}).rows.length,0);
+});
