@@ -57,6 +57,7 @@
   let liveData = null;
   let activePage = "overview";
   let loadSequence = 0;
+  let workspaceDataPending = false;
   let resultsView = null;
   const ui = { period: "month", month: "", district: "", branch: "", date: "", search: "", rankBrand: "", rankCategory: "", rankSub: "",   anDim: "brand", anBasis: "all", brandSort: "sales", logBranch: "", logFrom: "", logTo: "", rankBranch: "", brandBranch: "", bpMix: "", bpYear: "", dsMonth: "", dsYear: "", dsBranch: "", pages: {}, sort: {}, columnFilters: {} };
   const productSelection = new Set();
@@ -229,6 +230,7 @@
     document.querySelector("[data-calendar-daily-notices]")?.remove();
     parkAccountControls();
     loadSequence += 1;
+    workspaceDataPending = false;
     currentSession = null;
     currentProfile = null;
     liveData = null;
@@ -507,6 +509,14 @@
     const isDemoLoad = Boolean(demoStore);
     const sequence = ++loadSequence;
     currentSession = session;
+    currentProfile = null;
+    liveData = null;
+    resultsView = null;
+    workspaceDataPending = true;
+    connectedNav.replaceChildren();
+    document.querySelector("#connected-user-name").textContent = "";
+    document.querySelector("#connected-user-role").textContent = "";
+    window.BranchlineReleaseUpdates?.clearAnnouncements?.();
     setWorkspaceMode("connected");
     const loading = workspaceLoader(sequence);
 
@@ -531,7 +541,15 @@
       currentProfile = { ...profile, full_name: titleCase(profile.full_name), assigned_brand: titleCase(profile.assigned_brand) };
       if (!isDemoLoad && resumeVerifiedOauthConsent()) return;
       restoreAccountFilters();
-      loading.update(10, "Loading your workspace...");
+      document.querySelector("#connected-user-name").textContent = connectedUserLabel();
+      document.querySelector("#connected-user-role").textContent = roleLabels[profile.role];
+      if (location.hash === "#inventory" && rolePageAllowed("inventory")) {
+        activePage = "inventory";
+        ui.invView = "transfers";
+      }
+      requestedSalesPage();
+      if (!rolePageAllowed(activePage)) activePage = inventoryOnly() ? "inventory" : "overview";
+      renderConnected();
       if (inventoryOnly()) {
         const [branches, districts, inventory, calendar, holidays] = await Promise.all([
           fetchAll("branches", "id,name,district_id,code,transfer_sequence", [["id", true]]),
@@ -545,11 +563,9 @@
         document.querySelector("#connected-user-name").textContent = connectedUserLabel();
         document.querySelector("#connected-user-role").textContent = roleLabels[profile.role];
         refreshPushButton(false);
-        requestedSalesPage();
         if (!rolePageAllowed(activePage)) activePage = "inventory";
         if (location.hash === "#inventory") ui.invView = "transfers";
-        await loading.finish();
-        if (sequence !== loadSequence || !currentSession) return;
+        workspaceDataPending = false;
         renderConnected();
         autoRegisterPush();
         if (passwordRecoveryPending && !demoStore) openPasswordModal(true);
@@ -748,13 +764,10 @@
             : roleLabels[profile.role];
       document.querySelector("#connected-user-role").textContent = roleDetail;
       refreshPushButton(isSalesStaff(profile.role));
-      if (location.hash === "#inventory") { activePage = "inventory"; ui.invView = "transfers"; }
       if (!ui.month) ui.month = currentMonth();
       sanitizeAccountScope();
-      requestedSalesPage();
       activePage = rolePageAllowed(activePage) ? activePage : "overview";
-      await loading.finish();
-      if (sequence !== loadSequence || !currentSession) return;
+      workspaceDataPending = false;
       renderConnected();
       if (passwordRecoveryPending && !demoStore) {
         openPasswordModal(true);
@@ -765,6 +778,7 @@
       if (!passwordRecoveryPending) await showOpeningReminders(sequence);
     } catch (error) {
       if (sequence !== loadSequence) return;
+      workspaceDataPending = false;
       console.error("Unable to load the authenticated Branchline workspace.", error);
       if (isDemoLoad) {
         exitDemo(true);
@@ -2115,12 +2129,18 @@
   window.addEventListener("branchline-release-updates-ready",syncFloatingAnnouncements);
 
   function renderConnected() {
-    if (!currentProfile || !liveData) return;
+    if (!currentProfile || (!workspaceDataPending && !liveData)) return;
     parkAccountControls();
     const pages = rolePages[currentProfile.role] || [];
     connectedNav.innerHTML = pages.map(page =>
       `<button type="button" class="connected-nav-link ${activePage === page ? "active" : ""}" data-live-page="${page}">${escapeHTML(pageLabels[page])}</button>`
     ).join("");
+
+    if (workspaceDataPending) {
+      connectedContent.innerHTML = pageHeading(pageLabels[activePage], "")
+        + '<section class="panel" role="status">Loading workspace data…</section>';
+      return;
+    }
 
     if (activePage === "sales") renderSalesPage();
     else if (activePage === "analytics") renderAnalyticsPage();
