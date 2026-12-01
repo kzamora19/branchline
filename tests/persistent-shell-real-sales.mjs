@@ -27,11 +27,11 @@ try {
             const originalFrom = demo.client.from.bind(demo.client);
             demo.client.from = table => {
               const query = originalFrom(table);
-              if(table === "sales"){
+              if(table === "sales" || table === "inventory_stock"){
                 const range = query.range.bind(query);
                 query.range = (...args) => new Promise(resolve => {
-                  if(window.releaseSalesFixture) resolve(range(...args));
-                  else window.addEventListener("release-sales-fixture", () => resolve(range(...args)), {once:true});
+                  if(window.releasedFixtureTables?.has(table)) resolve(range(...args));
+                  else window.addEventListener("release-fixture-" + table, () => resolve(range(...args)), {once:true});
                 });
               }
               return query;
@@ -61,8 +61,17 @@ try {
   await sales.locator('[data-live-page="sales"]').click();
   await sales.getByRole("heading",{name:"Sales",exact:true}).waitFor();
   await sales.locator("body").evaluate(() => {
-    window.releaseSalesFixture = true;
-    window.dispatchEvent(new Event("release-sales-fixture"));
+    window.releasedFixtureTables = new Set(["sales"]);
+    window.dispatchEvent(new Event("release-fixture-sales"));
+  });
+  await sales.locator('[data-live-page="overview"]').click();
+  await sales.getByText("Loading inventory data…").waitFor({state:"attached"});
+  await sales.getByText("Year-to-date sales",{exact:true}).waitFor();
+  await sales.locator('[data-live-page="sales"]').click();
+  await sales.getByText("Loading workspace data…").waitFor();
+  await sales.locator("body").evaluate(() => {
+    window.releasedFixtureTables.add("inventory_stock");
+    window.dispatchEvent(new Event("release-fixture-inventory_stock"));
   });
   await sales.getByText("Loading workspace data…").waitFor({state:"hidden"});
   await sales.locator('[data-live-page="sales"].active').waitFor();

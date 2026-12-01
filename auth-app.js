@@ -727,25 +727,6 @@
       // Independent forecast/calendar reads overlap the remaining inventory wait.
       // Capture failures now so a sign-out cannot leave an unhandled rejection.
       const contextRequest = Promise.all([loadClimateContext(client), loadEventCalendar(client)]).then(data => ({data,error:null}), error => ({data:null,error}));
-      loading.update(70, "Loading inventory...");
-      try {
-        const inventory = await inventoryRequest;
-        if (sequence !== loadSequence || !currentSession) return;
-        if (inventory.error) throw inventory.error;
-        Object.assign(liveData, inventory.data);
-        loading.update(95, "Preparing workspace...");
-      }
-      catch (error) {
-        console.error("Unable to load inventory.", error);
-        const advice = ["PGRST202", "42883"].includes(error.code)
-          ? "Apply the inventory database update and reload."
-          : error.code === "57014" || /statement timeout/i.test(error.message)
-            ? /inventory_catalog:/.test(error.message)
-              ? "The inventory catalog query timed out. Ask your administrator to apply the catalog performance update (20261110000000), then reload."
-              : "The inventory data query timed out. Ask your administrator to apply the inventory read performance update (20261117000000), then reload."
-            : "Reload to retry. If this continues, share this error with your administrator.";
-        liveData.inventoryError = `Inventory is unavailable: ${error.message}. ${advice}`;
-      }
       const contextResult = await contextRequest;
       if (sequence !== loadSequence || !currentSession) return;
       if (contextResult.error) throw contextResult.error;
@@ -767,7 +748,27 @@
       if (!ui.month) ui.month = currentMonth();
       sanitizeAccountScope();
       activePage = rolePageAllowed(activePage) ? activePage : "overview";
+      liveData.inventoryPending = true;
       workspaceDataPending = false;
+      renderConnected();
+      try {
+        const inventory = await inventoryRequest;
+        if (sequence !== loadSequence || !currentSession) return;
+        if (inventory.error) throw inventory.error;
+        Object.assign(liveData, inventory.data);
+      }
+      catch (error) {
+        console.error("Unable to load inventory.", error);
+        const advice = ["PGRST202", "42883"].includes(error.code)
+          ? "Apply the inventory database update and reload."
+          : error.code === "57014" || /statement timeout/i.test(error.message)
+            ? /inventory_catalog:/.test(error.message)
+              ? "The inventory catalog query timed out. Ask your administrator to apply the catalog performance update (20261110000000), then reload."
+              : "The inventory data query timed out. Ask your administrator to apply the inventory read performance update (20261117000000), then reload."
+            : "Reload to retry. If this continues, share this error with your administrator.";
+        liveData.inventoryError = `Inventory is unavailable: ${error.message}. ${advice}`;
+      }
+      liveData.inventoryPending = false;
       renderConnected();
       if (passwordRecoveryPending && !demoStore) {
         openPasswordModal(true);
@@ -2136,7 +2137,7 @@
       `<button type="button" class="connected-nav-link ${activePage === page ? "active" : ""}" data-live-page="${page}">${escapeHTML(pageLabels[page])}</button>`
     ).join("");
 
-    if (workspaceDataPending) {
+    if (workspaceDataPending || (liveData.inventoryPending && activePage !== "overview")) {
       connectedContent.innerHTML = pageHeading(pageLabels[activePage], "")
         + '<section class="panel" role="status">Loading workspace data…</section>';
       return;
@@ -3736,7 +3737,7 @@
     return mountPage(
       pageHeading("Overview", demoStore ? `Local demo data for ${monthLabel(ui.month)}. Role preview only—not a real account.` : `Live data for ${monthLabel(ui.month)}. Access is enforced by Supabase.`),
       "",
-      filterBar({ district: true, branch: true, period: true, actions: exportButton("data-export-all", "Export all tables") }),
+      filterBar({ district: true, branch: true, period: true, actions: liveData.inventoryPending ? "" : exportButton("data-export-all", "Export all tables") }),
       () => {
         const month = anchorMonth();
         const label = statusLabel();
@@ -3762,7 +3763,7 @@
           </div>
           <div class="connected-charts">${charts.join("")}</div>
           ${overviewPaymentPanels("pies")}
-          ${managementAttentionPanel(rows, brands)}${psRankingPanel()}${psIndividualTargetPanel()}${managementReportPanel()}`;
+          ${liveData.inventoryPending ? panel("Manager attention", "", '<p role="status">Loading inventory data…</p>') : managementAttentionPanel(rows, brands)}${psRankingPanel()}${psIndividualTargetPanel()}${managementReportPanel()}`;
       },
     );
   }
@@ -7676,7 +7677,7 @@
   }
 
   async function refreshTransferAlerts() {
-    if (transferPollBusy || !currentProfile || isSalesStaff(currentProfile.role) || !liveData || workspaceWrites || modalRoot ||
+    if (transferPollBusy || !currentProfile || isSalesStaff(currentProfile.role) || !liveData || liveData.inventoryPending || workspaceWrites || modalRoot ||
         !workspaceInForeground() || (activePage === "inventory" && ["import","transfer"].includes(ui.invView))) return;
     const capturedClient = client, profileId = currentProfile.id;
     transferPollBusy = true;
