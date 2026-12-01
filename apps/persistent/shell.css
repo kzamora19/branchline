@@ -72,3 +72,6 @@
 #workspace-account-tools summary::after{content:" ▾"}
 #workspace-account-tools[open] summary::after{content:" ▴"}
 #account-status:empty{display:none}
+
+/* One consistent artwork footprint for all five header tiles; preserve button hit areas. */
+#workspace-apps button img{transform:scale(.93);transform-origin:center}
