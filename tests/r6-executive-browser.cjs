@@ -9,10 +9,10 @@ const assert = require("node:assert/strict");
     page.on("pageerror",e=>errors.push(e.message));
     page.on("dialog",async d=>{errors.push(d.message());await d.dismiss();});
     await page.goto("http://127.0.0.1:4173/branchline/",{waitUntil:"domcontentloaded"});
-    await page.locator("#enter-demo").click();
     await page.locator("#demo-role").waitFor({timeout:30000});
     const panel=page.getByRole("region",{name:"Executive Management Dashboard"});
-    await page.locator("#demo-role").selectOption("admin");
+    assert.equal(await page.locator("#demo-role").inputValue(),"admin");
+    assert.equal(await page.locator("#login-form").isVisible(),false);
     await panel.waitFor({timeout:30000});
     for(const label of ["Recorded net sales","PS coaching indicators","Management report downloads","Period comparisons & source coverage","Inventory review"]){
       assert.ok(await panel.getByText(label,{exact:false}).first().count(),label+" absent");
