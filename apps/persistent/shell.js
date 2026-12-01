@@ -232,11 +232,18 @@
   // records, session credentials, private content, arbitrary URLs or selectors.
   const labLocal=window.top===window&&location.protocol==="http:"&&["127.0.0.1","localhost"].includes(location.hostname)&&/^\/branchline\/apps\/persistent(?:\/index\.html)?\/?$/.test(location.pathname)&&document.documentElement.hasAttribute("data-r6-local-lab");
   const managementKeys=new Set(["target-pace","projection","ps-coaching","replenishment","promotion-products","expiring-promotions","barangays","transfers","data-quality"]);
+  function hasVisibleModal(doc){
+    return [...(doc?.querySelectorAll('[role="dialog"][aria-modal="true"]')||[])].some(el=>{
+      if(!el.isConnected||el.closest("[hidden],[inert],[aria-hidden='true']")||!el.getClientRects().length)return false;
+      const style=doc.defaultView?.getComputedStyle(el);
+      return !!style&&style.display!=="none"&&style.visibility!=="hidden"&&style.visibility!=="collapse";
+    });
+  }
   if(labLocal)document.addEventListener("branchline-r6-management-navigation",event=>{
     const request=event.detail;
     if(!request||!managementKeys.has(request.key)||typeof request.respond!=="function"||typeof request.isActive!=="function"||!request.isActive())return;
     const targetKey=request.key;
-    if(current==="sales"&&activeDocument()?.querySelector('[role="dialog"][aria-modal="true"]')){
+    if(current==="sales"&&hasVisibleModal(activeDocument())){
       request.respond("Close or save the open Sales Tracker dialog before reviewing management questions.");return;
     }
     if(current!=="sales")open("sales");
@@ -249,7 +256,7 @@
       if(!request.isActive())return;
       if(current!=="sales"){request.respond("Navigation cancelled because another application was selected.");return;}
       const doc=activeDocument();
-      if(doc?.querySelector('[role="dialog"][aria-modal="true"]')){request.respond("Close or save the open Sales Tracker dialog first.");return;}
+      if(hasVisibleModal(doc)){request.respond("Close or save the open Sales Tracker dialog first.");return;}
       const region=doc?.querySelector('[aria-label="Management review assistant"]');
       const question=region?.querySelector('[data-r6-management-question="'+targetKey+'"]');
       if(question&&question.getClientRects().length&&!question.closest("[hidden]")){

@@ -75,6 +75,9 @@ const assert = require("node:assert/strict");
     await inside.locator("#demo-role").selectOption("admin");
     const managementPanel=inside.getByRole("region",{name:"Management review assistant"});
     await managementPanel.waitFor();
+    // Static legacy forms are intentionally mounted but hidden. They must
+    // not be mistaken for a visible dialog that contains unsaved work.
+    assert.ok(await inside.locator('[hidden] [role="dialog"][aria-modal="true"]').count()>0);
     await assistantButton.click();
     const helper=workspace.locator(".bl-help-panel");
     const managementQuestions=helper.getByRole("region",{name:"Management questions"});
@@ -85,6 +88,16 @@ const assert = require("node:assert/strict");
     assert.equal(await targetQuestion.getAttribute("open"),"");
     assert.equal(await helper.isVisible(),false);
     assert.equal(await salesFrame.getAttribute("data-r6-test-identity"),"kept");
+    // A real visible authorized dialog must still block assistant navigation.
+    await inside.getByRole("button",{name:"Explore company-to-transaction drill-down"}).click();
+    const openDialog=inside.getByRole("dialog",{name:"Universal analytical drill-down"});
+    await openDialog.waitFor();
+    await assistantButton.click();
+    await managementQuestions.getByRole("button",{name:"Why are we behind our monthly target?",exact:true}).click();
+    await helper.getByText("Close or save the open Sales Tracker dialog before reviewing management questions.",{exact:true}).waitFor();
+    assert.equal(await openDialog.isVisible(),true);
+    await helper.getByRole("button",{name:"Close",exact:true}).click();
+    await openDialog.getByRole("button",{name:"Close",exact:true}).last().click();
     await inside.locator("#demo-role").selectOption("ps");
     await managementPanel.waitFor({state:"detached"});
     await assistantButton.click();
