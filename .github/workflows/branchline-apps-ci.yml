@@ -21,6 +21,10 @@ on:
       - '.github/workflows/branchline-apps-ci.yml'
   pull_request:
     paths:
+      - 'apps/persistent/**'
+      - 'tests/persistent-shell-browser.mjs'
+      - 'tests/persistent-shell-real-sales.mjs'
+      - 'tests/persistent-entry-offline.mjs'
       - 'auth-app.js'
       - 'branchline-applications.js'
       - 'index.html'
@@ -59,3 +63,7 @@ jobs:
           python3 -m http.server 4173 --bind 127.0.0.1 >/tmp/branchline-app-hub-server.log 2>&1 &
           node tests/apps-browser.test.cjs
           node tests/web-release-browser.mjs
+          node --check apps/persistent/shell.js
+          node tests/persistent-shell-browser.mjs
+          node tests/persistent-shell-real-sales.mjs
+          node tests/persistent-entry-offline.mjs

@@ -12,6 +12,8 @@ test("monotonic production-only releases",()=>{
 });
 test("same established app routes only",()=>{
  assert.equal(restartPath("/branchline/apps/index.html"),"/branchline/apps/");
+ assert.equal(restartPath("/branchline/apps/persistent/"),"/branchline/apps/");
+ assert.equal(restartPath("/branchline/apps/persistent/index.html"),"/branchline/apps/");
  assert.equal(restartPath("/branchline/index.html"),"/branchline/");
  assert.equal(restartPath("/first-megasaver-ptg/"),null);
  assert.equal(restartPath("/branchline/other/"),null);
@@ -68,4 +70,16 @@ test("central production release registry contains four existing same-origin mod
  assert.equal(r.channel,"production");
  assert.deepEqual(r.modules.map(m=>m.app),["sales","ptg","megaframe","flyer"]);
  for(const m of r.modules){assert.ok(m.manifest.startsWith("/")&&!m.manifest.startsWith("//"));assert.ok(m.entries.length>0);}
+});
+
+
+test("persistent workspace entry and rollback retain the original installation and cache version",()=>{
+ const entry=read("apps/index.html"),shell=read("apps/persistent/index.html"),sw=read("sw.js");
+ assert.ok(entry.includes("window.self===window.top"));
+ assert.ok(entry.includes("get('legacy')!=='1'"));
+ assert.ok(entry.includes("location.replace(target.href)"));
+ assert.ok(shell.includes('href="../?legacy=1"'));
+ assert.ok(shell.includes('href="../../manifest.webmanifest"'));
+ assert.ok(shell.includes('data-sequence="'+release.sequence+'"'));
+ for(const p of ["./apps/?legacy=1","./apps/persistent/","./apps/persistent/index.html","./apps/persistent/shell.css?v="+release.sequence,"./apps/persistent/shell.js?v="+release.sequence])assert.ok(sw.includes(JSON.stringify(p)),p);
 });
