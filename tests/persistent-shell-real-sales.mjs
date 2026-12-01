@@ -57,9 +57,13 @@ try {
   const shell=sales.locator("#connected-shell");
   await shell.waitFor({state:"visible",timeout:25000});
   await sales.locator('[data-live-page="overview"].active,[data-live-page="inventory"].active').waitFor({state:"visible",timeout:25000});
-  await sales.getByRole("status").getByText("Loading workspace data…").waitFor();
+  const animatedLoader=sales.locator(".app-loader");
+  await animatedLoader.waitFor({state:"visible"});
+  assert.equal(await animatedLoader.locator(".ldr-bar").count(),3);
+  assert.ok(await animatedLoader.getByRole("progressbar").getAttribute("aria-valuenow") !== null);
   await sales.locator('[data-live-page="sales"]').click();
   await sales.getByRole("heading",{name:"Sales",exact:true}).waitFor();
+  await animatedLoader.waitFor({state:"visible"});
   await sales.locator("body").evaluate(() => {
     window.releasedFixtureTables = new Set(["sales"]);
     window.dispatchEvent(new Event("release-fixture-sales"));
@@ -68,12 +72,13 @@ try {
   await sales.getByText("Loading inventory data…").waitFor({state:"attached"});
   await sales.getByText("Year-to-date sales",{exact:true}).waitFor();
   await sales.locator('[data-live-page="sales"]').click();
-  await sales.getByText("Loading workspace data…").waitFor();
+  await animatedLoader.getByRole("progressbar",{name:"Loading inventory"}).waitFor();
+  assert.equal(await animatedLoader.getByRole("progressbar").getAttribute("aria-valuenow"),null);
   await sales.locator("body").evaluate(() => {
     window.releasedFixtureTables.add("inventory_stock");
     window.dispatchEvent(new Event("release-fixture-inventory_stock"));
   });
-  await sales.getByText("Loading workspace data…").waitFor({state:"hidden"});
+  await animatedLoader.waitFor({state:"hidden"});
   await sales.locator('[data-live-page="sales"].active').waitFor();
   const rail=sales.locator("#connected-shell > .bl-app-rail");
   assert.equal(await rail.evaluate(el=>getComputedStyle(el).display),"none","No duplicate header in actual Sales Tracker");

@@ -539,6 +539,7 @@
       }
 
       currentProfile = { ...profile, full_name: titleCase(profile.full_name), assigned_brand: titleCase(profile.assigned_brand) };
+      loading.update(10, "Loading your workspace...");
       if (!isDemoLoad && resumeVerifiedOauthConsent()) return;
       restoreAccountFilters();
       document.querySelector("#connected-user-name").textContent = connectedUserLabel();
@@ -2138,8 +2139,26 @@
     ).join("");
 
     if (workspaceDataPending || (liveData.inventoryPending && activePage !== "overview")) {
-      connectedContent.innerHTML = pageHeading(pageLabels[activePage], "")
-        + '<section class="panel" role="status">Loading workspace data…</section>';
+      // Keep the original animated loader and its measured progress alive while
+      // the verified navigation is usable. Do not restart the underlying reads.
+      let loader = connectedContent.querySelector(".app-loader");
+      if (!workspaceDataPending && loader?.dataset.loadPhase !== "inventory") {
+        workspaceLoader(loadSequence);
+        loader = connectedContent.querySelector(".app-loader");
+        loader.dataset.loadPhase = "inventory";
+        const progress = loader.querySelector(".workspace-progress");
+        progress.removeAttribute("aria-valuenow");
+        progress.setAttribute("aria-label", "Loading inventory");
+        progress.classList.add("workspace-progress-indeterminate");
+        loader.querySelector("[data-load-percent]").hidden = true;
+        loader.querySelector("[data-load-stage]").textContent = "Loading inventory data…";
+      }
+      if (!loader) {
+        workspaceLoader(loadSequence);
+        loader = connectedContent.querySelector(".app-loader");
+      }
+      connectedContent.innerHTML = pageHeading(pageLabels[activePage], "");
+      connectedContent.append(loader);
       return;
     }
 

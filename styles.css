@@ -241,6 +241,9 @@ select:disabled { color: var(--muted); background: #f3f5f8; cursor: not-allowed;
 .app-loader svg { animation: ldr-float 1.6s ease-in-out infinite; filter: drop-shadow(0 8px 14px rgba(53,94,232,.28)); }
 .workspace-progress { width: min(300px, 80%); height: 12px; overflow: hidden; border: 1px solid #d8e1fc; border-radius: 99px; background: #e8edfb; }
 .workspace-progress-fill { width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #355ee8, #7396ff); }
+.workspace-progress-indeterminate .workspace-progress-fill { width: 40%; animation: ldr-progress 1.4s ease-in-out infinite; }
+@keyframes ldr-progress { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .workspace-progress-indeterminate .workspace-progress-fill { animation: none; } }
 .app-loader [data-load-percent] { color: #355ee8; font-size: 20px; font-variant-numeric: tabular-nums; }
 .ldr-bar { transform-box: fill-box; transform-origin: 50% 100%; animation: ldr-bar 1.1s ease-in-out infinite; }
 .ldr-bar.b2 { animation-delay: .15s; }
