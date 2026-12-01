@@ -7935,7 +7935,10 @@
   // Target writes use the authenticated branch context, independent of dashboard filters.
   function targetBranches() {
     const branches = [...liveData.branches].sort((a, b) => natural(a.name, b.name));
-    return canPickBranch() ? branches : branches.filter(branch => branch.id === currentProfile.branch_id);
+    if (canPickBranch()) return branches;
+    if (currentProfile.role !== "manager") return [];
+    const assigned = new Set((liveData.managerLinks || []).filter(link => link.manager_id === currentProfile.id).map(link => link.branch_id));
+    return branches.filter(branch => assigned.has(branch.id));
   }
 
   function targetBranchIds(branches, selected) {
