@@ -118,3 +118,35 @@ test("R6 operations separate returns, staff roles and fees; location reporting s
   assert.equal(o.geography.length,1);assert.equal(o.geography[0].count,5);
   assert.equal(o.suppressedGeographyGroups,1);assert.equal(Object.hasOwn(o.geography[0],"customers"),false);
 });
+
+
+test("R6 coaching excludes AEs and rounds PS targets up",()=>{
+  const profiles=[{id:"p",role:"ps",active:true,branch_id:"s"},{id:"q",role:"ps",active:true,branch_id:"s"},{id:"ae",role:"ae",active:true,branch_id:"s"}];
+  const sales=[{id:"i",ps_id:"p",branch_id:"s",sold_on:"2026-11-02"},{id:"j",ps_id:"ae",branch_id:"s",sold_on:"2026-11-02"}];
+  const facts=[{saleId:"i",date:"2026-11-02",quantity:1,amount:100,barcode:"a"},{saleId:"i",date:"2026-11-02",quantity:1,amount:200,barcode:"b"},{saleId:"j",date:"2026-11-02",quantity:1,amount:100000}];
+  const r=A.executiveCoaching({profiles,sales,facts,targets:[{branch_id:"s",amount:1910000}],psCounts:[{ps_id:"p",branch_id:"s",counted_on:"2026-11-02",clients_assisted:4}],branchIds:["s"],from:"2026-11-01",to:"2026-11-30"});
+  assert.equal(r.length,2);assert.equal(r[0].target,1000000);assert.equal(r[0].net,300);assert.equal(r[0].conversion,.25);assert.equal(r[0].multiProductRate,1);assert.equal(r[0].score,null);
+});
+test("R6 customer analytics suppress small groups and count repeat invoice activity",()=>{
+  const sales=[],facts=[];
+  for(let i=0;i<5;i++){sales.push({id:"i"+i,branch_id:"s",sold_on:"2026-11-02",customer_name:"Demo "+i,city:"A",barangay:"B"});facts.push({saleId:"i"+i,branchId:"s",date:"2026-11-02",amount:100,quantity:1});}
+  sales.push({...sales[0],id:"prior",sold_on:"2026-10-01"});facts.push({saleId:"prior",branchId:"s",date:"2026-10-01",amount:50,quantity:1});
+  const input={sales,facts,branchIds:["s"],from:"2026-11-01",to:"2026-11-30"};
+  const result=A.executiveCustomers(input);assert.equal(result.active,5);assert.equal(result.repeatRate,.2);assert.equal(result.averageRecordedLifetime,110);
+  assert.equal(A.executiveCustomers({...input,sales:sales.slice(0,4)}).active,null);
+});
+test("R6 profitability never substitutes SRP and driver contributions reconcile",()=>{
+  assert.equal(A.executiveProfitability({netSales:1000,costOfGoods:600}).grossProfit,null);
+  const p=A.executiveProfitability({complete:true,netSales:1000,costOfGoods:600,otherIncome:20,operatingExpenses:200,fixedCosts:100,variableCosts:600,averageInventoryCost:800});
+  assert.equal(p.grossProfit,400);assert.equal(p.netIncome,220);assert.equal(p.gmroi,.5);assert.equal(p.breakEven,250);
+  const d=A.executiveDrivers({visitors:120,purchases:30,sales:4500},{visitors:100,purchases:20,sales:2000});
+  assert.ok(Math.abs(d.traffic+d.conversion+d.ticket-d.change)<1e-8);
+  assert.equal(A.executiveDrivers({visitors:0,purchases:0,sales:0},{}),null);
+});
+test("R6 inventory distinguishes unknown stock from zero and campaigns require comparable coverage",()=>{
+  const facts=[{branchId:"s",barcode:"a",date:"2026-11-02",quantity:3,amount:300},{branchId:"s",barcode:"a",date:"2026-11-03",quantity:-1,amount:-100}];
+  const stock=A.executiveInventory({products:[{branch_id:"s",barcode:"a",quantity:0},{branch_id:"s",barcode:"b",quantity:null}],facts,branchIds:["s"],today:"2026-11-30"});
+  assert.equal(stock[0].netUnits,2);assert.equal(stock[0].review,"Stockout candidate");assert.equal(stock[1].stock,null);assert.equal(stock[1].daysSupply,null);
+  const events=[{title:"Sample",campaign_type:"sale",starts_on:"2026-11-03",ends_on:"2026-11-03",branch_ids:["s"]}];
+  const r=A.executiveCampaigns({events,facts,branchIds:["s"],through:"2026-11-30"});assert.equal(r[0].difference,-400);assert.equal(r[0].after.amount,null);
+});
