@@ -25,12 +25,15 @@ try {
  // Synthetic credentials exist only in this browser test. No production credentials.
  await ctx.addInitScript(({origin})=>{
    if(location.origin!==origin)return;
-   if(!location.pathname.startsWith("/first-megasaver-ptg/"))return;
+   // A remembered PTG account is shared by the same-origin workspace frames.
+   // Seed synthetic storage in the shell before opening any application, just
+   // as an existing remembered login would be available on first navigation.
+   if(location.pathname!=="/branchline/apps/persistent/")return;
    const encode=x=>btoa(JSON.stringify(x)).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
    const now=Math.floor(Date.now()/1000), id="00000000-0000-4000-8000-000000000002";
    const access_token=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub:id,role:"authenticated",exp:now+3600,iat:now})+"."+"A".repeat(43);
-   sessionStorage.setItem("ptg_app_session_id","synthetic-session");
-   sessionStorage.setItem("branchline-ptg-edge-auth",JSON.stringify({access_token,refresh_token:"synthetic-refresh",expires_at:now+3600,expires_in:3600,token_type:"bearer",user:{id,aud:"authenticated",role:"authenticated",email:"test@example.invalid",app_metadata:{},user_metadata:{},created_at:"2026-01-01T00:00:00Z"}}));
+   localStorage.setItem("ptg_app_session_id","synthetic-session");
+   localStorage.setItem("branchline-ptg-edge-auth",JSON.stringify({access_token,refresh_token:"synthetic-refresh",expires_at:now+3600,expires_in:3600,token_type:"bearer",user:{id,aud:"authenticated",role:"authenticated",email:"test@example.invalid",app_metadata:{},user_metadata:{},created_at:"2026-01-01T00:00:00Z"}}));
  },{origin});
  const cors={"access-control-allow-origin":"*","access-control-allow-headers":"*","access-control-allow-methods":"GET,POST,OPTIONS","content-type":"application/json"};
  const json=(r,body,status=200)=>r.fulfill({status,headers:cors,body:JSON.stringify(body)});
@@ -104,6 +107,7 @@ try {
  await post.getByLabel("Exact product barcode").fill("00000528");
  await page.waitForFunction(()=>document.querySelector("#account-role").textContent==="BRANCH MANAGER");
  assert.equal(await post.locator(".mp-header").evaluate(el=>getComputedStyle(el).display),"none");
+ console.log("PASS: actual MegaPost editor opened and accepted project inputs.");
  const frame=await select("megaframe");
  const innerFrame=frame.frameLocator("#studio-editor-frame");
  await diagnostics("megaframe",()=>innerFrame.getByLabel("Unsaved studio project").fill("Unfinished frame",{timeout:45000}));
