@@ -167,3 +167,17 @@ test("R6 management assistant withholds pace advice without complete coverage",(
   assert.ok(A.executiveReviewActions({...input,coverage:{complete:true}}).some(r=>r.key==="pace"));
   assert.deepEqual(A.executiveReviewActions({coverage:{complete:true}}),[]);
 });
+
+test("R6 inventory XYZ and supply require complete detailed branch-day evidence",()=>{
+ const today="2026-11-30",from=A.addDays(today,-89);
+ const facts=Array.from({length:90},(_,i)=>({branchId:"s",barcode:"a",date:A.addDays(from,i),quantity:1,amount:100}));
+ const products=[{branch_id:"s",barcode:"a",quantity:90},{branch_id:"s",barcode:"b",quantity:3}];
+ const base={products,facts,branchIds:["s"],today};
+ const rows=A.executiveInventory(base);
+ assert.equal(rows[0].xyz,"X");assert.equal(rows[0].daysSupply,90);
+ assert.equal(rows[1].netUnits,0);
+ const partial=A.executiveInventory({...base,facts:facts.slice(1)});
+ assert.equal(partial[0].xyz,null);assert.equal(partial[0].daysSupply,null);assert.equal(partial[1].netUnits,null);
+ const summaries=A.executiveInventory({...base,coverageFacts:[...facts,{branchId:"s",date:from,amount:100,summary:true}]});
+ assert.equal(summaries[0].xyz,null);assert.equal(summaries[0].daysSupply,null);
+});
