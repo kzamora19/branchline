@@ -868,6 +868,40 @@
     };
   }
 
+  // Read-only review records, not a persisted incident/assignment workflow.
+  function executiveQualityRecords({sales=[],facts=[],branchIds=[],targetBranchIds=[],from,to}={}){
+    const allowed=new Set(branchIds),targetSet=new Set(targetBranchIds),groups=new Map(),issues=[];
+    const scope=sales.filter(s=>allowed.has(s.branch_id)&&typeof s.sold_on==="string"&&s.sold_on>=from&&s.sold_on<=to);
+    const byId=new Map(scope.map(s=>[s.id,s]));
+    const add=(kind,severity,s,detail)=>issues.push({kind,severity,branchId:s.branch_id,date:s.sold_on||null,saleId:s.id||null,invoice:String(s.invoice_number||"").trim()||null,detail});
+    for(const s of scope){
+      if(/^RET-/i.test(s.invoice_number||""))continue;
+      const invoice=String(s.invoice_number||"").trim();
+      if(!invoice)add("Missing invoice","high",s,"Invoice number is blank.");
+      else{
+        const key=JSON.stringify([s.branch_id,invoice.toLowerCase()]);
+        const list=groups.get(key)||[];list.push(s);groups.set(key,list);
+      }
+      if(!s.ps_id)add("Unassigned sale","review",s,"No recorded staff assignment.");
+      if(!String(s.city||"").trim()||!String(s.barangay||"").trim())add("Missing location","review",s,"City or barangay is blank; review applicable collection requirements.");
+    }
+    for(const list of groups.values())if(list.length>1)for(const s of list)add("Possible duplicate invoice","high",s,list.length+" purchase records share this normalized invoice number in the branch and selected period.");
+    const seen=new Set();
+    for(const f of facts){
+      const sale=byId.get(f.saleId);
+      if(f.summary||!sale||sale.branch_id!==f.branchId||f.date<from||f.date>to)continue;
+      for(const [kind,severity,flag,detail] of [
+        ["Missing product classification","review",!String(f.category||"").trim()||!String(f.subCategory||"").trim(),"One or more detail lines lack category or subcategory."],
+        ["Invalid line amount","high",!Number.isFinite(f.amount)||!Number.isFinite(f.quantity),"One or more detail lines have an invalid numeric amount or quantity."]
+      ]){
+        const key=JSON.stringify([sale.id,kind]);
+        if(flag&&!seen.has(key)){seen.add(key);add(kind,severity,sale,detail);}
+      }
+    }
+    for(const id of allowed)if(!targetSet.has(id))issues.push({kind:"Missing monthly target",severity:"high",branchId:id,date:null,saleId:null,invoice:null,detail:"No positive target in the selected month."});
+    return issues.sort((a,b)=>Number(b.severity==="high")-Number(a.severity==="high")||a.kind.localeCompare(b.kind)||String(a.date||"").localeCompare(String(b.date||""))||String(a.saleId||"").localeCompare(String(b.saleId||"")));
+  }
+
   // R6 reporting: recorded amounts are not evidence of complete periods.
   // Evidence is tracked per authorized branch and calendar date; no missing day is silently zero-filled.
   function executiveCoverageIndex(facts = []) {
@@ -1228,7 +1262,7 @@
 
   const api = {
     executiveScorecard, executiveScorecardWeights, executiveDrilldown, executiveInventory, executiveInventoryHealth, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
-    executiveMetrics, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
+    executiveMetrics, executiveQualityRecords, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
     salesLineAmount,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
     paymentMix, comparisonPaymentMode, buildInsights, UNSPECIFIED,
