@@ -239,9 +239,11 @@
     if(current==="sales"&&activeDocument()?.querySelector('[role="dialog"][aria-modal="true"]')){
       request.respond("Close or save the open Sales Tracker dialog before reviewing management questions.");return;
     }
-    open("sales");
+    if(current!=="sales")open("sales");
     // Do not change an internal page or reload a mounted application. Open the
     // answer only if its existing management-only dashboard is already rendered.
+    // A role-change render can replace the details node, so acknowledge only
+    // after the current document still contains a visibly open answer.
     let attempts=0;
     function reveal(){
       if(!request.isActive())return;
@@ -251,8 +253,17 @@
       const region=doc?.querySelector('[aria-label="Management review assistant"]');
       const question=region?.querySelector('[data-r6-management-question="'+targetKey+'"]');
       if(question&&question.getClientRects().length&&!question.closest("[hidden]")){
-        question.open=true;question.scrollIntoView({block:"center"});question.querySelector("summary")?.focus();
-        request.respond("Opened the evidence-based answer inside Sales Tracker.");return;
+        question.open=true;question.scrollIntoView({block:"center"});
+        setTimeout(()=>{
+          if(!request.isActive()||current!=="sales")return;
+          const live=activeDocument()?.querySelector('[aria-label="Management review assistant"]')?.querySelector('[data-r6-management-question="'+targetKey+'"]');
+          if(live===question&&live.open&&live.querySelector("p")?.getClientRects().length&&!live.closest("[hidden]")){
+            request.respond("Opened the evidence-based answer inside Sales Tracker.");return;
+          }
+          if(++attempts<30){reveal();return;}
+          request.respond("Analysis changed before it could be opened. Review Sales Tracker Overview and select the question again.");
+        },120);
+        return;
       }
       if(++attempts<30){setTimeout(reveal,150);return;}
       request.respond("Open Overview in Sales Tracker with an authorized management role, then select the question again. No management answer was exposed.");

@@ -81,7 +81,7 @@ const assert = require("node:assert/strict");
     await managementQuestions.getByRole("button",{name:"Why are we behind our monthly target?",exact:true}).click();
     const targetQuestion=managementPanel.locator('[data-r6-management-question="target-pace"]');
     await targetQuestion.locator("summary").waitFor();
-    await targetQuestion.locator("p").first().waitFor();
+    try { await targetQuestion.locator("p").first().waitFor({timeout:10000}); } catch(error) { console.error("Management navigation diagnostics:",await helper.textContent(),await targetQuestion.getAttribute("open"),await salesFrame.getAttribute("src"));throw error; }
     assert.equal(await targetQuestion.getAttribute("open"),"");
     assert.equal(await helper.isVisible(),false);
     assert.equal(await salesFrame.getAttribute("data-r6-test-identity"),"kept");
