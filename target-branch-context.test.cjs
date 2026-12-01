@@ -4,11 +4,11 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const app = fs.readFileSync(require("node:path").join(__dirname, "auth-app.js"), "utf8");
 const block = app.slice(app.indexOf("  function targetBranches()"), app.indexOf("  // ---------- People: districts"));
-function setup(role, branch_id, branches) {
+function setup(role, branch_id, branches, assigned = [branch_id]) {
   let modal, saved;
   const ctx = vm.createContext({
     currentProfile: {role, branch_id, id:"actor", dealer_id:"dealer"},
-    liveData: {branches}, ui:{month:"2026-12"},
+    liveData: {branches, managerLinks: assigned.map(branch_id => ({manager_id:'actor',branch_id}))}, ui:{month:"2026-12"},
     canPickBranch: () => ["admin","district_manager"].includes(role),
     natural: (a,b) => a.localeCompare(b), escapeHTML: String,
     fieldHTML: (label,name,control) => label + control,
@@ -53,4 +53,13 @@ test("single target cannot be reassigned and missing assigned branch fails close
   const b=setup("manager","missing",branches);
   vm.runInContext("openBulkTargetsModal()",b.ctx);
   assert.match(b.modal().body,/no branches/);
+});
+
+test("manager assigned to several branches retains the authorized choices, excluding unrelated branches",async()=>{
+  const a=setup("manager",null,[...branches,{id:"other",name:"Other"}],["stg","cau"]);
+  vm.runInContext("openBulkTargetsModal()",a.ctx);
+  assert.match(a.modal().body,/name="t0_branch"/);
+  assert.doesNotMatch(a.modal().body,/other/);
+  await a.modal().onSubmit(form("branch",[{branch:"all",amount:"100"}]));
+  assert.deepEqual(Array.from(a.saved().records,r=>r.branch_id).sort(),["cau","stg"]);
 });
