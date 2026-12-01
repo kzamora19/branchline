@@ -50,9 +50,13 @@ const assert = require("node:assert/strict");
         await headerPage.setViewportSize({width,height:920});
         const icons=await images.evaluateAll(imgs=>imgs.map(img=>({file:img.getAttribute("src").split("/").pop(),width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,loaded:img.complete&&img.naturalWidth>0})));
         assert.deepEqual(icons.map(icon=>icon.file),expected.map(name=>"Approved."+name));
-        assert.ok(icons.every(icon=>icon.loaded&&icon.width>0&&Math.abs(icon.width-icon.height)<1&&Math.abs(icon.width-icons[0].width)<1),"All five official header icons must be loaded and equally sized");
+        assert.ok(icons.every(icon=>icon.loaded&&icon.width>0&&Math.abs(icon.width-icon.height)<1),"All five official header icons must load as squares");
+        assert.ok(icons.slice(0,4).every(icon=>Math.abs(icon.width-icons[0].width)<1),"Other four header icons remain equally sized");
+        assert.ok(Math.abs(icons[4].width/icons[0].width-.86/.93)<.01,"MegaPost has only the intended optical size compensation");
+        const buttons=await headerPage.locator("#workspace-apps button").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
+        assert.ok(buttons.every(w=>Math.abs(w-buttons[0])<1),"All five button hit areas remain equal");
       }
-      console.log("PASS: all five approved header icons load at equal dimensions on desktop and mobile.");
+      console.log("PASS: all five approved header icons load with MegaPost optical sizing on desktop and mobile.");
     } finally {await headerPage.close();}
   } finally {
     await browser.close();

@@ -100,4 +100,5 @@ test("header and launcher share official artwork, with sizing applied only in he
  assert.ok(!js.includes('icons/r6/Header.'));
  assert.ok(!sw.includes('icons/r6/Header.'));
  assert.ok(css.includes('#workspace-apps button img{aspect-ratio:1;object-fit:contain;transform:scale(.93);transform-origin:center}'));
+ assert.ok(css.includes('#workspace-apps button[data-app="megapost"] img{transform:scale(.86)}'));
 });
