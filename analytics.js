@@ -1148,6 +1148,43 @@
 
   // Counts branch/barcode positions, not peso value or physical units. Classification is advisory.
   // Incomplete demand evidence, unknown balances and zero-stock positions are not forced into a category.
+  // Proposed weights are a preview, not an approved personnel evaluation policy.
+  const executiveScorecardWeights = Object.freeze({achievement:40,conversion:20,average:15,attachment:10,consistency:10,compliance:5});
+  function executiveScorecard({values={},verified={},weights=executiveScorecardWeights,benchmarks={}}={}){
+    const keys=Object.keys(executiveScorecardWeights);
+    if(!keys.every(k=>typeof weights[k]==="number"&&Number.isFinite(weights[k])&&weights[k]>=0&&weights[k]<=100)||
+      Math.abs(keys.reduce((n,k)=>n+weights[k],0)-100)>1e-8)throw Error("Scorecard weights must total 100%");
+    const metrics=keys.map(key=>{
+      const value=typeof values[key]==="number"&&Number.isFinite(values[key])&&values[key]>=0?values[key]:null;
+      const benchmark=typeof benchmarks[key]==="number"&&Number.isFinite(benchmarks[key])&&benchmarks[key]>0?benchmarks[key]:null;
+      const score=verified[key]===true&&value!==null&&benchmark!==null?Math.min(1,value/benchmark):null;
+      return {key,weight:weights[key],value,benchmark,score,weighted:score===null?null:score*weights[key]};
+    });
+    return {metrics,score:metrics.every(r=>r.weight===0||r.score!==null)?metrics.reduce((n,r)=>n+(r.weighted??0),0):null};
+  }
+
+  // One level at a time. Never materialize a company-wide nested tree or include a summary row as an invoice.
+  const executiveDrillLevels=["company","district","branch","category","subcategory","brand","product","transaction"];
+  function executiveDrilldown({facts=[],branches=[],branchIds=[],from,to,path=[]}={}){
+    if(!Array.isArray(path)||path.length>=executiveDrillLevels.length||typeof from!=="string"||typeof to!=="string"||from>to)return null;
+    const ids=new Set(branchIds),byId=new Map(branches.filter(b=>ids.has(b.id)).map(b=>[b.id,b]));
+    const normalized=(v,fallback)=>String(v??"").trim()||fallback;
+    const groups=new Map();let matching=0,invalid=0;
+    for(const f of facts){
+      if(f.summary||!byId.has(f.branchId)||f.date<from||f.date>to||typeof f.date!=="string"||!f.saleId)continue;
+      const b=byId.get(f.branchId);
+      const barcode=normalized(f.barcode,""),product=normalized(f.product,"Unnamed product");
+      const keys=["company",String(b.district_id||""),String(b.id),normalized(f.category,"Unclassified"),normalized(f.subCategory,"Unclassified"),normalized(f.brand,"Unbranded"),JSON.stringify([barcode,barcode?"":product]),String(f.saleId)];
+      if(!path.every((v,i)=>v===keys[i]))continue;
+      matching++;
+      if(!Number.isFinite(f.amount)||!Number.isFinite(f.quantity)){invalid++;continue;}
+      const labels=["Authorized company scope",normalized(b.districtName,"Unassigned district"),normalized(b.name,"Unavailable branch"),keys[3],keys[4],keys[5],product+(barcode?" · "+barcode:""),normalized(f.invoiceNumber,"Recorded transaction")+" · "+f.date];
+      const level=path.length,key=keys[level],g=groups.get(key)||{key,label:labels[level],amount:0,units:0,invoices:new Set(),date:f.date};
+      g.amount+=f.amount;g.units+=f.quantity;g.invoices.add(String(f.saleId));groups.set(key,g);
+    }
+    return {level:executiveDrillLevels[path.length],matching,invalid,rows:[...groups.values()].map(({invoices,...g})=>({...g,transactions:invoices.size})).sort((a,b)=>b.amount-a.amount||a.label.localeCompare(b.label)||a.key.localeCompare(b.key))};
+  }
+
   function executiveInventoryHealth(rows = [], { slowPurchaseDays = 3, overstockDays = 90, minimumHistoryDays = 90 } = {}) {
     if (!Number.isInteger(slowPurchaseDays) || slowPurchaseDays < 1 ||
         !Number.isFinite(overstockDays) || overstockDays <= 0 ||
@@ -1190,7 +1227,7 @@
   }
 
   const api = {
-    executiveInventory, executiveInventoryHealth, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
+    executiveScorecard, executiveScorecardWeights, executiveDrilldown, executiveInventory, executiveInventoryHealth, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
     executiveMetrics, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
     salesLineAmount,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
