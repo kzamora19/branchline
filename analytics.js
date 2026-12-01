@@ -1104,19 +1104,40 @@
   }
 
   // Inventory review is advisory; stock snapshots are current and demand is recorded, not certified.
-  function executiveInventory({products=[],facts=[],branchIds=[],today,days=90}){
+  function executiveInventory({products=[],facts=[],coverageFacts=facts,branchIds=[],rulesByBranch={},today,days=90}){
     const ids=new Set(branchIds),from=addDays(today,1-days),activity=new Map(),key=(b,c)=>JSON.stringify([b,String(c||"")]);
+    const coverageIndex=executiveCoverageIndex(coverageFacts),detailIndex=executiveCoverageIndex(facts.filter(f=>!f.summary));
+    const branchCoverage=new Map(),invalidProducts=new Set(),weekFrom=addDays(today,-83);
+    for(const id of ids){
+      const coverage=executiveCoverage({index:coverageIndex,branchIds:[id],rulesByBranch,from,to:today});
+      const detail=executiveCoverage({index:detailIndex,branchIds:[id],rulesByBranch,from,to:today});
+      branchCoverage.set(id,{...detail,complete:coverage.complete&&detail.complete&&coverage.summaryDays===0});
+    }
     for(const f of facts){
-      if(!ids.has(f.branchId)||f.summary||!f.barcode||f.date<from||f.date>today||!Number.isFinite(f.quantity)||!Number.isFinite(f.amount))continue;
-      const k=key(f.branchId,f.barcode),v=activity.get(k)||{units:0,amount:0,purchaseDays:new Set()};
-      v.units+=f.quantity;v.amount+=f.amount;if(f.quantity>0)v.purchaseDays.add(f.date);activity.set(k,v);
+      if(!ids.has(f.branchId)||f.summary||f.date<from||f.date>today)continue;
+      if(!f.barcode||!Number.isFinite(f.quantity)||!Number.isFinite(f.amount)){invalidProducts.add(f.branchId);continue;}
+      const k=key(f.branchId,f.barcode),v=activity.get(k)||{units:0,amount:0,purchaseDays:new Set(),weeks:Array(12).fill(0)};
+      v.units+=f.quantity;v.amount+=f.amount;
+      if(f.quantity>0){
+        v.purchaseDays.add(f.date);
+        if(f.date>=weekFrom){const week=Math.floor((toMs(f.date)-toMs(weekFrom))/DAY_MS/7);if(week>=0&&week<12)v.weeks[week]+=f.quantity;}
+      }
+      activity.set(k,v);
     }
     const rows=products.filter(p=>ids.has(p.branch_id)).map(p=>{
       const v=activity.get(key(p.branch_id,p.barcode)),qty=p.quantity==null?null:Number(p.quantity);
-      const stock=Number.isFinite(qty)&&qty>=0?qty:null,netUnits=v?v.units:null,netSales=v?v.amount:null,rate=netUnits>0?netUnits/days:null;
+      const coverage=branchCoverage.get(p.branch_id),complete=!!coverage?.complete&&!invalidProducts.has(p.branch_id);
+      const stock=Number.isFinite(qty)&&qty>=0?qty:null,netUnits=v?v.units:complete?0:null,netSales=v?v.amount:complete?0:null,rate=netUnits>0?netUnits/days:null;
+      let xyz=null,variation=null;
+      // Twelve consecutive seven-day buckets of gross purchases; no inferred zero from missing dates.
+      if(complete&&days>=84&&v){
+        const mean=v.weeks.reduce((a,b)=>a+b,0)/12;
+        if(mean>0){variation=Math.sqrt(v.weeks.reduce((a,b)=>a+(b-mean)**2,0)/12)/mean;xyz=variation<=.5?"X":variation<=1?"Y":"Z";}
+      }
       return {branchId:p.branch_id,barcode:p.barcode,product:p.model_description||p.barcode,stock,netUnits,netSales,
-        purchaseDays:v?.purchaseDays.size||0,daysSupply:stock!==null&&rate?stock/rate:null,
-        oldSerials:Number(p.days90)||0,review:stock===null?"Stock unconfirmed":stock===0&&netUnits>0?"Stockout candidate":stock>0&&!v?"Stock with no recorded activity":stock>0&&rate&&stock/rate>90?"High days of supply":"Review normally",abc:null};
+        purchaseDays:v?.purchaseDays.size||0,daysSupply:complete&&stock!==null&&rate?stock/rate:null,
+        detailCoverage:complete?"Complete detail days":(coverage?.observed??0)+"/"+(coverage?.expected??0)+" selling days; incomplete detail",xyz,variation,
+        oldSerials:Number(p.days90)||0,review:stock===null?"Stock unconfirmed":stock===0&&netUnits>0?"Stockout candidate":stock>0&&!v?complete?"Stock with zero recorded purchases":"Stock with no recorded activity":complete&&stock>0&&rate&&stock/rate>90?"High days of supply":"Review normally",abc:null};
     });
     for(const id of ids){
       const ordered=rows.filter(r=>r.branchId===id&&r.netSales>0).sort((a,b)=>b.netSales-a.netSales),total=ordered.reduce((a,r)=>a+r.netSales,0);
