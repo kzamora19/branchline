@@ -139,6 +139,10 @@
       name=doc.getElementById("connected-user-name")?.textContent.trim()||"";
       role=doc.getElementById("connected-user-role")?.textContent.trim()||"";
     }
+    // Sample workspaces have no authenticated account. Label the local mode accurately.
+    const localPath=new URL(doc.URL).pathname;
+    const isLocalSample=(current==="ptg"&&localPath==="/first-megasaver-ptg/demo/")||(["megaframe","flyer"].includes(current)&&localPath==="/first-megasaver-ptg/studios/local-demo/")||(current==="desk"&&localPath==="/first-megasaver-ptg/data-desk/local-demo/")||(current==="megapost"&&localPath==="/first-megasaver-ptg/studios/megapost/"&&new URL(doc.URL).searchParams.get("staging")!=="1");
+    if(isLocalSample){name="R6 Test User";role="Local sample mode · No sign-in";}
     // Login pages must not reuse the previous application's account identity.
     setText(accountName,name||"Account");
     setText(accountRole,role||"Sign in within the application");
@@ -147,7 +151,7 @@
     recover.hidden=!!name||!["megaframe","flyer","megapost","desk"].includes(current);
     syncNotifications(doc.querySelector("#bl-release-check>.bl-update-bell"));
     const action=accountAction(doc);accountControls.disabled=!action||!!action.button?.disabled;
-    setText(accountControls,action?.label||"No signed-in account");
+    setText(accountControls,action?.label||(isLocalSample?"Local sample mode":"No signed-in account"));
     const toggle=menuAction(doc);menu.disabled=!toggle;
     if(toggle?.hasAttribute("aria-expanded"))menu.setAttribute("aria-expanded",toggle.getAttribute("aria-expanded"));else menu.removeAttribute("aria-expanded");
   }
