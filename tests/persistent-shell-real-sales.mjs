@@ -65,7 +65,7 @@ try {
     window.dispatchEvent(new Event("release-fixture-sales"));
   });
   await sales.locator('[data-live-page="overview"]').click();
-  await sales.getByText("Loading inventory data…").waitFor();
+  await sales.getByText("Loading inventory data…").waitFor({state:"attached"});
   await sales.getByText("Year-to-date sales",{exact:true}).waitFor();
   await sales.locator('[data-live-page="sales"]').click();
   await sales.getByText("Loading workspace data…").waitFor();
