@@ -1,0 +1,73 @@
+name: Read-only live Branchline release acceptance
+on:
+  pull_request:
+    paths: ['.github/workflows/live-release-acceptance.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify published content against production source
+        run: |
+          set -euo pipefail
+          origin=https://kzamora19.github.io
+          for path in apps/index.html apps/persistent/index.html apps/persistent/shell.js apps/persistent/shell.css widgets/widget-bootstrap.js sw.js manifest.webmanifest updates/release.json; do
+            curl --fail --silent --show-error --location --retry 2 --max-time 25 -H 'Cache-Control: no-cache' "$origin/branchline/$path?acceptance=${GITHUB_RUN_ID}" -o /tmp/branchline-live
+            cmp "$path" /tmp/branchline-live
+            echo "PASS exact published bytes: $path"
+          done
+          for path in /first-megasaver-ptg/ /first-megasaver-ptg/studios/ /first-megasaver-ptg/studios/megapost/ /first-megasaver-ptg/data-desk/ /megaframe-studio/studio/ /flyer-studio/studio/; do
+            curl --fail --silent --show-error --location --retry 2 --max-time 25 "$origin$path" -o /tmp/branchline-live
+            test -s /tmp/branchline-live
+            echo "PASS public route responds: $path"
+          done
+      - name: Install browser
+        run: |
+          npm install --no-save --no-package-lock playwright@1.56.1
+          npx playwright install chromium --only-shell
+      - name: Check live header, retained frames and desktop/mobile navigation
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { chromium } from 'playwright';
+          const origin='https://kzamora19.github.io';
+          const browser=await chromium.launch({headless:true});
+          try{
+            for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
+              const page=await browser.newPage({viewport});
+              await page.goto(origin+'/branchline/apps/',{waitUntil:'domcontentloaded',timeout:40000});
+              await page.waitForURL(origin+'/branchline/apps/persistent/',{timeout:25000});
+              const header=await page.locator('#workspace-header').elementHandle();
+              assert.ok(header);
+              const nav=page.locator('#workspace-apps');
+              await nav.locator('button').first().waitFor();
+              assert.equal(await nav.locator('button').count(),5);
+              const frame=async id=>{
+                await nav.locator('[data-app='+id+']').click();
+                await page.locator('iframe[data-app='+id+']').waitFor({state:'visible',timeout:40000});
+                assert.equal(await header.evaluate(el=>el===document.querySelector('#workspace-header')),true);
+                assert.equal(await page.locator('#workspace-content iframe:visible').count(),1);
+              };
+              await frame('sales');
+              const sales=await page.locator('iframe[data-app=sales]').elementHandle();
+              await frame('ptg');
+              await frame('megapost');
+              await frame('megaframe');
+              await frame('flyer');
+              await frame('sales');
+              assert.equal(await sales.evaluate(el=>el===document.querySelector('iframe[data-app=sales]')),true);
+              assert.ok(await page.locator('#workspace-header').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+              assert.equal(new URL(page.url()).pathname,'/branchline/apps/persistent/');
+              console.log('PASS real published workspace: '+viewport.width+'px, header and frames retained; no login or customer data used.');
+              await page.close();
+            }
+          }finally{await browser.close()}
+          JS
