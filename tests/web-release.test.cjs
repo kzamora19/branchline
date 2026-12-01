@@ -83,3 +83,6 @@ test("persistent workspace entry and rollback retain the original installation a
  assert.ok(shell.includes('data-sequence="'+release.sequence+'"'));
  for(const p of ["./apps/?legacy=1","./apps/persistent/","./apps/persistent/index.html","./apps/persistent/shell.css?v="+release.sequence,"./apps/persistent/shell.js?v="+release.sequence])assert.ok(sw.includes(JSON.stringify(p)),p);
 });
+
+// Include target-entry regressions in the required release suite.
+require("../target-branch-context.test.cjs");
