@@ -3,9 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#102847">
+<link rel="manifest" href="../../manifest.webmanifest">
+<link rel="icon" href="../../icons/r6/Approved.branchline.png?v=r6-install-20261124-11">
 <meta name="referrer" content="no-referrer">
-<title>Branchline Workspace — persistent shell preview</title>
-<link rel="stylesheet" href="./shell.css">
+<title>Branchline Workspace</title>
+<link rel="stylesheet" href="./shell.css?v=2026120101">
+<link rel="stylesheet" href="/branchline/updates/check.css?v=2026120101">
+<script defer src="/branchline/updates/check.js?v=2026120101" data-branchline-web-release data-sequence="2026120101" data-release-label="Web release 2026.12.01.1"></script>
 </head>
 <body>
 <header id="workspace-header">
@@ -21,8 +26,9 @@
 </header>
 <main id="workspace-content">
   <p id="workspace-loading" role="status" hidden>Opening application…</p>
-  <section id="workspace-welcome"><h1>Branchline Workspace</h1><p>Choose an application. Open applications remain in their own content windows when you switch.</p><p class="preview-note">Integration preview — use test accounts and save important work before leaving this page.</p><nav id="workspace-choices" aria-label="Choose an application"></nav><a href="../">Return to the current Workspace</a></section>
+  <section id="workspace-welcome"><h1>Branchline Workspace</h1><p>Choose an application. Open applications remain in their own content windows when you switch.</p><p class="preview-note">Save your work before closing or updating the workspace.</p><nav id="workspace-choices" aria-label="Choose an application"></nav><a href="../?legacy=1">Open legacy launcher (exits this workspace)</a></section>
 </main>
-<script src="./shell.js" defer></script>
+<script src="./shell.js?v=2026120101" defer></script>
+<script>if("serviceWorker" in navigator)navigator.serviceWorker.register("../../sw.js").catch(()=>{});</script>
 </body>
 </html>
