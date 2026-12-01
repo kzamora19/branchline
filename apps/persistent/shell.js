@@ -9,7 +9,7 @@
     {id:"megaframe",name:"MegaFrame Studio",icon:"megaframe.png",path:"/first-megasaver-ptg/studios/local-demo/?studio=megaframe"},
     {id:"flyer",name:"MegaFlyer Studio",icon:"megaflyer.png",path:"/first-megasaver-ptg/studios/local-demo/?studio=flyer"},
     {id:"megapost",name:"MegaPost Studio",icon:"megapost.svg",path:"/first-megasaver-ptg/studios/megapost/"},
-    {id:"desk",name:"Data Desk",icon:"data-desk.png",path:"/first-megasaver-ptg/data-desk/",tool:true},
+    {id:"desk",name:"Data Desk",icon:"data-desk.png",path:"/first-megasaver-ptg/data-desk/local-demo/",tool:true},
   ];
   const descriptions=Object.freeze({
     ptg:"Search fictional sample products and generate test price tags. Use staging sign-in for authorized protected features.",
