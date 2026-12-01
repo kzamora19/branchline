@@ -86,6 +86,7 @@ const assert = require("node:assert/strict");
     await targetQuestion.locator("summary").waitFor();
     try { await targetQuestion.locator("p").first().waitFor({timeout:10000}); } catch(error) { console.error("Management navigation diagnostics:",await helper.textContent(),await targetQuestion.getAttribute("open"),await salesFrame.getAttribute("src"));throw error; }
     assert.equal(await targetQuestion.getAttribute("open"),"");
+    await helper.waitFor({state:"hidden",timeout:10000});
     assert.equal(await helper.isVisible(),false);
     assert.equal(await salesFrame.getAttribute("data-r6-test-identity"),"kept");
     // A real visible authorized dialog must still block assistant navigation.
