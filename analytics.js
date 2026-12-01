@@ -844,8 +844,32 @@
       grossProfit: null, grossMargin: null };
   }
 
+  // Aggregate quality signals only. Scope and source selection are the caller's responsibility.
+  function executiveDataQuality({ sales = [], facts = [], branchIds = [], targetBranchIds = [], from, to }) {
+    const ids = new Set(branchIds), scope = sales.filter(sale => ids.has(sale.branch_id) && sale.sold_on >= from && sale.sold_on <= to && !/^RET-/i.test(sale.invoice_number || ""));
+    const seen = new Map();
+    for (const sale of scope) {
+      const invoice = String(sale.invoice_number || "").trim().toLowerCase();
+      if (invoice) {
+        const key = JSON.stringify([sale.branch_id, invoice]);
+        seen.set(key,(seen.get(key)||0)+1);
+      }
+    }
+    const scopedFacts = facts.filter(row=>ids.has(row.branchId)&&row.date>=from&&row.date<=to&&!row.summary);
+    return {
+      invoicesReviewed: scope.length,
+      missingAddress: scope.filter(row=>!String(row.city||"").trim()||!String(row.barangay||"").trim()).length,
+      missingInvoice: scope.filter(row=>!String(row.invoice_number||"").trim()).length,
+      duplicateInvoiceGroups: [...seen.values()].filter(n=>n>1).length,
+      unassignedInvoices: scope.filter(row=>!row.ps_id).length,
+      unclassifiedLines: scopedFacts.filter(row=>!String(row.category||"").trim()||!String(row.subCategory||"").trim()).length,
+      invalidLineAmounts: scopedFacts.filter(row=>!Number.isFinite(row.amount)||!Number.isFinite(row.quantity)).length,
+      missingTargets: [...ids].filter(id=>!targetBranchIds.includes(id)).length
+    };
+  }
+
   const api = {
-    executiveMetrics,
+    executiveMetrics, executiveDataQuality,
     salesLineAmount,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
     paymentMix, comparisonPaymentMode, buildInsights, UNSPECIFIED,
