@@ -84,7 +84,7 @@ test("Top 10 ranking uses scoped, actual line sales and excludes test invoices a
     { id: "e", ps_id: "good", branch_id: "A", sold_on: "2026-10-18", customer_name: "Normal", invoice_number: "126" },
   ];
   const ctx = vm.createContext({
-    isSalesStaff: vm.runInNewContext(app.match(/const isSalesStaff = ([^;]+);/)[1]),
+    roundedPsTarget: vm.runInNewContext(app.slice(app.indexOf("  function roundedPsTarget("), app.indexOf("  function personalTargetProgress(")) + "\nroundedPsTarget;"),
     liveData: { profiles: people, sales, targets: [{ branch_id: "A", month: "2026-11", amount: 1000 }],
       branches: [{ id: "A", name: "Santiago" }],
       psWalkins: [
@@ -108,8 +108,8 @@ test("Top 10 ranking uses scoped, actual line sales and excludes test invoices a
   assert.equal(ranked.length, 1);
   assert.equal(ranked[0].total, 500);
   assert.equal(ranked[0].transactions, 1);
-  assert.equal(ranked[0].targetShare, 1000);
-  assert.equal(ranked[0].progress, 50);
+  assert.equal(ranked[0].targetShare, 50000);
+  assert.equal(ranked[0].progress, 1);
   assert.equal(ranked[0].assisted, 10);
   assert.equal(ranked[0].conversion, 10);
   vm.runInContext('ui.rankBrand = "LG"', ctx);
