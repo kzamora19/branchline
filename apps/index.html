@@ -1,6 +1,16 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script>
+// Preserve the installed start URL; the legacy launcher is a manual rollback path.
+if(window.self===window.top&&new URLSearchParams(location.search).get('legacy')!=='1'){
+ const target=new URL('./persistent/',location.href);
+ const app=new URLSearchParams(location.search).get('app');
+ if(['ptg','sales','megaframe','flyer','megapost','desk'].includes(app))target.searchParams.set('app',app);
+ document.documentElement.style.visibility='hidden';
+ location.replace(target.href);
+}
+</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#132d51">
@@ -60,8 +70,8 @@ main .cards .app-icon{width:60px;height:60px;flex:0 0 60px;object-fit:contain;bo
 @media(max-width:620px){.dashboard-panels{grid-template-columns:1fr}}
 @media(max-width:370px){body main nav.cards,body.bl-launcher-rail main nav.cards{grid-template-columns:1fr}}
 </style>
-<link rel="stylesheet" href="/branchline/updates/check.css?v=2026113003">
-<script defer src="/branchline/updates/check.js?v=2026113003" data-branchline-web-release data-sequence="2026113003" data-release-label="Web release 2026.11.30.3"></script>
+<link rel="stylesheet" href="/branchline/updates/check.css?v=2026120101">
+<script defer src="/branchline/updates/check.js?v=2026120101" data-branchline-web-release data-sequence="2026120101" data-release-label="Web release 2026.12.01.1"></script>
 <link rel="stylesheet" href="/branchline/widgets/floating-widgets.css?v=2026112504">
 <link rel="stylesheet" href="/branchline/widgets/help-panel.css?v=2026112504">
 <script defer src="/branchline/widgets/floating-widgets.js?v=2026112504"></script>
