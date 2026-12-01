@@ -40,7 +40,7 @@ function start(){
     if(id===activeRequest&&message==="Opened the evidence-based answer inside Sales Tracker.")controller?.close();
    };
    const timer=root.setTimeout(()=>finish("Management analysis not available yet. Open Sales Tracker Overview and try again."),6000);
-   doc.dispatchEvent(new CustomEvent("branchline-r6-management-navigation",{detail:{key,respond:finish}}));
+   doc.dispatchEvent(new CustomEvent("branchline-r6-management-navigation",{detail:{key,respond:finish,isActive:()=>id===activeRequest&&!done}}));
   });
  }
  try{
