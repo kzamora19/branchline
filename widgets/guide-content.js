@@ -12,16 +12,23 @@ const entries=[
 {id:"frame-backup",app:"megaframe-studio",title:"Back up or retrieve a project",keywords:"cloud google drive save restore backup",steps:["When available, open the manual encrypted cloud project backup panel.","Use Refresh projects to locate a project; select Back up selected project to back it up.","To retrieve an existing backup, select Retrieve cloud project. Google Drive backup controls are available only where configured."]},
 {id:"flyer-access",app:"flyer-studio",title:"Open MegaFlyer Studio",keywords:"flyer sale artwork access editor",steps:["Select MegaFlyer Studio in Branchline Quick Launch.","Complete PTG authorization if prompted.","Open the promotional artwork workspace using your authorized account."]},
 {id:"flyer-backup",app:"flyer-studio",title:"Back up or retrieve a flyer project",keywords:"cloud drive save restore backup",steps:["Open the available cloud project backup panel.","Select Back up current project to create a backup.","To retrieve an existing backup, select Retrieve from cloud. Use Google Drive controls only when configured."]}
+,
+{id:"megapost-preview",app:"megapost-studio",title:"Compare MegaPost artwork formats",keywords:"square story landscape preview export png",steps:["Open MegaPost Studio and your local or authorized project.","Open Multi-format draft previews. Compare the square, story and landscape drafts without changing the selected canvas.","Review the text and layout. Use authorized export controls for actual publication; the comparison thumbnails are watermarked."]},
+{id:"desk-health",app:"data-desk",title:"Review system health and catalog data",keywords:"data desk health catalog imports dry run access",steps:["Use Data Desk Local review for fictional workbooks only; it performs no database writes.","For verified staging access, sign in to the authorized Data Desk and open System Health & Access Review.","Run the read-only checks. Unavailable or unchecked services must not be treated as healthy."]},
+{id:"workspace-health",app:"workspace",title:"Check local workspace health",keywords:"performance frame loading switch storage diagnostics",steps:["Open Workspace Home or the account Workspace tools menu.","Choose Local workspace health and review the six application frame observations.","A loaded frame does not verify the database, authorization or backup integrity. Use separately authorized service checks."]},
+{id:"management-intelligence",app:"sales-tracker",title:"Review evidence-based management questions",keywords:"management assistant target pace projection performance inventory data quality",steps:["Open Sales Tracker Overview as an authorized manager, district manager or administrator.","Select a management question from the floating assistant or Executive Management Dashboard.","Open supporting analysis and review the reported coverage. Missing evidence is not a confirmed zero and the suggestions are not automatic instructions."]}
 ];
 for(const e of entries){Object.freeze(e.steps);Object.freeze(e);}
 Object.freeze(entries);
-const names=Object.freeze({workspace:"Branchline Workspace","sales-tracker":"Sales Tracker","price-tag-generator":"Price Tag Generator","megaframe-studio":"MegaFrame Studio","flyer-studio":"MegaFlyer Studio"});
+const names=Object.freeze({workspace:"Branchline Workspace","sales-tracker":"Sales Tracker","price-tag-generator":"Price Tag Generator","megaframe-studio":"MegaFrame Studio","flyer-studio":"MegaFlyer Studio","megapost-studio":"MegaPost Studio","data-desk":"Data Desk"});
 function contextFor(path,search=""){
  if(typeof path!=="string")return "workspace";
  if(path.startsWith("/megaframe-studio/"))return "megaframe-studio";
  if(path.startsWith("/flyer-studio/"))return "flyer-studio";
  if(path.startsWith("/first-megasaver-ptg/")){
   if(path.startsWith("/first-megasaver-ptg/workspace/mobile"))return "workspace";
+  if(path.startsWith("/first-megasaver-ptg/data-desk"))return "data-desk";
+  if(path.startsWith("/first-megasaver-ptg/studios/megapost"))return "megapost-studio";
   if(path.startsWith("/first-megasaver-ptg/studios/")){
    const s=new URLSearchParams(search).get("studio");
    if(s==="megaframe")return "megaframe-studio";if(s==="flyer")return "flyer-studio";
