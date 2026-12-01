@@ -469,7 +469,11 @@
       update,
       async finish() {
         update(100, "Workspace ready");
-        await new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+        // Hidden retained frames may not receive animation callbacks.
+        await new Promise(resolve => {
+          const timer = window.setTimeout(resolve, 150);
+          window.requestAnimationFrame(() => window.requestAnimationFrame(() => { window.clearTimeout(timer); resolve(); }));
+        });
       },
     };
   }
@@ -561,11 +565,14 @@
         ? periodDay().slice(0, 7)
         : ui.month || currentMonth();
       // Every branch holds an identical copy of the catalog, so one branch's copy is enough (keeps the app fast).
-      let catalogBranch = profile.branch_id;
-      if (!catalogBranch) {
-        const probe = await client.from("products").select("branch_id").eq("active", true).limit(1);
-        catalogBranch = probe.data?.[0]?.branch_id || null;
-      }
+      const catalogRequest = (async () => {
+        let catalogBranch = profile.branch_id;
+        if (!catalogBranch) {
+          const probe = await client.from("products").select("branch_id").eq("active", true).limit(1);
+          catalogBranch = probe.data?.[0]?.branch_id || null;
+        }
+        return fetchAll("products", "id,branch_id,barcode,model_description,brand,category,sub_category,active,srp", [["model_description", true], ["id", true]], query => (catalogBranch ? query.eq("branch_id", catalogBranch) : query).eq("active", true));
+      })();
       const requests = [
         fetchAll("branches", "id,name,district_id,code,transfer_sequence", [["name", true], ["id", true]]),
         fetchAll("districts", "id,name", [["name", true], ["id", true]]),
@@ -573,7 +580,7 @@
         demoStore ? Promise.resolve({ data: [], error: null })
           : fetchAll("ps_monthly_targets", "id,branch_id,ps_id,month,amount", [["month", false], ["id", true]]),
         fetchAll("sales",         "id,branch_id,ps_id,ps_name,salesperson_code,customer_name,invoice_number,sold_on,payment_mode,city,barangay,fulfillment_method,created_at,updated_at", [["sold_on", false], ["id", true]]),
-                fetchAll("products", "id,branch_id,barcode,model_description,brand,category,sub_category,active,srp", [["model_description", true], ["id", true]], query => (catalogBranch ? query.eq("branch_id", catalogBranch) : query).eq("active", true)),
+        catalogRequest,
         fetchAll("profiles", "id,full_name,role,branch_id,district_id,assigned_brand,active,login_id,email,salesperson_code", [["id", true]]),
         fetchAll("brand_targets", "id,branch_id,month,brand,amount", [["month", false], ["id", true]]),
         fetchAll("sale_lines",         "id,sale_id,barcode,model_description,brand,category,sub_category,srp,selling_price,quantity", [["id", true]]),
@@ -701,6 +708,9 @@
           ...(profile.role === "admin" ? [["Push messages", pushMessages], ["Push schedules", pushSchedules]] : []),
         ].filter(([, result]) => result.error).map(([label]) => label),
       };
+      // Independent forecast/calendar reads overlap the remaining inventory wait.
+      // Capture failures now so a sign-out cannot leave an unhandled rejection.
+      const contextRequest = Promise.all([loadClimateContext(client), loadEventCalendar(client)]).then(data => ({data,error:null}), error => ({data:null,error}));
       loading.update(70, "Loading inventory...");
       try {
         const inventory = await inventoryRequest;
@@ -720,8 +730,10 @@
             : "Reload to retry. If this continues, share this error with your administrator.";
         liveData.inventoryError = `Inventory is unavailable: ${error.message}. ${advice}`;
       }
-      const [climate, calendar] = await Promise.all([loadClimateContext(client), loadEventCalendar(client)]);
+      const contextResult = await contextRequest;
       if (sequence !== loadSequence || !currentSession) return;
+      if (contextResult.error) throw contextResult.error;
+      const [climate, calendar] = contextResult.data;
       liveData.climate = climate;
       liveData.calendar = calendar;
 
@@ -7632,15 +7644,19 @@
   }
 
   let transferPollBusy = false;
+  function workspaceInForeground() {
+    return document.visibilityState === "visible" && !document.documentElement.classList.contains("bl-workspace-inactive");
+  }
+
   async function refreshTransferAlerts() {
     if (transferPollBusy || !currentProfile || isSalesStaff(currentProfile.role) || !liveData || workspaceWrites || modalRoot ||
-        document.visibilityState !== "visible" || (activePage === "inventory" && ["import","transfer"].includes(ui.invView))) return;
+        !workspaceInForeground() || (activePage === "inventory" && ["import","transfer"].includes(ui.invView))) return;
     const capturedClient = client, profileId = currentProfile.id;
     transferPollBusy = true;
     try {
       const batches = checkResult(await fetchAllFrom(capturedClient, "inventory_transfer_batches", "*", [["requested_at",false],["id",true]]),
         "Unable to refresh transfer approvals");
-      if (client !== capturedClient || currentProfile?.id !== profileId) return;
+      if (client !== capturedClient || currentProfile?.id !== profileId || !workspaceInForeground()) return;
       const changed = JSON.stringify(batches) !== JSON.stringify(liveData.inventoryTransferBatches);
       const oldStates = new Map((liveData.inventoryTransferBatches || []).map(batch => [batch.id,batch.status]));
       const received = batches.some(batch => batch.status === "received" && oldStates.get(batch.id) !== "received");
@@ -7662,7 +7678,7 @@
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible" || !currentProfile || !liveData?.inventoryStock?.length || workspaceWrites || modalRoot) return;
+    if (!workspaceInForeground() || !currentProfile || !liveData?.inventoryStock?.length || workspaceWrites || modalRoot) return;
     const dayKey = `${demoStore ? "demo" : "live"}:${currentProfile.id}:${window.BranchlineDemo.philippineDate()}`;
     if (inventoryReminderChecked === dayKey) return;
     refreshInventoryData().then(showInventoryReminder).catch(error => {
