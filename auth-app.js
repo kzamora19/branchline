@@ -7791,7 +7791,6 @@
 
   // onSubmit(form) may return HTML to show as a result view; returning nothing closes the modal.
   function openModal({ title, intro = "", body, submitLabel = "Save", wide = false, inline = false, readOnly = false, headerAction = "", onSubmit, onReady }) {
-    if (workspaceWrites) throw new Error("A save is still in progress. Finish it before opening another form.");
     if (!inline) closeModal();
     const root = document.createElement("div");
     root.className = inline ? "inventory-form-panel" : "dlg-backdrop";
