@@ -74,4 +74,4 @@
 #account-status:empty{display:none}
 
 /* One consistent artwork footprint for all five header tiles; preserve button hit areas. */
-#workspace-apps button img{transform:scale(.93);transform-origin:center}
+#workspace-apps button img{aspect-ratio:1;object-fit:contain;transform:scale(.93);transform-origin:center}
