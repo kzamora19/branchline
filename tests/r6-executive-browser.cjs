@@ -23,6 +23,27 @@ const assert = require("node:assert/strict");
     await group.locator("summary").click();
     assert.equal(await group.getAttribute("open"),"");
     assert.equal(await group.locator("table").isVisible(),true);
+    const scorecard=panel.getByRole("region",{name:"PS Performance Scorecard"});
+    await scorecard.getByText("Preview scorecard weights",{exact:true}).click();
+    await scorecard.getByRole("button",{name:"Validate draft weights"}).click();
+    assert.match(await scorecard.locator("[data-r6-score-status]").innerText(),/Draft valid: 100%/);
+    await scorecard.locator('[data-r6-score-weight="achievement"]').fill("41");
+    await scorecard.getByRole("button",{name:"Validate draft weights"}).click();
+    assert.match(await scorecard.locator("[data-r6-score-status]").innerText(),/must total 100%/);
+    const question=panel.getByText("Why are we behind our monthly target?",{exact:true});
+    await question.click();
+    await question.locator("..").getByRole("button",{name:"View supporting analysis"}).click();
+    assert.equal(await panel.locator("#r6-sales-diagnostic").getAttribute("open"),"");
+    await panel.getByRole("button",{name:"Explore company-to-transaction drill-down"}).click();
+    const drill=page.getByRole("dialog",{name:"Universal analytical drill-down"});
+    await drill.waitFor();
+    const first=drill.locator("[data-r6-drill-row]").first();
+    if(await first.count()){
+      await first.click();assert.ok(await drill.getByRole("heading",{name:"District",exact:true}).count());
+      await drill.getByRole("button",{name:"Back one level"}).click();
+      assert.ok(await drill.getByRole("heading",{name:"Company",exact:true}).count());
+    }
+    await drill.getByRole("button",{name:"Close",exact:true}).last().click();
     await page.locator("#demo-role").selectOption("ps");
     await panel.waitFor({state:"detached",timeout:30000});
     assert.deepEqual(errors,[]);
