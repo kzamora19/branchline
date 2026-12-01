@@ -8,9 +8,9 @@
 <link rel="icon" href="../../icons/r6/Approved.branchline.png?v=r6-install-20261124-11">
 <meta name="referrer" content="no-referrer">
 <title>Branchline Workspace</title>
-<link rel="stylesheet" href="./shell.css?v=2026120102">
-<link rel="stylesheet" href="/branchline/updates/check.css?v=2026120102">
-<script defer src="/branchline/updates/check.js?v=2026120102" data-branchline-web-release data-sequence="2026120102" data-release-label="Web release 2026.12.01.2"></script>
+<link rel="stylesheet" href="./shell.css?v=2026120103">
+<link rel="stylesheet" href="/branchline/updates/check.css?v=2026120103">
+<script defer src="/branchline/updates/check.js?v=2026120103" data-branchline-web-release data-sequence="2026120103" data-release-label="Web release 2026.12.01.3"></script>
 <link rel="stylesheet" href="/branchline/widgets/floating-widgets.css?v=2026112504">
 <link rel="stylesheet" href="/branchline/widgets/help-panel.css?v=2026112504">
 <script defer src="/branchline/widgets/floating-widgets.js?v=2026112504"></script>
@@ -33,9 +33,18 @@
 </header>
 <main id="workspace-content">
   <p id="workspace-loading" role="status" hidden>Opening application…</p>
-  <section id="workspace-welcome"><h1>Branchline Workspace</h1><p>Open an application to get started. You can switch between open applications and return to your work.</p><nav id="workspace-choices" aria-label="Choose an application"></nav><p class="preview-note">Save your work before closing or updating Branchline.</p></section>
+  <section id="workspace-welcome" aria-label="Workspace dashboard">
+    <div class="welcome-heading"><h1>Welcome to Branchline Workspace</h1><p>Choose an application to continue.</p></div>
+    <h2 class="dashboard-label">Quick Launch</h2>
+    <nav id="workspace-choices" aria-label="Choose an application"></nav>
+    <div class="dashboard-panels">
+      <section class="dashboard-panel"><h2>Continue Working</h2><p id="workspace-recent-empty">Open an application to start working.</p><nav id="workspace-recent" aria-label="Open application sessions"></nav></section>
+      <section class="dashboard-panel"><h2>Account</h2><p>Sign-in and access are verified by each application. Select an application to manage its account.</p></section>
+      <section class="dashboard-panel"><h2>Workspace Status</h2><p id="workspace-release"></p><p id="workspace-installation"></p><p>Save your work before closing or updating Branchline.</p></section>
+    </div>
+  </section>
 </main>
-<script src="./shell.js?v=2026120102" defer></script>
+<script src="./shell.js?v=2026120103" defer></script>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("../../sw.js").catch(()=>{});</script>
 </body>
 </html>
