@@ -73,11 +73,11 @@
 #workspace-account-tools[open] summary::after{content:" ▴"}
 #account-status:empty{display:none}
 
-/* One consistent artwork footprint for all five header tiles; preserve button hit areas. */
-#workspace-apps button img{aspect-ratio:1;object-fit:contain;transform:scale(.93);transform-origin:center}
-
-/* MegaPost fills more of its SVG canvas; compensate optically without changing artwork or hit area. */
-#workspace-apps button[data-app="megapost"] img{transform:scale(.86)}
-
-/* Follow the original PNG alpha contour with the same cyan outline as MegaPost. */
-#workspace-apps button:not([data-app="megapost"]) img{filter:url("#workspace-app-icon-outline")}
+/* Shared visible tile: identical shape, outline and dimensions, independent of the source artwork.
+ * Preserve existing navigation button hit areas and selected-app indicator. */
+#workspace-apps button{display:grid;place-items:center;aspect-ratio:1}
+#workspace-apps .workspace-icon-tile{position:relative;display:block;width:90%;aspect-ratio:1;border-radius:24%;overflow:hidden;background:linear-gradient(155deg,#075bff,#06368f);isolation:isolate}
+#workspace-apps .workspace-icon-tile::after{content:"";position:absolute;inset:0;border:clamp(1px,.13vw,1.5px) solid #48c9ff;border-radius:inherit;box-sizing:border-box;pointer-events:none;z-index:1}
+#workspace-apps .workspace-icon-tile img{position:absolute;top:50%;left:50%;width:112%;height:112%;max-width:none;object-fit:contain;transform:translate(-50%,-50%)}
+/* Compensate for MegaPost's narrower source margins; keep its full symbol and lettering. */
+#workspace-apps button[data-app="megapost"] .workspace-icon-tile img{width:108%;height:108%}
