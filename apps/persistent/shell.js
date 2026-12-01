@@ -21,6 +21,7 @@
   });
   const frames = new Map();
   const observations = new Map();
+  const loadStarts = new WeakMap();
   const healthDialog=document.getElementById("workspace-health");
   function observed(id,patch){observations.set(id,{...observations.get(id),...patch,at:new Date().toISOString()});if(healthDialog?.open)renderHealth();}
   function renderHealth(){
@@ -28,7 +29,7 @@
     tbody.replaceChildren();
     for(const app of apps){
       const row=document.createElement("tr"),f=frames.get(app.id),o=observations.get(app.id);
-      const status=!f?(o?"Frame removed":"Not opened"):f.dataset.ready==="true"?(knownDocument(f)?"Local document observed":"Document inaccessible or route unrecognized"):"Waiting for document";
+      const status=!f?(o?"Frame removed":"Not opened"):o?.error?"Frame error observed":f.dataset.ready==="true"?(knownDocument(f)?"Local document observed":"Document inaccessible or route unrecognized"):"Waiting for document";
       const ms=v=>Number.isFinite(v)?Math.round(v)+" ms":"Not measured";
       for(const value of [app.name,status,o?.at?new Date(o.at).toLocaleTimeString():"Not observed",ms(o?.loadMs),ms(o?.switchMs)]){
         const td=document.createElement("td");td.style.padding="8px";td.style.borderBottom="1px solid #e2e8f0";td.textContent=value;row.append(td);
@@ -212,10 +213,10 @@
       frame.referrerPolicy="no-referrer";
       frame.allow="clipboard-write; web-share";
       frame.src=new URL(app.path,location.origin).href;
-      let loadStarted=performance.now();
-      frame.addEventListener("load",()=>{attach(frame);frame.dataset.ready="true";const duration=performance.now()-loadStarted;loadStarted=performance.now();observed(id,{loadMs:duration,switchMs:current===id?duration:undefined});if(current===id){frame.hidden=false;pending.hidden=true;sync();}});
-      frame.addEventListener("error",()=>observed(id,{loadMs:undefined,switchMs:undefined}));
-      observed(id,{loadMs:undefined,switchMs:undefined});
+      loadStarts.set(frame,performance.now());
+      frame.addEventListener("load",()=>{attach(frame);frame.dataset.ready="true";const start=loadStarts.get(frame),duration=Number.isFinite(start)?performance.now()-start:undefined;loadStarts.delete(frame);observed(id,{error:false,loadMs:duration,switchMs:current===id?duration:undefined});if(current===id){frame.hidden=false;pending.hidden=true;sync();}});
+      frame.addEventListener("error",()=>{loadStarts.delete(frame);observed(id,{error:true,loadMs:undefined,switchMs:undefined});});
+      observed(id,{error:false,loadMs:undefined,switchMs:undefined});
       frames.set(id,frame);content.append(frame);
     }
     for(const [key,frame] of frames){frame.hidden=key!==id||frame.dataset.ready!=="true";setForeground(frame);if(key!==id){const doc=knownDocument(frame);const bell=doc?.querySelector("#bl-release-check>.bl-update-bell");if(bell?.getAttribute("aria-expanded")==="true")bell.click();}}
@@ -263,6 +264,7 @@
     if(!app||!frame||!knownDocument(frame))return;
     if(!window.confirm("Reopen the selected application for authorization? Unsaved work in that application may be lost."))return;
     frame.dataset.ready="false";frame.hidden=true;pending.hidden=false;account.open=false;
+    loadStarts.set(frame,performance.now());observed(current,{error:false,loadMs:undefined,switchMs:undefined});
     frame.src=new URL(app.path,location.origin).href;
   });
   document.getElementById("workspace-home").addEventListener("click",()=>open(null));
