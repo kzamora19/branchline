@@ -1034,6 +1034,55 @@
   }
 
   // Measured change decomposition using comparable recorded traffic days only.
+  // Compare matched branch-days, not merely equal numbers of traffic rows.
+  function executiveDriverInputs({index,branchIds=[],rulesByBranch={},from,to,storeCounts=[],transactions=[]}){
+    const coverage=executiveCoverage({index,branchIds,rulesByBranch,from,to});
+    if(!coverage.complete||coverage.amount===null)return null;
+    const ids=new Set(branchIds),required=new Set(),counts=new Map();
+    const key=(b,d)=>JSON.stringify([b,d]);
+    for(const id of ids){
+      const rules=rulesByBranch[id]||makeRules("all",[]);
+      for(let date=from;date<=to;date=addDays(date,1)){
+        // Include recorded activity on nominally closed days, so the numerator and denominator align.
+        if(isSellingDay(date,rules)||index?.get(id)?.get(date)?.valid)required.add(key(id,date));
+      }
+    }
+    for(const row of storeCounts){
+      const date=String(row.counted_on||"").slice(0,10),k=key(row.branch_id,date),n=Number(row.visitors);
+      if(!required.has(k))continue;
+      if(row.visitors==null||!Number.isInteger(n)||n<0||counts.has(k))return null;
+      counts.set(k,n);
+    }
+    if(!required.size||counts.size!==required.size)return null;
+    const purchases=new Set();
+    for(const t of transactions){
+      if(!ids.has(t.branchId)||t.date<from||t.date>to)continue;
+      if(!required.has(key(t.branchId,t.date))||!t.id)return null;
+      purchases.add(JSON.stringify([t.branchId,t.id]));
+    }
+    const visitors=[...counts.values()].reduce((a,b)=>a+b,0);
+    if(visitors<=0||purchases.size<=0)return null;
+    return {visitors,purchases:purchases.size,sales:coverage.amount};
+  }
+
+  // Deterministic management prompts: no forecast or financial claim without source evidence.
+  function executiveReviewActions({metrics={},coverage={},quality={},inventory=[],coaching=[]}={}){
+    const out=[];
+    const add=(key,priority,title,detail)=>out.push({key,priority,title,detail});
+    if(!coverage.complete)add("coverage","high","Confirm daily sales coverage","Review missing or invalid branch-day records before interpreting performance.");
+    if(quality.missingTargets>0)add("targets","high","Review missing branch targets",quality.missingTargets+" authorized branch(es) lack a recorded target.");
+    if(quality.duplicateInvoiceGroups>0)add("invoices","high","Review possible duplicate invoices",quality.duplicateInvoiceGroups+" invoice group(s) flagged; do not delete records automatically.");
+    if(quality.invalidLineAmounts>0)add("amounts","high","Review invalid sales amounts",quality.invalidLineAmounts+" line(s) need validation against source documents.");
+    if(coverage.complete&&Number.isFinite(metrics.achievement)&&Number.isFinite(metrics.expected)&&metrics.achievement<metrics.expected)
+      add("pace","medium","Investigate below-target pace","Review counted traffic, conversion, average purchase value and stock availability before assigning a cause.");
+    const stockouts=inventory.filter(r=>r.review==="Stockout candidate").length;
+    if(stockouts)add("stock","medium","Review possible stockouts",stockouts+" product/branch record(s) have zero current stock and positive recorded net units.");
+    const missing=coaching.filter(r=>r.target==null).length;
+    if(missing)add("ps-target","medium","Verify PS target allocation",missing+" active PS record(s) lack a derived target.");
+    if(quality.missingAddress>0||quality.unclassifiedLines>0)add("classification","review","Complete record classifications","Review missing addresses and product classifications before drawing market conclusions.");
+    return out;
+  }
+
   function executiveDrivers(current,prior){
     const valid=x=>x&&[x.visitors,x.purchases,x.sales].every(Number.isFinite)&&x.visitors>0&&x.purchases>0;
     if(!valid(current)||!valid(prior))return null;
@@ -1091,7 +1140,7 @@
   }
 
   const api = {
-    executiveInventory, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDrivers, executiveProfitability,
+    executiveInventory, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
     executiveMetrics, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
     salesLineAmount,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
