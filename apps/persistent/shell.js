@@ -6,18 +6,18 @@
   const apps = [
     {id:"ptg",name:"Price Tag Generator",icon:"ptg.png",path:"/first-megasaver-ptg/demo/"},
     {id:"sales",name:"Sales Tracker",icon:"sales.png",path:"/branchline/"},
-    {id:"megaframe",name:"MegaFrame Studio",icon:"megaframe.png",path:"/first-megasaver-ptg/studios/?studio=megaframe"},
-    {id:"flyer",name:"MegaFlyer Studio",icon:"megaflyer.png",path:"/first-megasaver-ptg/studios/?studio=flyer"},
+    {id:"megaframe",name:"MegaFrame Studio",icon:"megaframe.png",path:"/first-megasaver-ptg/studios/local-demo/?studio=megaframe"},
+    {id:"flyer",name:"MegaFlyer Studio",icon:"megaflyer.png",path:"/first-megasaver-ptg/studios/local-demo/?studio=flyer"},
     {id:"megapost",name:"MegaPost Studio",icon:"megapost.svg",path:"/first-megasaver-ptg/studios/megapost/"},
     {id:"desk",name:"Data Desk",icon:"data-desk.png",path:"/first-megasaver-ptg/data-desk/",tool:true},
   ];
   const descriptions=Object.freeze({
     ptg:"Search fictional sample products and generate test price tags. Use staging sign-in for authorized protected features.",
     sales:"Monitor sales, performance, targets, and inventory.",
-    megaframe:"Create photo frames, collages, and personalized layouts.",
-    flyer:"Create promotional flyers and marketing artwork.",
-    megapost:"Create promotional social media advertisements.",
-    desk:"Access data imports and administrative tools."
+    megaframe:"Local sample photo workshop; authorized staging editor available separately.",
+    flyer:"Local sample flyer workshop; authorized staging editor available separately.",
+    megapost:"Test the local artwork and layer editor with fictional product details.",
+    desk:"Validate sample catalogs locally; staging administration still requires authorization."
   });
   const frames = new Map();
   const artwork="../../icons/r6/Approved.";
