@@ -86,3 +86,18 @@ test("persistent workspace entry and rollback retain the original installation a
 
 // Include target-entry regressions in the required release suite.
 require("../target-branch-context.test.cjs");
+
+test("header icons share the original MegaPost tile geometry and scale without changing launcher artwork",()=>{
+ const original=read("icons/r6/Approved.megapost.svg");
+ const tile=original.match(/<rect x="5" y="5" width="182" height="182" rx="36"[^>]+\/>/)[0];
+ const css=read("apps/persistent/shell.css"),js=read("apps/persistent/shell.js"),sw=read("sw.js");
+ for(const id of ["ptg","sales","megaframe","megaflyer"]){
+  const p="icons/r6/Header."+id+".svg",art=read(p);
+  assert.match(art,/viewBox="0 0 192 192"/);
+  assert.ok(art.includes(tile));
+  assert.ok(sw.includes('"./'+p+'"'));
+ }
+ assert.ok(css.includes('#workspace-apps button img{transform:scale(.93);transform-origin:center}'));
+ assert.ok(js.includes('compact&&app.id!=="megapost"'));
+ assert.ok(js.includes('artwork+app.icon'));
+});
