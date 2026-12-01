@@ -20,6 +20,8 @@ try {
  const documentLoads=new Map();
  const gatewayLoads={megaframe:0,flyer:0};
  const gatewayEvents=[];
+ const searches=[];
+ let releaseSlowSearch;
  const ticket="T".repeat(43), challenge="C".repeat(43);
  const sid="00000000-0000-4000-8000-000000000001";
  // Synthetic credentials exist only in this browser test. No production credentials.
@@ -52,6 +54,11 @@ try {
        if(u.pathname.endsWith("/ptg-auth"))return denied?json(route,{ok:false,message:"Synthetic authorization revoked"},401):json(route,{ok:true,account:identity});
        if(u.pathname.endsWith("/ptg-studio-access"))return denied?json(route,{ok:false},403):json(route,{ok:true,ticket});
        if(u.pathname.endsWith("/ptg-logos"))return json(route,{ok:true,logos:{}});
+       if(u.pathname.endsWith("/ptg-products")&&body.action==="search"){
+         searches.push(body.q);
+         if(body.q==="slow-fixture")await new Promise(resolve=>{releaseSlowSearch=resolve;});
+         return json(route,{ok:true,products:[],total:0,page:1,campaigns:[]}).catch(()=>{});
+       }
        return json(route,{ok:true,products:[],offers:[],branches:[],result:[],rows:[],memos:[],data:[]});
      }
      const studio=u.pathname.endsWith("/megaframe-editor-delivery")?"megaframe":u.pathname.endsWith("/flyer-editor-delivery")?"flyer":null;
@@ -117,8 +124,34 @@ try {
  const innerFlyer=flyer.frameLocator("#studio-editor-frame");
  await diagnostics("flyer",()=>innerFlyer.getByLabel("Unsaved studio project").fill("Unfinished flyer",{timeout:45000}));
  assert.ok(!(await flyer.locator("#studio-editor-frame").getAttribute("sandbox")).includes("allow-same-origin"));
- await select("ptg");
+ const ptg=await select("ptg");
  await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Synthetic Branchline Test Account",{},{timeout:45000});
+ const searchBox=ptg.getByLabel("Search brand, model, barcode, description");
+ await searchBox.waitFor({state:"visible",timeout:45000});
+ await searchBox.evaluate(el=>{
+   const win=el.ownerDocument.defaultView;
+   const original=win.fetch.bind(win);
+   win.__searchAborts=[];
+   win.fetch=(url,options)=>{
+     if(String(url).endsWith("/ptg-products")&&typeof options?.body==="string"){
+       const body=JSON.parse(options.body);
+       if(body.action==="search"&&body.q==="slow-fixture")options.signal?.addEventListener("abort",()=>win.__searchAborts.push(body.q),{once:true});
+     }
+     return original(url,options);
+   };
+ });
+ await searchBox.fill("slow-fixture");
+ await searchBox.press("Enter");
+ for(let attempt=0;!searches.includes("slow-fixture")&&attempt<100;attempt++)await new Promise(r=>setTimeout(r,50));
+ assert.ok(searches.includes("slow-fixture"),"Slow search reached the synthetic endpoint");
+ try{
+   await searchBox.fill("fast-fixture");
+   await searchBox.press("Enter");
+   await ptg.getByRole("button",{name:"SEARCH",exact:true}).waitFor({state:"visible",timeout:5000});
+   assert.ok(searches.includes("fast-fixture"),"Replacement search completed while first response was held");
+   assert.deepEqual(await searchBox.evaluate(el=>el.ownerDocument.defaultView.__searchAborts),["slow-fixture"]);
+   console.log("PASS: newer PTG search cancels superseded browser request without waiting for its response.");
+ }finally{releaseSlowSearch?.();}
  await select("megapost");
  assert.equal(await post.getByLabel("Project name").inputValue(),"Unfinished MegaPost design");
  assert.equal(await post.getByLabel("Exact product barcode").inputValue(),"00000528");
