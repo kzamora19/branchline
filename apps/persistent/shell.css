@@ -15,3 +15,5 @@
 @media(max-width:760px){#workspace-header{grid-template-columns:36px minmax(0,1fr) 36px minmax(100px,40vw);gap:5px}#workspace-company{height:40px}#workspace-apps{grid-column:1/-1;grid-row:2;justify-content:center}#workspace-apps button{width:38px}#workspace-notifications{grid-column:3;grid-row:1}#workspace-account{grid-column:4;grid-row:1}#workspace-account strong{font-size:12px}#workspace-account small{font-size:11px}}
 
 #workspace-loading{position:absolute;inset:0;margin:0;display:grid;place-items:center;color:#506984}#workspace-loading[hidden]{display:none}#workspace-header button:disabled{cursor:default;opacity:.55}
+
+#workspace-header #bl-release-check{position:absolute;right:16px;bottom:8px;width:0;height:0;margin:0}#workspace-header #bl-release-check>.bl-update-bell{display:none!important}#workspace-header #bl-update-dropdown{top:8px;right:0}
