@@ -84,7 +84,7 @@
     }
 
     const bubble=doc.createElement("div");bubble.id="bl-widget-speech";bubble.className="bl-widget-speech";bubble.hidden=true;bubble.setAttribute("role","tooltip");region.append(bubble);
-    const appNames={"sales-tracker":"Sales Tracker","price-tag-generator":"PTG","megaframe-studio":"MegaFrame","flyer-studio":"MegaFlyer",workspace:"Branchline"};
+    const appNames={"sales-tracker":"Sales Tracker","price-tag-generator":"PTG","megaframe-studio":"MegaFrame","flyer-studio":"MegaFlyer","megapost-studio":"MegaPost","data-desk":"Data Desk",workspace:"Branchline"};
     const events=new root.AbortController();const listenerOptions={signal:events.signal};
     let bubbleAnchor=null,originalDescription=null,bubbleKey="",bubbleTimer=0,bubbleExpiry=0,touchPreview=null,suppressTouchClickUntil=0;
     function messageFor(key){
