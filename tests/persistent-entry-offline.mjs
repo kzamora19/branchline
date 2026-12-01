@@ -9,8 +9,18 @@ try{
  await page.waitForURL(origin+"/apps/persistent/");
  await page.locator("#workspace-header").waitFor({state:"visible"});
  await page.waitForFunction(async()=>!!navigator.serviceWorker.controller,undefined,{timeout:45000});
- const cached=await page.evaluate(async()=>{const keys=await caches.keys();const name=keys.find(n=>n.startsWith("branchline-shell-"));if(!name)return [];return (await (await caches.open(name)).keys()).map(r=>new URL(r.url).pathname+new URL(r.url).search);});
- for(const path of ["/apps/","/apps/?legacy=1","/apps/persistent/"])assert.ok(cached.includes(path),"Precached "+path);
+ const cacheDetails=await page.evaluate(async()=>{
+   await navigator.serviceWorker.ready;
+   const names=await caches.keys();
+   const records=await Promise.all(names.filter(n=>n.startsWith("branchline-shell-")).map(async name=>({name,urls:(await (await caches.open(name)).keys()).map(r=>r.url)})));
+   const registration=await navigator.serviceWorker.getRegistration();
+   return {scope:registration?.scope,controller:navigator.serviceWorker.controller?.scriptURL,records};
+ });
+ console.log("Service worker cache:",JSON.stringify({scope:cacheDetails.scope,controller:cacheDetails.controller,caches:cacheDetails.records.map(r=>({name:r.name,count:r.urls.length,entries:r.urls.filter(url=>new URL(url).pathname.includes("/apps/"))}))}));
+ assert.equal(cacheDetails.scope,origin+"/");
+ for(const entry of ["/apps/","/apps/?legacy=1","/apps/persistent/"]){
+   assert.ok(cacheDetails.records.some(r=>r.urls.includes(origin+entry)),"Precached "+entry);
+ }
  await ctx.setOffline(true);
  await page.goto(origin+"/apps/",{waitUntil:"domcontentloaded"});
  await page.waitForURL(origin+"/apps/persistent/");
