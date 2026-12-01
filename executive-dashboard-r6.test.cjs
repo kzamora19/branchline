@@ -181,3 +181,30 @@ test("R6 inventory XYZ and supply require complete detailed branch-day evidence"
  const summaries=A.executiveInventory({...base,coverageFacts:[...facts,{branchId:"s",date:from,amount:100,summary:true}]});
  assert.equal(summaries[0].xyz,null);assert.equal(summaries[0].daysSupply,null);
 });
+
+test("R6 inventory health classifies only supported branch/barcode positions and guards unknown evidence",()=>{
+  const base={branchId:"s",stock:10,historyComplete:true,historyDays:90,purchaseDays:10,netUnits:15,daysSupply:60};
+  const rows=[
+    {...base,barcode:"healthy"},
+    {...base,barcode:"over",daysSupply:91},
+    {...base,barcode:"slow",purchaseDays:3,daysSupply:200},
+    {...base,barcode:"dead",purchaseDays:0,netUnits:0,daysSupply:null},
+    {...base,barcode:"unknown",historyComplete:false},
+    {...base,barcode:"returns",purchaseDays:2,netUnits:0,daysSupply:null},
+    {...base,barcode:"zero",stock:0},
+    {...base,barcode:"missing",stock:null},
+    {...base,barcode:"healthy"},
+    {...base,branchId:"other",barcode:"healthy"}
+  ];
+  const groups=A.executiveInventoryHealth(rows);
+  assert.deepEqual(groups.map(g=>g.count),[2,1,1,1,3,1]);
+  assert.equal(groups[3].rows[0].barcode,"dead");
+  assert.equal(A.executiveInventoryHealth([{...base,barcode:"over",daysSupply:91}],{overstockDays:100})[0].count,1);
+  assert.throws(()=>A.executiveInventoryHealth(rows,{minimumHistoryDays:0}),/thresholds/);
+});
+test("R6 health does not classify partial history as zero demand",()=>{
+  const products=[{branch_id:"s",barcode:"a",quantity:10}];
+  const rows=A.executiveInventory({products,facts:[],branchIds:["s"],today:"2026-11-30"});
+  assert.equal(rows[0].historyComplete,false);
+  assert.equal(A.executiveInventoryHealth(rows)[4].count,1);
+});
