@@ -38,6 +38,22 @@ const assert = require("node:assert/strict");
       "No horizontal overflow on mobile");
     assert.deepEqual(failures,[],"Runtime errors: "+failures.join("; "));
     console.log("PASS: Sales navigation omits the duplicate Applications page and preserves shortcuts.");
+    const headerPage=await browser.newPage({viewport:{width:1440,height:920}});
+    try {
+      await headerPage.goto("http://127.0.0.1:4173/apps/persistent/",{waitUntil:"domcontentloaded"});
+      const images=headerPage.locator("#workspace-apps button img");
+      await images.last().waitFor({state:"visible"});
+      assert.equal(await images.count(),5);
+      await headerPage.waitForFunction(()=>Array.from(document.querySelectorAll("#workspace-apps button img")).every(img=>img.complete&&img.naturalWidth>0));
+      const expected=["ptg.png","sales.png","megaframe.png","megaflyer.png","megapost.svg"];
+      for(const width of [1440,390]){
+        await headerPage.setViewportSize({width,height:920});
+        const icons=await images.evaluateAll(imgs=>imgs.map(img=>({file:img.getAttribute("src").split("/").pop(),width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,loaded:img.complete&&img.naturalWidth>0})));
+        assert.deepEqual(icons.map(icon=>icon.file),expected.map(name=>"Approved."+name));
+        assert.ok(icons.every(icon=>icon.loaded&&icon.width>0&&Math.abs(icon.width-icon.height)<1&&Math.abs(icon.width-icons[0].width)<1),"All five official header icons must be loaded and equally sized");
+      }
+      console.log("PASS: all five approved header icons load at equal dimensions on desktop and mobile.");
+    } finally {await headerPage.close();}
   } finally {
     await browser.close();
   }
