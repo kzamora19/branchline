@@ -154,3 +154,35 @@ test("real return APIs atomically post negative lines, restore stock/serials, en
     assert.equal((await call("select can_return_sale($1) ok",[id(21)]))[0].ok,false);
   }finally{await db.close();}
 });
+
+
+test("transaction return opens directly by sale ID and blocks fully returned invoices", async () => {
+  const {openSalesReturn}=await import(pathToFileURL(path.join(__dirname,"sales-returns.mjs")));
+  for (const remaining of [0,1]) {
+    const calls=[], status={textContent:""}, target={innerHTML:""}, submit={disabled:false};
+    const form={
+      elements:{invoice:{value:"selected-sale"},returned_on:{min:""}},
+      closest:()=>({classList:{add(){}}}),
+      querySelector:selector=>selector==="[data-return-status]"?status:selector==="[data-return-details]"?target:submit,
+      addEventListener(){}
+    };
+    let modal;
+    openSalesReturn({
+      saleId:"selected-sale", today:"2026-12-01", escapeHTML:v=>String(v??""), formatMoney:String,
+      openModal:options=>{modal=options;},
+      rpc:async(name,args)=>{calls.push([name,args]);return {sale:{id:"selected-sale",sold_on:"2026-11-30"},branch:"Santiago",
+        lines:[{id:"line",barcode:"01",quantity:1,remaining,serials:[],selling_price:100,model_description:"Product"}]};}
+    });
+    assert.match(modal.body,/name="invoice" type="hidden" value="selected-sale"/);
+    assert.doesNotMatch(modal.body,/data-return-find|name="reference"/);
+    modal.onReady(form);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(calls,[["return_sale_details",{p_sale:"selected-sale"}]]);
+    assert.equal(submit.disabled,remaining===0);
+    if(!remaining)assert.match(status.textContent,/already been returned/);
+  }
+  const app=fs.readFileSync(path.join(__dirname,"auth-app.js"),"utf8");
+  assert.doesNotMatch(app,/data-open="sales-return"/);
+  assert.match(app,/headerAction:.*data-transaction-return/);
+  assert.match(app,/saleId: sale.id/);
+});
