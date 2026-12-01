@@ -3639,13 +3639,15 @@
 
         const current = { from: monthStart, to: through };
         const previous = { from: A.monthStart(A.shiftMonth(month, -1)), to: A.sameDayPriorMonth(through) };
-        const dims = [["brand", "Brand"], ["product", "Product"]];
+        const dims = [["brand", "Brand"], ["category", "Category"], ["subcategory", "Subcategory"], ["product", "Product"]];
         if (!isPs) dims.push(["ps", "Product Specialist"]);
         if (!isPs && ids.size > 1) dims.push(["branch", "Branch"]);
         if (!isPs && new Set([...ids].map(id => liveData.branches.find(b => b.id === id)?.district_id)).size > 1) dims.push(["district", "District"]);
         const dim = dims.some(([value]) => value === ui.anDim) ? ui.anDim : "brand";
         const keyOf = {
           brand: f => f.brand,
+          category: f => f.category || "Unclassified",
+          subcategory: f => `${f.category || "Unclassified"} / ${f.subCategory || "Unclassified"}`,
           product: f => f.product,
           ps: f => liveData.profiles.find(p => p.id === f.psId)?.full_name || titleCase(f.psName || "") || "Staff member",
           branch: f => branchName(f.branchId),
@@ -3779,6 +3781,7 @@
       currentAvailable:covered(A.monthStart(month),through),
       priorAvailable:covered(A.monthStart(priorThrough.slice(0,7)),priorThrough)
     });
+    const quality = A.executiveDataQuality({sales:liveData.sales.filter(sale=>!isTestSale(sale,liveData.testPsIds)), facts, branchIds:[...ids], targetBranchIds:targets.map(row=>row.branch_id), from:A.monthStart(month),to:through});
     const money = v=>v==null?"Unavailable":formatMoney(v);
     const rate = v=>v==null?"Unavailable":(v*100).toFixed(1)+"%";
     const card=(label,value,note)=>`<article class="connected-metric"><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong><small>${escapeHTML(note)}</small></article>`;
@@ -3794,8 +3797,10 @@
     const scaleMin=Math.min(0,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value));
     const pts=points=>points.map(p=>`${40+(p.day-1)*680/Math.max(1,m.series.days-1)},${185-(p.value-scaleMin)*155/(scaleMax-scaleMin)}`).join(" ");
     const chart=m.series.actual.length?`<div class="connected-table-wrap"><svg role="img" aria-label="Monthly cumulative net sales, expected pace and forecast" viewBox="0 0 760 220" style="width:100%;min-width:300px;max-height:300px"><line x1="40" y1="185" x2="720" y2="185" stroke="#cbd5e1"/><polyline points="${pts(m.expectedSeries)}" fill="none" stroke="#64748b" stroke-width="2"/><polyline points="${pts(m.series.actual)}" fill="none" stroke="#1457c8" stroke-width="3"/><polyline points="${pts(m.series.forecast)}" fill="none" stroke="#0e9688" stroke-width="3" stroke-dasharray="7 5"/><text x="40" y="208" font-size="12" fill="currentColor">Day 1</text><text x="720" y="208" text-anchor="end" font-size="12" fill="currentColor">Day ${m.series.days}</text></svg><p class="an-note">Blue: actual · Gray: expected target pace · Dashed teal: forecast</p></div>`:"";
+    const qualityRows=[["Missing city/barangay",quality.missingAddress],["Missing invoice numbers",quality.missingInvoice],["Potential duplicate invoice groups",quality.duplicateInvoiceGroups],["Unassigned invoices",quality.unassignedInvoices],["Unclassified product lines",quality.unclassifiedLines],["Invalid line amounts",quality.invalidLineAmounts],["Branches missing a target",quality.missingTargets]];
+    const qualityHTML=`<details><summary>Data quality signals (${quality.invoicesReviewed} purchase invoices reviewed)</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Check</th><th>Records flagged</th></tr></thead><tbody>${qualityRows.map(([label,count])=>`<tr><td>${escapeHTML(label)}</td><td>${count}</td></tr>`).join("")}</tbody></table></div><p class="an-note">Flags are review signals, not proven errors. Historical summary-only data cannot be audited at invoice level.</p></details>`;
     const status=m.achievement==null||m.expected==null?"Target pace cannot be evaluated with the available records.":m.achievement>=m.expected?"Recorded sales are on or above expected pace.":"Recorded sales are behind expected pace. Review the existing traffic and brand insights.";
-    return `<section class="connected-panel" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p><div class="connected-metrics">${cards}</div>${chart}<p role="status">${escapeHTML(status)}</p><p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
+    return `<section class="connected-panel" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p><div class="connected-metrics">${cards}</div>${chart}<p role="status">${escapeHTML(status)}</p>${qualityHTML}<p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
   }
 
   function renderOverview() {
