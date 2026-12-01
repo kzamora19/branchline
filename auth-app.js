@@ -3823,7 +3823,7 @@
         district: true,
         branch: true,
         period: true,
-        actions: `${isPs || currentProfile.role === "admin" ? '<button class="button button-primary record-sale-floating" type="button" data-open="sale">+ Record sale</button>' : ""}${["ps","ae","manager","district_manager","admin"].includes(currentProfile.role) ? '<button class="button button-outline" type="button" data-open="sales-return">&minus; Sales return</button>' : ""}`,
+        actions: `${isPs || currentProfile.role === "admin" ? '<button class="button button-primary record-sale-floating" type="button" data-open="sale">+ Record sale</button>' : ""}`,
       }),
       () => {
         const ids = scopeBranchIds();
@@ -3991,12 +3991,14 @@
     if (!sale) throw new Error("This transaction is no longer available in your sales scope. Refresh the sales view.");
     const lines = linesForSale(sale.id);
     const canEdit = isSalesStaff(currentProfile.role) || canCorrectBundleSale(currentProfile.role);
+    const canOfferReturn = ["ps","ae","manager","district_manager","admin"].includes(currentProfile.role) &&
+      !isTestSale(sale, liveData.testPsIds) && lines.some(line => Number(line.quantity) > 0);
     const fee = ["manager", "district_manager", "admin"].includes(currentProfile.role)
       ? liveData.deliveryGuaranties.find(item => item.sale_id === sale.id)?.amount : null;
     const detail = (label, value) => `<div><dt>${label}</dt><dd>${escapeHTML(value || "—")}</dd></div>`;
     const person = liveData.profiles.find(profile => profile.id === sale.ps_id)?.full_name || titleCase(sale.ps_name || "") || "Staff member";
     openModal({ title: `Transaction · ${sale.invoice_number}`, readOnly: true, wide: true,
-      headerAction: exportButton("data-transaction-export", "Download transaction"),
+      headerAction: `${canOfferReturn ? '<button class="button button-outline button-small" type="button" data-transaction-return disabled title="Checking return eligibility">− Sales return</button>' : ""}${exportButton("data-transaction-export", "Download transaction")}`,
       intro: isTestSale(sale, liveData.testPsIds) ? "TEST transaction — not counted in sales totals." : "",
       body: `${returnToHistory ? '<button class="button button-outline button-small" type="button" data-return-customer>← Back to Purchase History</button>' : ""}<dl class="sale-detail-info">${detail("Customer", sale.customer_name)}${detail("Address", addressOf(sale))}${detail("Sale date", sale.sold_on)}${detail("Product Specialist", person)}${detail("Branch", branchName(sale.branch_id))}${detail("Payment", sale.payment_mode)}${detail("Delivery / Pick up", fulfillmentLabel(sale))}${detail("Recorded", new Date(sale.created_at).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" }))}</dl>
         <div data-sale-promotions role="status">${demoStore ? "" : "Checking promotion details..."}</div>
@@ -4006,7 +4008,44 @@
         ${fee == null ? "" : `<p>Delivery Guarranty: ${formatMoney(Number(fee))} · Not included in sales total.</p>`}
         <div class="sale-log-actions">${canEdit ? `<button class="button button-outline" type="button" data-edit-sale="${escapeHTML(sale.id)}">Edit</button>` : ""}${currentProfile.role === "admin" ? `<button class="button button-outline button-danger" type="button" data-delete-sale="${escapeHTML(sale.id)}">Delete</button>` : ""}</div>`,
       onReady: form => {
-        const download = form.closest(".dlg").querySelector("[data-transaction-export]");
+        const dialog = form.closest(".dlg");
+        const returnButton = dialog.querySelector("[data-transaction-return]");
+        if (returnButton) {
+          const returnClient = client, returnProfile = currentProfile.id;
+          const sameAccount = () => client === returnClient && currentProfile?.id === returnProfile;
+          const rpc = async (name, args) => {
+            if (!sameAccount()) throw new Error("The account changed. Reopen Sales return.");
+            if (demoStore) throw new Error("Sales returns require a live workspace; no demo stock or sales were changed.");
+            const { data, error } = await returnClient.rpc(name, args);
+            if (error) throw error;
+            if (!sameAccount()) throw new Error("The account changed. Reload the current workspace before continuing.");
+            return data;
+          };
+          if (demoStore) returnButton.title = "Sales returns require a live workspace.";
+          else rpc("return_sale_details", { p_sale: sale.id }).then(detail => {
+            if (!form.isConnected || !sameAccount()) return;
+            const eligible = detail?.sale?.id === sale.id && detail.lines?.some(line => Number(line.remaining) > 0);
+            returnButton.disabled = !eligible;
+            returnButton.title = eligible ? "Return products from this transaction" : "No eligible products remain to return";
+          }).catch(error => {
+            if (!form.isConnected) return;
+            returnButton.title = "Return eligibility could not be verified. Reopen the transaction to retry.";
+            console.warn("Unable to verify return eligibility.", error);
+          });
+          returnButton.addEventListener("click", async () => {
+            if (returnButton.disabled) return;
+            returnButton.disabled = true;
+            try {
+              const { openSalesReturn } = await import("./sales-returns.mjs");
+              if (!form.isConnected || !sameAccount()) return;
+              openSalesReturn({ openModal, escapeHTML, today: localISODate(), formatMoney, refresh: refreshData, rpc, saleId: sale.id });
+            } catch (error) {
+              if (form.isConnected) { returnButton.disabled = false; alert(friendlyError(error)); }
+              console.error("Sales return could not open.", error);
+            }
+          });
+        }
+        const download = dialog.querySelector("[data-transaction-export]");
         download.addEventListener("click", () => chooseExportFormat(download, format => {
           const metadata = [...form.querySelectorAll(".sale-detail-info > div")].map(field =>
             [field.querySelector("dt").textContent, field.querySelector("dd").textContent]);
@@ -9777,24 +9816,6 @@
     if (open === "promotion-review") openPromotionReviewModal().catch(error => {
       console.error("Unable to open promotion review.", error); alert(friendlyError(error));
     });
-    if (open === "sales-return") {
-      if (!["ps","ae","manager","district_manager","admin"].includes(currentProfile.role)) {
-        alert("This account cannot post sales returns.");
-        return;
-      }
-      const returnClient = client, returnProfile = currentProfile.id;
-      import("./sales-returns.mjs").then(({ openSalesReturn }) => openSalesReturn({
-        openModal, escapeHTML, today: localISODate(), formatMoney, refresh: refreshData,
-        rpc: async (name, args) => {
-          if (client !== returnClient || currentProfile?.id !== returnProfile) throw new Error("The account changed. Reopen Sales return.");
-          if (demoStore) throw new Error("Sales returns require a live workspace; no demo stock or sales were changed.");
-          const { data, error } = await returnClient.rpc(name, args);
-          if (error) throw error;
-          if (client !== returnClient || currentProfile?.id !== returnProfile) throw new Error("The account changed. Reload the current workspace before continuing.");
-          return data;
-        },
-      })).catch(error => { console.error("Sales return could not open.",error); alert(friendlyError(error)); });
-    }
     const saleDetails = event.target.closest("[data-sale-details]");
     if (saleDetails) {
       try { openSaleDetails(saleDetails.dataset.saleDetails); }
