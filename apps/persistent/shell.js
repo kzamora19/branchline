@@ -35,6 +35,21 @@
   const menu=document.getElementById("workspace-menu");
   const pending=document.getElementById("workspace-loading");
   let current=null;
+  let observedDocument=null, accountObserver=null;
+  let observedNodes=[];
+  function watchIdentity(doc){
+    const nodes=doc?[...doc.querySelectorAll(".bl-r6-account,.ptg-r6-account,#workspace-account,.mp-account,#connected-user-name,#connected-user-role,#bl-release-check>.bl-update-bell,#connected-shell,#auth-screen")]:[];
+    if(doc===observedDocument&&nodes.length===observedNodes.length&&nodes.every((n,i)=>n===observedNodes[i]))return;
+    accountObserver?.disconnect();observedDocument=doc;observedNodes=nodes;
+    if(!doc)return;
+    accountObserver=new MutationObserver(()=>{if(activeDocument()===doc)sync();});
+    for(const node of nodes){const shell=node.id==="connected-shell"||node.id==="auth-screen";accountObserver.observe(node,{attributes:true,attributeFilter:["hidden","class","disabled","aria-expanded"],childList:!shell,characterData:!shell,subtree:!shell});}
+  }
+  function setForeground(frame,doc=knownDocument(frame)){
+    if(!doc)return;
+    const inactive=frame.dataset.app!==current;
+    if(doc.documentElement.classList.contains("bl-workspace-inactive")!==inactive)doc.documentElement.classList.toggle("bl-workspace-inactive",inactive);
+  }
   function knownDocument(frame){
     try{
       const url=new URL(frame.contentWindow.location.href);
@@ -74,6 +89,7 @@
       style.id="branchline-persistent-preview-css";style.textContent=embeddedCSS;doc.head.append(style);
     }
     doc.documentElement.classList.add("bl-persistent-embedded","bl-parent-bell","bl-mobile-embedded");
+    setForeground(frame,doc);
     if(attached.has(doc))return;
     attached.add(doc);
     // Only existing application switch links, never customer/project links or auth actions.
@@ -112,6 +128,7 @@
   }
   function sync(){
     const doc=activeDocument();
+    watchIdentity(doc);
     if(!doc){setText(accountName,current?"Account":"Branchline Workspace");setText(accountRole,current?"Sign in within the application":"Select an application");syncNotifications(null);accountControls.disabled=true;recover.hidden=true;menu.disabled=!current;return;}
     const selectors=[".bl-r6-account summary",".ptg-r6-account summary","#workspace-account:not([hidden]) summary",".mp-account summary"];
     let identity=selectors.map(s=>doc.querySelector(s)).find(el=>el&&!el.closest("[hidden]")&&el.querySelector("strong")?.textContent.trim());
@@ -162,7 +179,7 @@
       frame.addEventListener("load",()=>{attach(frame);frame.dataset.ready="true";if(current===id){frame.hidden=false;pending.hidden=true;sync();}});
       frames.set(id,frame);content.append(frame);
     }
-    for(const [key,frame] of frames){frame.hidden=key!==id||frame.dataset.ready!=="true";if(key!==id){const doc=knownDocument(frame);const bell=doc?.querySelector("#bl-release-check>.bl-update-bell");if(bell?.getAttribute("aria-expanded")==="true")bell.click();}}
+    for(const [key,frame] of frames){frame.hidden=key!==id||frame.dataset.ready!=="true";setForeground(frame);if(key!==id){const doc=knownDocument(frame);const bell=doc?.querySelector("#bl-release-check>.bl-update-bell");if(bell?.getAttribute("aria-expanded")==="true")bell.click();}}
     welcome.hidden=id!==null;
     if(id===null)renderRecent();
     pending.hidden=!id||frames.get(id)?.dataset.ready==="true";
@@ -227,8 +244,10 @@
   }
   notifications.addEventListener("click",showNotifications);
   appNotices.addEventListener("click",showNotifications);
-  // Only update the text and badge, never recreate the header or active frame.
-  window.setInterval(sync,350);
+  // Targeted mutation observers update account and badge promptly. A low-rate
+  // fallback detects newly mounted React account elements and widget changes.
+  window.setInterval(()=>{if(document.visibilityState==="visible")sync();},2000);
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")sync();});
   const requested=new URLSearchParams(location.search).get("app");
   open(apps.some(app=>app.id===requested)?requested:null);
 })();
