@@ -8,9 +8,9 @@
 <link rel="icon" href="../../icons/r6/Approved.branchline.png?v=r6-install-20261124-11">
 <meta name="referrer" content="no-referrer">
 <title>Branchline Workspace</title>
-<link rel="stylesheet" href="./shell.css?v=2026120114">
-<link rel="stylesheet" href="/branchline/updates/check.css?v=2026120114">
-<script defer src="/branchline/updates/check.js?v=2026120114" data-branchline-web-release data-sequence="2026120114" data-release-label="Web release 2026.12.01.14"></script>
+<link rel="stylesheet" href="./shell.css?v=2026120115">
+<link rel="stylesheet" href="/branchline/updates/check.css?v=2026120115">
+<script defer src="/branchline/updates/check.js?v=2026120115" data-branchline-web-release data-sequence="2026120115" data-release-label="Web release 2026.12.01.15"></script>
 <link rel="stylesheet" href="/branchline/widgets/floating-widgets.css?v=2026112504">
 <link rel="stylesheet" href="/branchline/widgets/help-panel.css?v=2026112504">
 <script defer src="/branchline/widgets/floating-widgets.js?v=2026112504"></script>
@@ -20,6 +20,14 @@
 <script defer src="/branchline/widgets/widget-bootstrap.js?v=2026120102" data-enable-widgets></script>
 </head>
 <body>
+  <svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;overflow:hidden">
+    <defs><filter id="workspace-app-icon-outline" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feMorphology in="SourceAlpha" operator="dilate" radius="0.85" result="expanded"/>
+      <feFlood flood-color="#48c9ff" result="cyan"/>
+      <feComposite in="cyan" in2="expanded" operator="in" result="outline"/>
+      <feMerge><feMergeNode in="outline"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter></defs>
+  </svg>
 <header id="workspace-header">
   <button id="workspace-menu" type="button" aria-label="Toggle active application menu" title="Toggle active application menu"><img src="../../icons/r6/Approved.branchline.png" alt=""></button>
   <button id="workspace-home" type="button" aria-label="Branchline Workspace Home"><img src="../../icons/r6/BranchlineWordartFull.png" alt="Branchline"></button>
@@ -44,7 +52,7 @@
     </div>
   </section>
 </main>
-<script src="./shell.js?v=2026120114" defer></script>
+<script src="./shell.js?v=2026120115" defer></script>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("../../sw.js").catch(()=>{});</script>
 </body>
 </html>
