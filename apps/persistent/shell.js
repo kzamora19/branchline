@@ -11,6 +11,14 @@
     {id:"megapost",name:"MegaPost Studio",icon:"megapost.svg",path:"/first-megasaver-ptg/studios/megapost/"},
     {id:"desk",name:"Data Desk",icon:"data-desk.png",path:"/first-megasaver-ptg/data-desk/",tool:true},
   ];
+  const descriptions=Object.freeze({
+    ptg:"Search products, manage prices, and generate price tags.",
+    sales:"Monitor sales, performance, targets, and inventory.",
+    megaframe:"Create photo frames, collages, and personalized layouts.",
+    flyer:"Create promotional flyers and marketing artwork.",
+    megapost:"Create promotional social media advertisements.",
+    desk:"Access data imports and administrative tools."
+  });
   const frames = new Map();
   const artwork="../../icons/r6/Approved.";
   const content=document.getElementById("workspace-content");
@@ -154,6 +162,7 @@
     }
     for(const [key,frame] of frames){frame.hidden=key!==id||frame.dataset.ready!=="true";if(key!==id){const doc=knownDocument(frame);const bell=doc?.querySelector("#bl-release-check>.bl-update-bell");if(bell?.getAttribute("aria-expanded")==="true")bell.click();}}
     welcome.hidden=id!==null;
+    if(id===null)renderRecent();
     pending.hidden=!id||frames.get(id)?.dataset.ready==="true";
     document.querySelectorAll("#workspace-apps [data-app]").forEach(b=>{if(b.dataset.app===id)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});
     if(id)attach(frames.get(id));
@@ -162,9 +171,29 @@
   function choice(app,compact){
     const button=document.createElement("button");button.type="button";button.dataset.app=app.id;button.title=app.name;button.setAttribute("aria-label","Open "+app.name);
     const img=document.createElement("img");img.src=artwork+app.icon;img.alt="";button.append(img);
-    if(!compact){const label=document.createElement("span");label.textContent=app.name;button.append(label);}
+    if(!compact){
+      button.className="dashboard-card";
+      const copy=document.createElement("span");copy.className="dashboard-card-copy";
+      const label=document.createElement("strong");label.textContent=app.name;
+      const description=document.createElement("small");description.textContent=descriptions[app.id];
+      copy.append(label,description);
+      const action=document.createElement("span");action.className="dashboard-open";action.textContent="Open application →";
+      button.append(copy,action);
+    }
     button.addEventListener("click",()=>open(app.id));return button;
   }
+  function renderRecent(){
+    const list=document.getElementById("workspace-recent");
+    list.replaceChildren();
+    for(const id of frames.keys()){
+      const app=apps.find(a=>a.id===id);
+      const button=document.createElement("button");button.type="button";button.dataset.app=id;button.textContent=app.name;
+      button.addEventListener("click",()=>open(id));list.append(button);
+    }
+    document.getElementById("workspace-recent-empty").hidden=frames.size>0;
+  }
+  document.getElementById("workspace-release").textContent=document.querySelector("[data-branchline-web-release]").dataset.releaseLabel;
+  document.getElementById("workspace-installation").textContent=window.chrome?.webview||window.matchMedia("(display-mode: standalone)").matches||navigator.standalone?"Branchline Workspace is installed on this device.":"Running in browser mode.";
   for(const app of apps){if(!app.tool)document.getElementById("workspace-apps").append(choice(app,true));document.getElementById("workspace-choices").append(choice(app,false));}
   document.getElementById("workspace-desk").addEventListener("click",()=>open("desk"));
   recover.addEventListener("click",()=>{
