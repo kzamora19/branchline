@@ -24,6 +24,7 @@ on:
       - 'apps/persistent/**'
       - 'tests/persistent-shell-browser.mjs'
       - 'tests/persistent-shell-real-sales.mjs'
+      - 'tests/persistent-entry-offline.mjs'
       - 'auth-app.js'
       - 'branchline-applications.js'
       - 'index.html'
@@ -65,3 +66,4 @@ jobs:
           node --check apps/persistent/shell.js
           node tests/persistent-shell-browser.mjs
           node tests/persistent-shell-real-sales.mjs
+          node tests/persistent-entry-offline.mjs
