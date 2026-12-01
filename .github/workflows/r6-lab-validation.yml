@@ -20,4 +20,7 @@ jobs:
         run: |
           node --check auth-app.js
           node --check analytics.js
-          node --test executive-dashboard-r6.test.cjs
+          node --check apps/persistent/shell.js
+          node --check apps/persistent/r6-local-widgets.js
+          node --check widgets/help-panel.js
+          node --test executive-dashboard-r6.test.cjs tests/r6-local-widgets.test.cjs
