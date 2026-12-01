@@ -3021,7 +3021,11 @@
   }
 
   function openPaymentTargetsModal() {
-    const branches = [...liveData.branches].sort((a, b) => natural(a.name, b.name));
+    const branches = targetBranches();
+    if (!branches.length) {
+      openModal({ title: "Payment mix targets", body: "<p>There are no branches in your scope yet.</p>", submitLabel: "OK", onSubmit: async () => {} });
+      return;
+    }
     const modes = liveData.paymentModes.map(item => item.name);
     const startBranch = branches.find(branch => branch.id === ui.branch)?.id || branches[0]?.id;
     const month = ui.month || currentMonth();
@@ -3031,7 +3035,7 @@
       intro: "Set a share target (%), a peso target, or both for each payment mode. In comparisons, Cash + COD are combined as Store Operations and Debit + Credit Card as Credit Card, including their targets. Targets are per branch/month; a new month starts empty until set or copied.",
       submitLabel: "Save targets",
       wide: true,
-      body: `${fieldHTML("Branch", "branch", selectHTML("branch", [...(branches.length > 1 ? [["all", `All my branches (${branches.length})`]] : []), ...branches.map(branch => [branch.id, branch.name])], startBranch))}
+      body: `${targetBranchField(branches, startBranch)}
         ${fieldHTML("Month", "month", `<input name="month" type="month" value="${month}" required>`)}
         <div class="connected-table-wrap"><table class="connected-table pm-table"><thead><tr><th>Payment mode</th><th>Share target (%)</th><th>Peso target (₱)</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>
         <p class="an-note" id="pm-note"></p>
@@ -3039,7 +3043,7 @@
       onReady: form => {
         const note = form.querySelector("#pm-note");
         const fill = (monthValue, silent) => {
-          const branchId = form.elements.branch.value;
+          const branchId = branches.length === 1 ? branches[0].id : form.elements.branch.value;
           modes.forEach((name, index) => { form.elements[`pct_${index}`].value = ""; form.elements[`amt_${index}`].value = ""; });
           if (branchId === "all") { if (!silent) note.textContent = "Applies to every listed branch. Blank rows are left unchanged."; return 0; }
           const found = liveData.paymentTargets.filter(row => row.branch_id === branchId && row.month.slice(0, 7) === monthValue);
@@ -3075,7 +3079,7 @@
         const shareTotal = entries.reduce((sum, entry) => sum + (entry.pct || 0), 0);
         if (shareTotal > 100.01) throw new Error(`The share targets add up to ${shareTotal.toFixed(2)}%. They must not exceed 100%.`);
         const selected = form.elements.branch.value;
-        const ids = selected === "all" ? branches.map(branch => branch.id) : [selected];
+        const ids = targetBranchIds(branches, selected);
         const monthDate = `${form.elements.month.value}-01`;
         const stamp = new Date().toISOString();
         const upserts = [];
@@ -7928,15 +7932,41 @@
   }
 
   // ---------- Targets ----------
-  function openTargetModal(existing) {
+  // Target writes use the authenticated branch context, independent of dashboard filters.
+  function targetBranches() {
     const branches = [...liveData.branches].sort((a, b) => natural(a.name, b.name));
+    return canPickBranch() ? branches : branches.filter(branch => branch.id === currentProfile.branch_id);
+  }
+
+  function targetBranchIds(branches, selected) {
+    if (!branches.length) throw new Error("There are no branches in your scope yet.");
+    if (branches.length === 1) return [branches[0].id];
+    if (selected === "all") return branches.map(branch => branch.id);
+    if (!branches.some(branch => branch.id === selected)) throw new Error("Choose a branch in your authorized scope.");
+    return [selected];
+  }
+
+  function targetBranchField(branches, selected, allowAll = true, locked = false) {
+    if (branches.length === 1) {
+      const branch = branches[0];
+      return fieldHTML("Assigned branch", "branch", `<input value="${escapeHTML(branch.name)}" readonly aria-label="Assigned branch"><input name="branch" type="hidden" value="${escapeHTML(branch.id)}">`);
+    }
+    return fieldHTML("Branch", "branch", selectHTML("branch", [...(allowAll && branches.length > 1 ? [["all", `All my branches (${branches.length})`]] : []), ...branches.map(branch => [branch.id, branch.name])], selected, locked ? "disabled" : ""));
+  }
+
+  function openTargetModal(existing) {
+    const branches = targetBranches();
+    if (!branches.length || (existing && !branches.some(branch => branch.id === existing.branch_id))) {
+      openModal({ title: "Target unavailable", body: "<p>No authorized branch for this target.</p>", submitLabel: "OK", onSubmit: async () => {} });
+      return;
+    }
     const month = existing ? existing.month.slice(0, 7) : ui.month || currentMonth();
     openModal({
       title: existing ? "Edit target" : "Set target",
       intro: "Targets apply to the branches you manage. Use / to combine brands (MIDEA / TOSHIBA). A category suffix applies only to its own brand (CARRIER / CONDURA - AIRCON). Scoped targets take that category out of the general brand target. CON- prefixes count with the base brand.",
       submitLabel: "Save target",
       body: `${fieldHTML("Type", "type", selectHTML("type", [["branch", "Branch target (all brands)"], ["brand", "Brand target"]], "branch", existing ? "disabled" : ""))}
-        ${fieldHTML("Branch", "branch", selectHTML("branch", [...(branches.length > 1 && !existing ? [["all", `All my branches (${branches.length})`]] : []), ...branches.map(branch => [branch.id, branch.name])], existing ? existing.branch_id : branches.length > 1 ? "all" : branches[0]?.id, existing ? "disabled" : ""))}
+        ${targetBranchField(branches, existing ? existing.branch_id : branches.length > 1 ? "all" : branches[0]?.id, !existing, !!existing)}
         <div id="brand-field" hidden>${fieldHTML("Brand", "brand", `<input name="brand" list="brand-options" autocomplete="off"><datalist id="brand-options">${knownBrands().map(brand => `<option value="${escapeHTML(brand)}"></option>`).join("")}</datalist>`)}</div>
         ${fieldHTML("Month", "month", `<input name="month" type="month" value="${month}" required>`)}
         ${fieldHTML("Target amount (₱)", "amount", `<input name="amount" type="number" min="0" step="0.01" value="${existing ? Number(existing.amount) : ""}" required>`)}`,
@@ -7951,8 +7981,7 @@
         if (type === "brand" && !brand) throw new Error("Enter the brand for this target.");
         const amount = Number(form.elements.amount.value);
         if (!Number.isFinite(amount) || amount < 0) throw new Error("Enter a valid target amount.");
-        const selected = form.elements.branch.value;
-        const ids = selected === "all" ? branches.map(branch => branch.id) : [selected];
+        const ids = targetBranchIds(branches, existing ? existing.branch_id : form.elements.branch.value);
         const monthDate = `${form.elements.month.value}-01`;
         const records = ids.map(id => ({
           dealer_id: currentProfile.dealer_id,
@@ -7972,25 +8001,26 @@
   }
 
   function openBulkTargetsModal() {
-    const branches = [...liveData.branches].sort((a, b) => natural(a.name, b.name));
+    const branches = targetBranches();
     if (!branches.length) {
       openModal({ title: "Add multiple targets", body: "<p>There are no branches in your scope yet.</p>", submitLabel: "OK", onSubmit: async () => {} });
       return;
     }
     const month = ui.month || currentMonth();
     const options = [["", "Select branch"], ...(branches.length > 1 ? [["all", `All my branches (${branches.length})`]] : []), ...branches.map(branch => [branch.id, branch.name])];
-    const rowHTML = index => `${selectHTML(`t${index}_branch`, options, "", `aria-label="Branch, row ${index + 1}"`)}<input name="t${index}_brand" list="brand-options" placeholder="Brand" aria-label="Brand, row ${index + 1}" autocomplete="off"><input name="t${index}_amount" type="number" min="0" step="0.01" placeholder="Target amount (₱)" aria-label="Target amount, row ${index + 1}">`;
+    const fixedBranch = branches.length === 1 ? branches[0] : null;
+    const rowHTML = index => `${fixedBranch ? "" : selectHTML(`t${index}_branch`, options, "", `aria-label="Branch, row ${index + 1}"`)}<input name="t${index}_brand" list="brand-options" placeholder="Brand" aria-label="Brand, row ${index + 1}" autocomplete="off"><input name="t${index}_amount" type="number" min="0" step="0.01" placeholder="Target amount (₱)" aria-label="Target amount, row ${index + 1}">`;
     openModal({
       title: "Add multiple targets",
       intro: "Fill one row per target. Blank rows are ignored. A target that already exists for the same branch, month and brand is replaced. Use / to combine brands; a category suffix applies only to its own brand. Scoped targets exclude that category from general brand targets. CON- prefixes count with the base brand.",
       submitLabel: "Save targets",
       wide: true,
-      body: `${fieldHTML("Type", "type", selectHTML("type", [["branch", "Branch targets (all brands)"], ["brand", "Brand targets"]], "branch"))}
+      body: `${fixedBranch ? targetBranchField(branches, fixedBranch.id) : ""}${fieldHTML("Type", "type", selectHTML("type", [["branch", "Branch targets (all brands)"], ["brand", "Brand targets"]], "branch"))}
         ${fieldHTML("Month", "month", `<input name="month" type="month" value="${month}" required>`)}
         <div class="bulk-users-head"><strong>Targets</strong><button class="button button-outline button-small" type="button" id="bulk-add-rows">+ Add more rows</button></div>
         <datalist id="brand-options">${knownBrands().map(brand => `<option value="${escapeHTML(brand)}"></option>`).join("")}</datalist>
-        <div class="bulk-grid bulk-grid-3">
-          <span class="bulk-label">Branch</span><span class="bulk-label">Brand (brand targets only)</span><span class="bulk-label">Target amount (₱)</span>
+        <div class="bulk-grid bulk-grid-3"${fixedBranch ? ' style="grid-template-columns:repeat(2,minmax(0,1fr))"' : ""}>
+          ${fixedBranch ? "" : '<span class="bulk-label">Branch</span>'}<span class="bulk-label">Brand (brand targets only)</span><span class="bulk-label">Target amount (₱)</span>
           <span id="bulk-rows" style="display:contents">${[0, 1, 2, 3, 4].map(rowHTML).join("")}</span>
         </div>`,
       onReady: form => {
@@ -8007,7 +8037,7 @@
           form.querySelector("#bulk-rows").appendChild(holder);
           count += 5;
           sync();
-          holder.querySelector("select")?.focus();
+          holder.querySelector("select, input:not([disabled])")?.focus();
         });
         form.bulkCount = () => count;
         sync();
@@ -8017,15 +8047,15 @@
         const monthDate = `${form.elements.month.value}-01`;
         const records = new Map();
         for (let index = 0; index < form.bulkCount(); index += 1) {
-          const branchValue = form.elements[`t${index}_branch`]?.value || "";
+          const branchValue = fixedBranch?.id || form.elements[`t${index}_branch`]?.value || "";
           const brand = isBrand ? titleCase((form.elements[`t${index}_brand`]?.value || "").trim()) : "";
           const amountText = (form.elements[`t${index}_amount`]?.value || "").trim();
-          if (!branchValue && !brand && !amountText) continue;
+          if ((!branchValue || fixedBranch) && !brand && !amountText) continue;
           if (!branchValue) throw new Error(`Row ${index + 1}: choose a branch.`);
           if (isBrand && !brand) throw new Error(`Row ${index + 1}: enter the brand.`);
           const amount = Number(amountText);
           if (!amountText || !Number.isFinite(amount) || amount < 0) throw new Error(`Row ${index + 1}: enter a valid target amount.`);
-          (branchValue === "all" ? branches.map(branch => branch.id) : [branchValue]).forEach(id => {
+          targetBranchIds(branches, branchValue).forEach(id => {
             records.set(isBrand ? `${id}|${brand.toLowerCase()}` : id, {
               dealer_id: currentProfile.dealer_id, branch_id: id, month: monthDate, amount, created_by: currentProfile.id, ...(isBrand ? { brand } : {}),
             });
