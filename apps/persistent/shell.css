@@ -78,3 +78,6 @@
 
 /* MegaPost fills more of its SVG canvas; compensate optically without changing artwork or hit area. */
 #workspace-apps button[data-app="megapost"] img{transform:scale(.86)}
+
+/* Follow the original PNG alpha contour with the same cyan outline as MegaPost. */
+#workspace-apps button:not([data-app="megapost"]) img{filter:url("#workspace-app-icon-outline")}
