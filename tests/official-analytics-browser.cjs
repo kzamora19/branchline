@@ -44,6 +44,14 @@ const assert = require("node:assert/strict");
     await group.locator("summary").click();
     assert.equal(await group.getAttribute("open"),"");
     assert.equal(await group.locator("table").isVisible(),true);
+    const returns = panel.locator("details").filter({
+      has: panel.getByText("Returns, fulfillment and staff sales", { exact: true }),
+    });
+    await returns.locator("summary").click();
+    await returns.getByRole("button", { name: "View recorded return reasons" }).click();
+    const returnReport = page.getByRole("dialog", { name: "Recorded sales returns" });
+    assert.match(await returnReport.locator("[data-return-report-status]").textContent(), /synthetic demo/);
+    await returnReport.getByRole("button", { name: "Close", exact: true }).last().click();
     const scorecard=panel.getByRole("region",{name:"PS Performance Scorecard"});
     await scorecard.getByText("Preview scorecard weights",{exact:true}).click();
     await scorecard.getByRole("button",{name:"Validate draft weights"}).click();
@@ -83,7 +91,7 @@ const assert = require("node:assert/strict");
       await page.locator('[data-filter="pdTrend"]').selectOption("wtd");
       if (await filters.getAttribute("open") !== null) await filters.locator("summary").click();
       const trendPanel = page.locator('section[data-pie-source="an-trend"]');
-      const trendToggle = trendPanel.getByRole("button", { name: /Trend by/ });
+      const trendToggle = trendPanel.getByRole("button", { name: /^Trend by/ });
       if (await trendToggle.getAttribute("aria-expanded") === "false") await trendToggle.click();
       const trend = trendPanel.locator('[data-table-key="an-trend"]');
       await trend.waitFor();

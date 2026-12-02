@@ -3918,6 +3918,56 @@
         };void load();
       }});
   }
+  function openRecordedSaleReturns() {
+    if (!["manager", "district_manager", "admin"].includes(currentProfile?.role)) return;
+    const A = window.BranchlineAnalytics;
+    const ids = scopeBranchIds();
+    const month = anchorMonth();
+    const today = localISODate();
+    const from = A.monthStart(month);
+    const through = ui.period === "day" ? periodDay() : month === today.slice(0, 7) ? today : A.monthEnd(month);
+    if (through > today) return;
+    const actor = currentProfile.id;
+    const role = currentProfile.role;
+    const reportClient = client;
+    const isCurrent = form => form.isConnected && client === reportClient &&
+      currentProfile?.id === actor && currentProfile?.role === role;
+    const returns = new Map();
+    for (const fact of analyticsFacts(ids, "price", true)) {
+      if (fact.date < from || fact.date > through || !(fact.quantity < 0) || !Number.isFinite(fact.amount)) continue;
+      returns.set(fact.saleId, (returns.get(fact.saleId) || 0) - fact.amount);
+    }
+    const rows = visibleSales().filter(sale => ids.has(sale.branch_id) && returns.has(sale.id));
+    rows.sort((a, b) => b.sold_on.localeCompare(a.sold_on) || a.id.localeCompare(b.id));
+    openModal({
+      title: "Recorded sales returns", wide: true, readOnly: true,
+      intro: `${from} to ${through} · ${rows.length} invoice(s) with recorded return lines. Older imports may have no linked reason.`,
+      body: '<p role="status" data-return-report-status></p><div data-return-report-table></div>',
+      onReady: async form => {
+        const status = form.querySelector("[data-return-report-status]");
+        if (demoStore) { status.textContent = "Linked return reasons are unavailable in the synthetic demo."; return; }
+        if (!rows.length) { status.textContent = "No returns in the selected branches and dates."; return; }
+        const reasons = new Map();
+        try {
+          status.textContent = "Loading documented reasons…";
+          for (let i = 0; i < rows.length; i += 50) {
+            if (!isCurrent(form)) return;
+            const batch = rows.slice(i, i + 50).map(row => row.id);
+            const result = await reportClient.from("sales_returns").select("return_sale_id,reason").in("return_sale_id", batch);
+            if (result.error) throw result.error;
+            for (const row of result.data) reasons.set(row.return_sale_id, row.reason);
+          }
+          if (!isCurrent(form)) return;
+          status.textContent = `${rows.filter(row => reasons.has(row.id)).length} invoice(s) with a documented reason.`;
+          form.querySelector("[data-return-report-table]").innerHTML = `<div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Date</th><th>Branch</th><th>Return invoice</th><th>Return value</th><th>Documented reason</th></tr></thead><tbody>${rows.map(row =>
+            `<tr><td>${escapeHTML(row.sold_on)}</td><td>${escapeHTML(branchName(row.branch_id))}</td><td>${escapeHTML(row.invoice_number || "—")}</td><td>${formatMoney(returns.get(row.id))}</td><td>${escapeHTML(reasons.get(row.id) || "Unavailable")}</td></tr>`).join("")}</tbody></table></div>`;
+        } catch (error) {
+          if (isCurrent(form)) status.textContent = "Documented return reasons could not be loaded.";
+        }
+      },
+    });
+  }
+
   function executiveDashboardPanel() {
     if (!["manager","district_manager","admin"].includes(currentProfile.role)) return "";
     const A = window.BranchlineAnalytics, ids = scopeBranchIds(), month = anchorMonth(), today = localISODate();
@@ -3984,7 +4034,7 @@
     const esc=escapeHTML;
     const periodTable=`<details><summary>Period comparisons & source coverage</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Period</th><th>Current dates / coverage</th><th>Recorded sales</th><th>Prior dates / coverage</th><th>Prior sales</th><th>Growth</th></tr></thead><tbody>${periods.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.from+" to "+p.to)}<br><small>${esc(evidence(p.current))}</small></td><td>${esc(money(p.current.amount))}</td><td>${esc(p.priorFrom+" to "+p.priorTo)}<br><small>${esc(evidence(p.prior))}</small></td><td>${esc(money(p.prior.amount))}</td><td>${esc(rate(p.growth))}</td></tr>`).join("")}</tbody></table></div><p class="an-note">Growth is withheld if either period lacks evidence for its selling branch-days. Transaction presence is not certification of a complete import. Missing days are not treated as confirmed zero.</p></details>`;
     const groupTable=(title,rows)=>`<h3>${esc(title)}</h3><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Group</th><th>Purchase invoices</th><th>Recorded sales</th></tr></thead><tbody>${rows.length?rows.map(r=>`<tr><td>${esc(r.key)}</td><td>${r.count}</td><td>${esc(money(r.amount))}</td></tr>`).join(""):'<tr><td colspan="3">No detail records available.</td></tr>'}</tbody></table></div>`;
-    const operations=`<details><summary>Returns, fulfillment and staff sales</summary><p class="an-note">Transaction-detail data only; historical monitoring summaries are excluded from these breakdowns. Staff role reflects the current recorded profile, not historical assignments. Delivery Guarranty is separate from sales.</p><div class="connected-metrics">${card("Recorded purchase sales",money(ops.purchases?ops.gross:null),`${ops.purchases} purchase invoice(s)`)}${card("Recorded return value",money(ops.returnInvoices?ops.returned:ops.purchases?0:null),`${ops.returnInvoices} invoice(s) with negative-quantity lines`)}${card("Return value / purchase sales",rate(ops.returnValueRatio),"Period value ratio; not a product defect or cohort return rate")}${card("Recorded Delivery Guarranty",money(ops.fulfillment.some(r=>r.key==="Delivery")?ops.feesTotal:null),`${ops.feeMissing} deliveries with no fee record; partial amounts possible`)}</div>${groupTable("Staff sales (net)",ops.staff)}${groupTable("Fulfillment (purchase sales)",ops.fulfillment)}<p class="an-note">${ops.unknown} invoice(s) have no valid detail lines for these breakdowns.</p></details>`;
+    const operations=`<details><summary>Returns, fulfillment and staff sales</summary><p class="an-note">Transaction-detail data only; historical monitoring summaries are excluded from these breakdowns. Staff role reflects the current recorded profile, not historical assignments. Delivery Guarranty is separate from sales.</p><div class="connected-metrics">${card("Recorded purchase sales",money(ops.purchases?ops.gross:null),`${ops.purchases} purchase invoice(s)`)}${card("Recorded return value",money(ops.returnInvoices?ops.returned:ops.purchases?0:null),`${ops.returnInvoices} invoice(s) with negative-quantity lines`)}${card("Return value / purchase sales",rate(ops.returnValueRatio),"Period value ratio; not a product defect or cohort return rate")}${card("Recorded Delivery Guarranty",money(ops.fulfillment.some(r=>r.key==="Delivery")?ops.feesTotal:null),`${ops.feeMissing} deliveries with no fee record; partial amounts possible`)}</div><p><button type="button" class="button button-outline button-small" data-executive-returns>View recorded return reasons</button></p>${groupTable("Staff sales (net)",ops.staff)}${groupTable("Fulfillment (purchase sales)",ops.fulfillment)}<p class="an-note">${ops.unknown} invoice(s) have no valid detail lines for these breakdowns.</p></details>`;
     const geography=`<details id="r6-geography"><summary>Geographical purchase activity</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>City / Municipality</th><th>Barangay</th><th>Purchase invoices</th><th>Recorded purchase sales</th></tr></thead><tbody>${ops.geography.length?ops.geography.map(r=>`<tr><td>${esc(r.city)}</td><td>${esc(r.barangay)}</td><td>${r.count}</td><td>${esc(money(r.amount))}</td></tr>`).join(""):'<tr><td colspan="4">No location group meets the minimum reporting threshold.</td></tr>'}</tbody></table></div><p class="an-note">Aggregated purchase activity only. ${ops.suppressedGeographyGroups} small groups withheld (fewer than five distinct recorded customer names); no customer names or individual addresses are shown. Missing address records and historical summary-only sales are excluded.</p></details>`;
     const from=A.monthStart(month),staff=liveData.profiles.filter(p=>!isTestProfile(p));
     const eligibleSales=liveData.sales.filter(s=>!isTestSale(s,liveData.testPsIds));
@@ -10214,6 +10264,7 @@
       event.preventDefault();const target=document.getElementById(r6Health.getAttribute("href").slice(1));
       if(target){target.closest("details").open=true;target.scrollIntoView({block:"nearest"});}
     }
+    if (event.target.closest("[data-executive-returns]")) { openRecordedSaleReturns(); return; }
     const executiveDay = event.target.closest("[data-executive-day]");
     if (executiveDay && ["manager","district_manager","admin"].includes(currentProfile.role)) openDailySalesLog(executiveDay.dataset.executiveDay, true, true);
     const salesDay = event.target.closest("[data-daily-sales-table-date]");
