@@ -4117,18 +4117,18 @@
     const driverHTML=`<details id="r6-sales-diagnostic"><summary>Sales change diagnostic</summary>${driverEvidence}${through === today ? '<p class="an-note">Today’s sales and store counts are in progress.</p>' : ""}${driverBars}${drivers?reportTable(["Measured contribution","Amount"],[["Traffic",money(drivers.traffic)],["Conversion",money(drivers.conversion)],["Net sales per purchase",money(drivers.ticket)],["Total recorded change",money(drivers.change)]]):'<p>Comparable full-period recorded sales and store counts are required before attributing the change.</p>'}<h3>Evidence-based review priorities</h3>${driverReview?.length?reportTable(["Measured contributor","Contribution","Suggested review"],driverReview.map(r=>[r.label,money(r.amount),r.review])):driverReview?"<p>No measured negative contribution; review the comparison inputs before making changes.</p>":"<p>Review priorities unavailable without a reconciled comparison.</p>"}<p class="an-note">Sequential mathematical decomposition, not evidence of causation. Compare customer objections, availability and financing separately.</p></details>`;
     const campaignComparisons = A.executiveCampaigns({events:liveData.calendar?.error?[]:liveData.calendar?.events||[],
       facts:reconciled,branchIds:[...ids],through,rulesByBranch});
-    const campaignHeaders = ["Event","From","Through","Branches","Before sales","Before coverage",
+    const campaignHeaders = ["Campaign reference","Event","From","Through","Branches","Before sales","Before coverage",
       "During sales","During coverage","After sales","After coverage","Recorded difference"];
-    const campaignRows = campaignComparisons.map(r=>[r.title,r.from,r.to,r.branches,money(r.before.amount),
+    const campaignRows = campaignComparisons.map(r=>[r.id||"Unavailable",r.title,r.from,r.to,r.branches,money(r.before.amount),
       evidence(r.before),money(r.during.amount),evidence(r.during),money(r.after?.amount),
       r.after?evidence(r.after):"Not elapsed",money(r.difference)]);
-    const campaignHTML = `<details><summary>Campaign before / during / after comparison</summary>
+    const campaignHTML = `<details id="campaign-evidence-review"><summary>Campaign before / during / after comparison</summary>
       ${reportTable(campaignHeaders,campaignRows)}
       ${campaignComparisons.length ? `<label class="field"><span>Campaign sales evidence</span><select data-campaign-evidence>
         <option value="">Select a campaign</option>
         ${campaignComparisons.filter(row => row.id).map(row => `<option value="${esc(row.id)}">${esc(row.title)} · ${esc(row.from)} to ${esc(row.to)}</option>`).join("")}
-      </select></label><button class="button button-outline" type="button" data-campaign-evidence-open>View invoices during campaign</button>` : ""}
-      <p class="an-note">Compares equal-length calendar periods. Review the coverage and recorded invoices before interpreting sales change.</p></details>`;
+      </select></label><div class="management-report-center"><button class="button button-outline" type="button" data-campaign-evidence-open="before">View invoices before campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="during">View invoices during campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="after">View invoices after campaign</button></div><p data-campaign-evidence-status role="status"></p>` : ""}
+      <p class="an-note">Compares equal-length calendar periods within the authorized campaign branches. Calendar overlap alone does not prove that an invoice or artwork belongs to a campaign. Gross profit and cross-app asset attribution remain unavailable without verified links.</p></details>`;
     const stockRows=liveData.inventoryPending||liveData.inventoryError?[]:A.executiveInventory({products:A.inventorySummary({catalog:liveData.inventoryCatalog||[],stock:liveData.inventoryStock||[],serials:liveData.inventorySerials||[],facts:[],branchIds:ids,today,from:today,to:today}).products,facts,coverageFacts:reconciled,rulesByBranch,branchIds:[...ids],today});
     const actions=A.executiveReviewActions({metrics:m,coverage:currentCoverage,quality,inventory:stockRows,coaching});
     const attention=(actions.map(a=>a.title+": "+a.detail).join(" ")||"No review prompt triggered. This does not certify complete data.");
@@ -4165,7 +4165,7 @@
     const healthHTML=`<section id="r6-inventory-health" aria-label="Inventory Health Analysis"><h3>Inventory Health Analysis</h3>${healthChart}<p class="an-note">Advisory classifications by branch/barcode, not inventory value. At least 90 days of detail-day evidence required. Slow-moving: at most 3 purchase days; overstock: more than 90 days of supply after the slow-moving check; dead stock candidate: no purchases and zero net movement. Verify stock age before liquidation. Unknown or insufficient evidence and zero balances are separate.</p>${health.map((g,i)=>`<details><summary><span aria-hidden="true" style="display:inline-block;width:.75em;height:.75em;border-radius:50%;background:${healthColors[i]}"></span> ${esc(g.label)} · ${g.count} (${healthTotal?(g.count/healthTotal*100).toFixed(1):"0"}%)</summary><div id="r6-inventory-group-${i}">${reportTable(["Branch","Barcode","Product","Stock","Purchase days","Days of supply"],g.rows.slice(0,100).map(r=>[branchName(r.branchId),r.barcode,r.product,r.stock??"Unavailable",r.purchaseDays,r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1)]))}${g.rows.length?`<label class="field"><span>Recorded product sales evidence</span><select data-inventory-evidence-select><option value="">Select a branch and barcode</option>${g.rows.slice(0,100).map(r=>`<option value="${esc(JSON.stringify([r.branchId,String(r.barcode)]))}">${esc(branchName(r.branchId)+" · "+r.barcode+" · "+r.product)}</option>`).join("")}</select></label><button type="button" class="button button-outline button-small" data-inventory-evidence-open>View 90-day recorded invoices</button>`:""}${g.count>100?'<p class="an-note">First 100 positions shown. The full inventory report is available in Management report downloads.</p>':""}</div></details>`).join("")}</section>`;
     const stockHTML=`<details><summary>Inventory review · current stock, last 90 days</summary>${reportTable(stockHeaders,stockData.slice(0,100))}<p class="an-note">Showing up to 100 recorded products, sorted by net sales. ABC is an advisory recorded-sales contribution classification, not profit. XYZ describes 12 weekly gross purchase buckets (X: CV ≤ 0.5, Y: CV ≤ 1, Z: CV > 1). XYZ and days of supply are withheld where complete detail-day evidence is absent. Missing activity is not proof of dead stock. Serial aging covers known receipt dates only. Current stock is not a historical snapshot.</p></details>`;
     const exportAction=(key,title,headers,rows)=>manualExport(key,title,headers,rows,row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`);
-    const reports=`<details><summary>Management report downloads</summary><p class="an-note">Recorded data · ${esc(from)} to ${esc(through)} · ${ids.size} authorized branch(es). Stock report is a current snapshot. Download buttons use existing export controls.</p>${exportAction("r6-coaching","R6 PS coaching "+month,coachingHeaders,coachingRows)}${exportAction("r6-inventory","R6 inventory review "+today,stockHeaders,stockData)}${exportAction("r6-campaign","R6 campaign review "+through,["Event","From","Through","Branches","Before sales","Before coverage","During sales","During coverage","After sales","After coverage","Recorded difference"],campaignRows)}</details>`;
+    const reports=`<details><summary>Management report downloads</summary><p class="an-note">Recorded data · ${esc(from)} to ${esc(through)} · ${ids.size} authorized branch(es). Stock report is a current snapshot. Download buttons use existing export controls.</p>${exportAction("r6-coaching","R6 PS coaching "+month,coachingHeaders,coachingRows)}${exportAction("r6-inventory","R6 inventory review "+today,stockHeaders,stockData)}${exportAction("r6-campaign","Campaign review "+through,campaignHeaders,campaignRows)}</details>`;
     const dayRows=[];
     for(let date=A.monthStart(month);date<=through;date=A.addDays(date,1)){
       const c=coverage(date,date);
@@ -10340,7 +10340,12 @@
       const events = liveData.calendar?.error ? [] : liveData.calendar?.events || [];
       const campaign = A.executiveCampaigns({ events: events.filter(row => row.id === selection.value),
         branchIds: [...scopeBranchIds()], through })[0];
-      if (campaign) openExecutiveDrilldown({ campaign });
+      const phase = campaignEvidence.dataset.campaignEvidenceOpen || "during";
+      const range = campaign && ({before:campaign.beforeRange,during:campaign.duringRange,after:campaign.afterRange})[phase];
+      const status=campaignEvidence.closest("details").querySelector("[data-campaign-evidence-status]");
+      if(!range){if(status)status.textContent="The selected comparison period is not available or has not fully elapsed.";return;}
+      if(status)status.textContent="";
+      openExecutiveDrilldown({campaign:{...campaign,...range,title:campaign.title+" · "+phase}});
       return;
     }
     const r6Drill=event.target.closest("[data-r6-drill-open]");
