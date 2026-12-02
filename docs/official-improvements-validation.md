@@ -80,7 +80,7 @@ The original ordered titles were recovered from the December 1 sequential-improv
 | 2 | Data Quality Center | Candidate core verified; cost and dealer-wide import workflow dependencies remain tracked for items 7 and 13 |
 | 3 | System Health Center | Candidate core verified; server-wide metrics/hosted verification tracked at final release |
 | 4 | Unified Data and Performance Optimization | Candidate core verified; hosted timing tracked at final release |
-| 5 | Advanced Sales Analytics | Not yet accepted |
+| 5 | Advanced Sales Analytics | Focused candidate behavior verified; live return-reason authorization and broad regression tracked for item 20 |
 | 6 | Universal Analytical Drill-down | Not yet accepted |
 | 7 | Executive Dashboard and Profitability | Not yet accepted |
 | 8 | PS Performance Scorecard | Not yet accepted |
@@ -134,3 +134,9 @@ Both latest PTG runs passed (46815659954 and 46815659996). Combined with the pri
 
 ### Item 4 candidate validation complete
 - All previously pending checks completed successfully. The [Sales Tracker browser regression](https://github.com/kzamora19/branchline/actions/runs/46823427328), [cross-app regression](https://github.com/kzamora19/branchline/actions/runs/46823427296), and [PTG source, protected build, MegaPost and mobile checks](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46823480470) passed. Item 4 candidate core is verified. Hosted performance measurements remain an item 20 gate.
+
+### Item 5 focused development evidence
+- Sales Tracker Analytics shows nine coverage-aware current/prior comparisons, with the same weekday computed 52 weeks earlier, and comparable weekly, monthly, quarterly, YTD, and rolling 12-month results. Its trend table supports weekly growth and share. Year-end projection uses the recorded pace of each authorized branch, excludes the current partial day and is unavailable when a branch lacks complete selling-day coverage. Account Executive sales have a separate trend dimension and remain outside PS trends and targets.
+- The executive returns panel reads documented reasons for the scoped return invoices on demand. Legacy imports may lack a link. Read-only inspection confirmed the existing source table has RLS and permits authenticated SELECT while excluding anonymous access; the existing schema was not modified. The isolated browser verifies the dialog in demo mode, and the focused request test verifies scope, escaping and suppression of stale-account replies. Hosted authenticated reporting remains an item 20 check.
+- [Candidate analytics/browser workflow](https://github.com/kzamora19/branchline/actions/runs/46827122486) passed for application revision `29d757cf5a017e90fbd5e1ddff18501810c84bc5`, including synthetic administrator and PS analytics. All 84 executed tests in the focused local suite passed, with 4 optional checks skipped. Eight existing local regression failures were corrected. A broader local run reproduced 50 remaining failures on both the pre-item-5 checkout and the candidate, including source-extraction fixtures and missing dependencies; comprehensive regression remains open. Verified-cost profitability and management automation remain under their dedicated items.
+- No production deployment, merge or data write.
