@@ -14,6 +14,8 @@ do $$declare b uuid:='00000000-0000-0000-0000-000000000011';a uuid:='00000000-00
  if not denied then raise exception 'Unconfirmed resolution';end if;
  v:=public.branchline_quality_case(b,'Missing monthly target','month:2026-11','save','resolved',a,2,true);
  if v->'record'->>'status'<>'resolved' or jsonb_array_length(v->'history')<>3 then raise exception 'Resolution not tracked';end if;
+ v:=public.branchline_quality_cases(array[b],'resolved');
+ if (v->>'total')::int<>1 or jsonb_array_length(v->'cases')<>1 then raise exception 'Resolved case disappeared from register';end if;
  denied:=false;begin perform public.branchline_quality_case(b,'Missing monthly target','month:2026-11','save','open',a,2);exception when serialization_failure then denied:=true;end;
  if not denied then raise exception 'Stale review accepted';end if;
  denied:=false;begin perform public.branchline_quality_case('00000000-0000-0000-0000-000000000012','Missing monthly target','month:2026-11');exception when insufficient_privilege then denied:=true;end;
