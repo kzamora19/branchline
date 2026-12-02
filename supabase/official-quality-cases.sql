@@ -20,7 +20,7 @@ begin
  select * into a from public.profiles where id=auth.uid() and active;
  if not found or a.role not in ('manager','district_manager','admin') or not coalesce(public.can_access_branch(p_branch),false)
  or not exists(select 1 from public.branches where id=p_branch and dealer_id=a.dealer_id) then raise exception using errcode='42501',message='Quality review requires authorized management access';end if;
- if p_kind is null or p_kind not in ('Missing invoice','Unassigned sale','Missing location','Possible duplicate invoice','Missing product classification','Invalid line amount','Missing monthly target','Missing customer name','Missing sale details','Invalid quantity','Invalid monthly target','Invalid inventory quantity','Inventory serial discrepancy','Invalid serial record','Sales reconciliation discrepancy') or p_source is null or length(p_source)>110 then raise exception using errcode='22023',message='Invalid review source';end if;
+ if p_kind is null or p_kind not in ('Missing invoice','Unassigned sale','Missing location','Possible duplicate invoice','Missing product classification','Invalid line amount','Missing monthly target','Missing customer name','Missing sale details','Invalid quantity','Invalid monthly target','Invalid inventory quantity','Inventory serial discrepancy','Invalid serial record','Sales reconciliation discrepancy','Conflicting promotion dates') or p_source is null or length(p_source)>110 then raise exception using errcode='22023',message='Invalid review source';end if;
  perform pg_advisory_xact_lock(hashtextextended('quality:'||a.dealer_id||':'||p_branch||':'||p_kind||':'||p_source,0));
  select * into r from branchline_private.quality_cases where dealer_id=a.dealer_id and branch_id=p_branch and kind=p_kind and source_key=p_source for update;
  if p_source ~ '^sale:[0-9a-fA-F-]{36}$' then
@@ -31,6 +31,9 @@ begin
   if p_kind not in ('Missing monthly target','Invalid monthly target') then raise exception using errcode='22023',message='Issue and source do not match';end if;
  elsif p_source ~ '^stock:[A-Za-z0-9._-]{1,96}$' then
   if p_kind not in ('Invalid inventory quantity','Inventory serial discrepancy','Invalid serial record') or r.id is null and not exists(select 1 from public.inventory_stock where branch_id=p_branch and barcode=substring(p_source from 7)) then raise exception using errcode='42501',message='Inventory source not available';end if;
+ elsif p_source ~ '^promotion:[0-9a-fA-F-]{36}$' then
+  sid:=substring(p_source from 11)::uuid;
+  if p_kind<>'Conflicting promotion dates' or r.id is null and not exists(select 1 from public.reviewed_promotions where id=sid and branch_id=p_branch and dealer_id=a.dealer_id) then raise exception using errcode='42501',message='Promotion source not available';end if;
  elsif p_source ~ '^daily:[0-9]{4}-[0-9]{2}-[0-9]{2}$' then
   if p_kind<>'Sales reconciliation discrepancy' or r.id is null and not exists(select 1 from public.branch_daily_history where branch_id=p_branch and dealer_id=a.dealer_id and day=substring(p_source from 7)::date) then raise exception using errcode='42501',message='Daily source not available';end if;
  else raise exception using errcode='22023',message='Invalid review source identifier';end if;
@@ -69,3 +72,32 @@ begin
 end $fn$;
 revoke all on function public.branchline_quality_cases(uuid[],text,integer,integer) from public,anon;
 grant execute on function public.branchline_quality_cases(uuid[],text,integer,integer) to authenticated;
+
+-- Source checks use available verified tables, never estimated costs.
+create or replace function public.branchline_quality_source_checks(p_branches uuid[],p_from date,p_to date)
+returns jsonb language plpgsql stable security definer set search_path='' as $fn$
+declare a public.profiles%rowtype;promotions jsonb;imports jsonb;promo_total bigint;
+begin
+ select * into a from public.profiles where id=auth.uid() and active;
+ if not found or a.role not in ('manager','district_manager','admin') or p_branches is null or cardinality(p_branches)=0 or cardinality(p_branches)>500
+ or exists(select 1 from unnest(p_branches) b where not coalesce(public.can_access_branch(b),false) or not exists(select 1 from public.branches where id=b and dealer_id=a.dealer_id)) then raise exception using errcode='42501',message='Quality checks require authorized branch access';end if;
+ if p_from is null or p_to is null or p_from>p_to or p_to-p_from>366 then raise exception using errcode='22023',message='Valid review period required';end if;
+ with flagged as (
+  select p.id,p.branch_id,p.valid_from,p.valid_to from public.reviewed_promotions p
+  where p.dealer_id=a.dealer_id and p.branch_id=any(p_branches) and p.revoked_at is null
+  and (p.valid_from is null or p.valid_to is null or p.valid_from>p.valid_to or
+   (p.valid_from<=p_to and p.valid_to>=p_from and exists(select 1 from public.reviewed_promotions q where q.dealer_id=p.dealer_id and q.branch_id=p.branch_id and q.id<>p.id and q.barcode=p.barcode and q.revoked_at is null and q.valid_from<=p.valid_to and q.valid_to>=p.valid_from and (q.tag_price,q.memo_srp) is distinct from (p.tag_price,p.memo_srp))))
+ ), limited as (select * from flagged order by branch_id,valid_from,id limit 200)
+ select (select count(*) from flagged),coalesce(jsonb_agg(to_jsonb(l)),'[]'::jsonb) into promo_total,promotions from limited l;
+ -- Plan ledger is dealer-scoped and contains no reliable branch attribution.
+ if a.role='admin' and coalesce(public.is_dealer_admin(a.dealer_id),false) then
+  select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc),'[]'::jsonb) into imports from (
+   select p.id,p.actor_id,p.created_at,p.total_steps,(select count(*) from branchline_private.import_recovery_steps s where s.plan_id=p.id) as committed
+   from branchline_private.import_recovery_plans p where p.dealer_id=a.dealer_id
+   and (select count(*) from branchline_private.import_recovery_steps s where s.plan_id=p.id)<p.total_steps
+   order by p.created_at desc limit 200)t;
+ else imports:=null;end if;
+ return jsonb_build_object('promotions',promotions,'promotion_total',promo_total,'pending_imports',imports,'cost_source','unavailable');
+end $fn$;
+revoke all on function public.branchline_quality_source_checks(uuid[],date,date) from public,anon;
+grant execute on function public.branchline_quality_source_checks(uuid[],date,date) to authenticated;

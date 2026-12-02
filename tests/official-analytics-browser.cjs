@@ -21,6 +21,14 @@ const assert = require("node:assert/strict");
     await quality.locator("summary").first().click();
     assert.ok(await quality.getByText("Data Quality Center",{exact:true}).isVisible());
     for(const group of await quality.locator("details").all())await group.locator("summary").click();
+    await quality.getByRole("button",{name:"Saved correction register"}).click();
+    const register=page.getByRole("dialog",{name:"Data Quality Center · Saved reviews"});
+    assert.match(await register.locator("[data-quality-register]").textContent(),/demo is read-only/);
+    await register.getByRole("button",{name:"Close",exact:true}).last().click();
+    await quality.getByRole("button",{name:"Connected source checks"}).click();
+    const sourceChecks=page.getByRole("dialog",{name:"Data Quality Center · Connected source checks"});
+    assert.match(await sourceChecks.locator("[data-quality-sources]").textContent(),/not available in the synthetic demo/);
+    await sourceChecks.getByRole("button",{name:"Close",exact:true}).last().click();
     const track=quality.getByRole("button",{name:"Track correction"}).first();
     if(await track.count()){
       await track.click();

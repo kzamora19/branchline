@@ -1,9 +1,14 @@
 \set ON_ERROR_STOP on
 begin;
 do $$begin if current_database()<>'central_test' then raise exception 'Disposable fixture required';end if;end $$;
+insert into public.reviewed_promotions(id,dealer_id,branch_id,barcode,description,valid_from,valid_to,tag_price,memo_srp)
+values('00000000-0000-0000-0000-000000000097','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000011','QA-PROMO','Synthetic date conflict','2026-11-05','2026-11-20',100,120),
+('00000000-0000-0000-0000-000000000098','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000011','QA-PROMO','Synthetic date conflict','2026-11-10','2026-11-30',90,120);
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000021',false);
 set local role authenticated;
 do $$declare b uuid:='00000000-0000-0000-0000-000000000011';a uuid:='00000000-0000-0000-0000-000000000021';v jsonb;denied boolean;begin
+ v:=public.branchline_quality_source_checks(array[b],'2026-11-01','2026-11-30');
+ if (v->>'promotion_total')::int<>2 or v->'pending_imports'<>'null'::jsonb or v->>'cost_source'<>'unavailable' then raise exception 'Source check coverage/permission incorrect';end if;
  v:=public.branchline_quality_case(b,'Missing monthly target','month:2026-11');
  if v->'record'<>'null'::jsonb then raise exception 'Unexpected case';end if;
  v:=public.branchline_quality_case(b,'Missing monthly target','month:2026-11','save','open',a,0);
