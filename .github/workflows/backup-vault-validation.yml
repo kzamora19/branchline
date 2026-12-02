@@ -1,0 +1,22 @@
+name: Branchline encrypted backup vault (SYNTHETIC ONLY)
+on:
+  push:
+    branches: [official-improvements-candidate-20261202]
+    paths: ['scripts/backup-vault-*.mjs','tests/backup-vault.test.mjs','.github/workflows/backup-vault-validation.yml']
+  pull_request:
+    branches: [official-improvements-candidate-20261202]
+    paths: ['.github/workflows/backup-vault-validation.yml']
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/backup-vault.test.mjs
