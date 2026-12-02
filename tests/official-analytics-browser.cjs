@@ -45,7 +45,7 @@ const assert = require("node:assert/strict");
     assert.equal(await group.getAttribute("open"),"");
     assert.equal(await group.locator("table").isVisible(),true);
     const returns = panel.locator("details").filter({
-      has: panel.getByText("Returns, fulfillment and staff sales", { exact: true }),
+      has: page.getByText("Returns, fulfillment and staff sales", { exact: true }),
     });
     await returns.locator("summary").click();
     await returns.getByRole("button", { name: "View recorded return reasons" }).click();
