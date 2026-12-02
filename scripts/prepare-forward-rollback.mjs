@@ -5,6 +5,14 @@ import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {prepareRollbackPlan} from "./rollback-preflight.mjs";
 const manifests={sales:"updates/release.json",ptg:"public/updates/release.json",megaframe:"studio/updates/release.json",flyer:"site/studio/updates/release.json"};
+// Conservative file-level fences: do not discard newer write/recovery clients.
+// A finer-grained rollback of these files needs a separately reviewed release.
+const protectedPaths={
+ sales:["supabase","auth-app.js","unified-import.mjs","unified-import-ui.mjs"],
+ ptg:["supabase","app/data-desk","app/studios/megapost/page.tsx","lib/ptg","lib/supabase"],
+ megaframe:["supabase","studio/draft-vault.js","studio/launch.js","private-release"],
+ flyer:["supabase","site/studio/draft-vault.js","site/studio/launch.js"]
+};
 const sha=x=>typeof x==="string"&&/^[0-9a-f]{40}$/.test(x);
 function requireCondition(ok,message){if(!ok)throw Error(message);}
 const git=(directory,...args)=>execFileSync("git",["-C",directory,...args],{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
@@ -39,8 +47,8 @@ export function prepareForwardObjects(input,repositories){
   const tree=git(directory,"rev-parse",compat+"^{tree}");
   // Retain all candidate database migration and function sources from the live
   // tree. These paths are not intended to be touched by an interface rollback.
-  const diff=git(directory,"diff","--name-only",liveCommit,compat,"--","supabase");
-  requireCondition(!diff,"Rollback would change backend source in "+m.group);
+  const diff=git(directory,"diff","--name-only",liveCommit,compat,"--",...protectedPaths[m.group]);
+  requireCondition(!diff,"Rollback would change protected write/recovery source in "+m.group);
   return {...m,directory,compat,tree};
  });
  // Recheck remote-tracking refs before preparation; real remote fetch is a
