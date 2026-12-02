@@ -6387,41 +6387,31 @@
             throw new Error("Central sale not confirmed. Retry the same unchanged invoice, or use Verify previous central receipt after reopening. Ticket "+centralTicketId+". "+friendlyError(error));
           }
         } else if (savedPromotions.length) {
-          await guardedBusinessWrite("Sale correction", () => client.rpc("update_bundle_sale", {
+          await guardedSaleWrite("Sale correction", "update_bundle_sale", {
             ...common, p_sale_id: sale.id, p_expected_updated_at: sale.updated_at,
             p_bundles: bundles, p_regular_lines: regularLines, p_reconcile: Boolean(form.elements.reconcile.checked),
-          }));
+          }, saleBranch, sale.updated_at ?? null);
         } else if (sale && bundles.length) {
-          await guardedBusinessWrite("Sale correction", () => client.rpc("edit_sale_with_promotions", {
+          await guardedSaleWrite("Sale correction", "edit_sale_with_promotions", {
             ...common, p_sale_id: sale.id, p_bundles: bundles, p_regular_lines: regularLines,
             p_reconcile: Boolean(form.elements.reconcile.checked),
-          }));
+          }, saleBranch, sale.updated_at ?? null);
         } else if (bundles.length) {
           if (bundles.length === 1) {
             const [bundle] = bundles;
-            await guardedBusinessWrite("Promotion sale", () => client.rpc("save_promotion_sale", {
+            await guardedSaleWrite("Promotion sale", "save_promotion_sale", {
               ...common, p_promotion: bundle.promotion, p_bundle_total: bundle.bundle_total,
               p_acknowledge_warnings: bundle.acknowledge_warnings, p_regular_lines: regularLines,
-            }));
+            }, saleBranch, null);
           } else {
-            await guardedBusinessWrite("Promotion sale", () => client.rpc("save_promotion_sales", { ...common, p_bundles: bundles, p_regular_lines: regularLines }));
+            await guardedSaleWrite("Promotion sale", "save_promotion_sales", { ...common, p_bundles: bundles, p_regular_lines: regularLines }, saleBranch, null);
           }
         } else {
           const payload = {
             ...common, p_lines: regularLines, p_sale_id: sale ? sale.id : null,
             p_reconcile: Boolean(form.elements.reconcile?.checked),
           };
-          if (demoStore) {
-            await guardedBusinessWrite("Sale submission", () => client.rpc("save_sale_with_delivery", payload));
-          } else {
-            const writeClient = client, actor = currentProfile.id, role = currentProfile.role;
-            const expected = sale?.updated_at ?? null;
-            const requestId = await saleRecoveryRequestId(currentProfile, saleBranch, payload, expected);
-            if (client !== writeClient || currentProfile?.id !== actor || currentProfile?.role !== role) throw Error("Account changed before sale submission.");
-            await guardedBusinessWrite("Sale submission", () => writeClient.rpc("branchline_save_sale_once", {
-              p_request_id: requestId, p_payload: payload, p_expected_updated_at: expected,
-            }));
-          }
+          await guardedSaleWrite("Sale submission", "save_sale_with_delivery", payload, saleBranch, sale?.updated_at ?? null);
         }
         activePage = "sales";
         await refreshConfirmedWrite("Sale");
@@ -7962,6 +7952,17 @@
     bytes[6] = (bytes[6] & 15) | 80; bytes[8] = (bytes[8] & 63) | 128;
     const hex = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
     return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
+  }
+  async function guardedSaleWrite(label, rpc, payload, branch, expected) {
+    if (demoStore) return guardedBusinessWrite(label, () => client.rpc(rpc, payload));
+    const writeClient = client, actor = currentProfile.id, role = currentProfile.role;
+    const requestId = await saleRecoveryRequestId(currentProfile, branch, payload, expected);
+    if (client !== writeClient || currentProfile?.id !== actor || currentProfile?.role !== role) throw Error("Account changed before sale submission.");
+    return guardedBusinessWrite(label, () => writeClient.rpc("branchline_save_sale_once", {
+      p_request_id: requestId,
+      p_payload: rpc === "save_sale_with_delivery" ? payload : { ...payload, _operation: rpc },
+      p_expected_updated_at: expected,
+    }));
   }
   function reconciliationRequired(message) {
     const error = new Error(message);

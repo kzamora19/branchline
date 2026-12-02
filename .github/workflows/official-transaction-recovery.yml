@@ -56,3 +56,8 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
             -f supabase/official-sale-write-receipts.sql \
             -f supabase/tests/official-sale-write-receipts.test.sql
+      - name: Verify existing promotion writers and receipt replay (disposable only)
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/tests/official-promotion-writer-fixture.sql \
+            -f supabase/tests/official-promotion-receipts.test.sql
