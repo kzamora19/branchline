@@ -294,9 +294,11 @@ export async function executeImportJobs(jobs, rpc, progress = () => {}) {
     progress(job);
     let response;
     try {
-      response = await rpc(job.rpc, job.params);
+      response = await rpc(job.rpc, job.params, job.receipt);
     } catch (caught) {
-      throw new Error(`${job.label}: response unavailable; the server may have committed. ${caught.message}`);
+      const failure = new Error(`${job.label}: response unavailable; the server may have committed. ${caught.message}${job.receipt ? " Reopen the same reviewed input to recover its server receipts." : ""}`);
+      if (job.receipt) failure.requiresReconciliation = true;
+      throw failure;
     }
     if (!response || typeof response !== "object") throw new Error(`${job.label}: missing server response; verify the saved data before continuing.`);
     if (response.error) {
@@ -304,16 +306,63 @@ export async function executeImportJobs(jobs, rpc, progress = () => {}) {
       if (/^(?:22[A-Z0-9]{3}|23[A-Z0-9]{3}|40[A-Z0-9]{3}|42501|42883|P0001|57014|PGRST202)$/.test(response.error.code || "")) job.status = "pending";
       throw new Error(`${job.label}: ${response.error.message}. Earlier completed steps remain saved.`);
     }
-    const countField = { import_unified_products: "products", import_unified_sales_history: "sales", import_daily_history: "days", import_daily_history_with_payments: "days" }[job.rpc];
+    const countField = { import_products:"products", import_sales_history:"sales", import_unified_products: "products", import_unified_sales_history: "sales", import_daily_history: "days", import_daily_history_with_payments: "days" }[job.rpc];
     const snapshot = typeof response.data === "string" ? response.data : response.data?.snapshot;
     const validResult = countField ? Number.isSafeInteger(response.data?.[countField]) && response.data[countField] >= 0
       : job.rpc === "import_unified_inventory" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(snapshot || "");
     if (!validResult) {
-      throw new Error(`${job.label}: missing or invalid server result; verify the saved data before continuing.`);
+      const failure = new Error(`${job.label}: missing or invalid server result; verify the saved data before continuing.`);
+      if (job.receipt) failure.requiresReconciliation = true;
+      throw failure;
     }
     job.result = response.data;
     job.status = "done";
     progress(job);
   }
   return jobs;
+}
+
+// Recover a reviewed plan by content, not by a filename or an open dialog.
+// No customer data is written to local storage.
+function canonicalImportValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalImportValue);
+  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().filter(k => value[k] !== undefined).map(k => [k, canonicalImportValue(value[k])]));
+  return value;
+}
+async function importDigest(value, cryptoApi) {
+  const bytes = await cryptoApi.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(canonicalImportValue(value))));
+  return Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, "0")).join("");
+}
+function digestUuid(hex) {
+  return hex.slice(0,8)+"-"+hex.slice(8,12)+"-5"+hex.slice(13,16)+"-8"+hex.slice(17,20)+"-"+hex.slice(20,32);
+}
+export async function prepareDurableImportJobs(jobs, rpc, confirmNew = () => false, cryptoApi = globalThis.crypto) {
+  if (!Array.isArray(jobs) || !jobs.length || !cryptoApi?.subtle) throw Error("Reviewed import and secure recovery support required.");
+  const groups = new Map();
+  const normalized = jobs.map(job => {
+    const params = {...job.params};
+    if (params.p_batch != null) {
+      if (!groups.has(params.p_batch)) groups.set(params.p_batch, groups.size);
+      params.p_batch = "batch-group:" + groups.get(params.p_batch);
+    }
+    return {rpc:job.rpc,params};
+  });
+  const digest = await importDigest(["branchline-import-plan-v1",normalized],cryptoApi);
+  async function begin(fresh) {
+    const response = await rpc("branchline_begin_import_plan",{p_digest:digest,p_steps:jobs.length,p_new:fresh});
+    if (response?.error) throw Error("Import recovery setup failed. No import steps started. "+response.error.message);
+    const plan = response?.data;
+    if (!plan || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(plan.id || "") ||
+      !Number.isSafeInteger(plan.committed) || plan.committed < 0 || plan.committed > jobs.length ||
+      plan.complete !== (plan.committed === jobs.length)) throw Error("Invalid recovery plan response. No import steps started.");
+    return plan;
+  }
+  let plan = await begin(false);
+  if (plan.complete && confirmNew("This identical reviewed import has already completed. Start a new import only if you intend to apply the data again. Cancel will retrieve the previous receipts without writing again.")) plan = await begin(true);
+  const recovered = await Promise.all(jobs.map(async (job,index) => {
+    const params = {...job.params};
+    if (params.p_batch != null) params.p_batch = digestUuid(await importDigest(["branchline-batch-v1",plan.id,groups.get(params.p_batch)],cryptoApi));
+    return {...job,params,status:"pending",result:null,receipt:{plan:plan.id,index}};
+  }));
+  return {id:plan.id,committed:plan.committed,complete:plan.complete,jobs:recovered};
 }
