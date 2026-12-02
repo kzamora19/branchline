@@ -73,3 +73,10 @@ jobs:
             -f supabase/tests/official-history-writer-fixture.sql \
             -f supabase/official-import-recovery-plans.sql \
             -f supabase/tests/official-import-recovery-plans.test.sql
+      - name: Install the integrated release unit on the disposable database and recheck grants
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/official-recovery-install-candidate.sql
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/official-recovery-install-candidate.sql
+          echo 'PASS: atomic candidate release install and repeat install.'
