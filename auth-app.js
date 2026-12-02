@@ -7594,28 +7594,62 @@
     });
   }
 
-  function openWalkInModal(kind) {
+  function openWalkInModal(kind, options = {}) {
     const today = localISODate();
     const isStore = kind === "store";
-    const branches = liveData.branches.filter(branch => scopeBranchIds().has(branch.id));
+    const date = options.day || today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) return;
+    if (isStore ? !psAssistReviewAuthorized() : !isSalesStaff(currentProfile.role)) return;
+    const allowed = scopeBranchIds();
+    const branches = liveData.branches.filter(branch => allowed.has(branch.id) && (!options.ids || options.ids.has(branch.id)));
+    if (isStore && !branches.length) return;
+    const branchOptions = branches.map(branch => [branch.id, branch.name]);
+    const selected = branches.length === 1 || !options.day ? branches[0]?.id || "" : "";
     const branchField = isStore
-      ? fieldHTML("Branch", "branch", selectHTML("branch", branches.map(branch => [branch.id, branch.name]), branches[0]?.id || "")) : "";
+      ? fieldHTML("Branch", "branch", selectHTML("branch", selected ? branchOptions : [["", "Choose branch"], ...branchOptions], selected, "required")) : "";
+    const existingCount = (branch, day) => {
+      if (isStore) {
+        if (!branch) return "";
+        const row = storeCountsFor(new Set([branch]), false).find(item => String(item.counted_on).slice(0, 10) === day);
+        return row?.visitors ?? "";
+      }
+      const row = liveData.psWalkins.find(item => item.ps_id === currentProfile.id && String(item.counted_on).slice(0, 10) === day && allowed.has(item.branch_id));
+      return row?.clients_assisted ?? "";
+    };
     openModal({
       title: isStore ? "Record store visitors" : "Log clients assisted",
       intro: isStore
-        ? "Total visitors for the whole store. This overrides the sum of PS counts for that day. Leave the count blank to clear it."
-        : "How many clients you assisted that day, whether or not they bought. Saving again replaces your count for that date.",
+        ? "Enter the total visitors for the selected branch and date. Leave the count blank to clear the recorded store count; imported history may still be shown."
+        : "How many clients you assisted that day, whether or not they bought. Saving again replaces your own count for that date.",
       submitLabel: "Save",
-      body: branchField + fieldHTML("Date", "date", `<input name="date" type="date" max="${today}" value="${today}" required>`)
+      body: branchField + fieldHTML("Date", "date", `<input name="date" type="date" max="${today}" value="${escapeHTML(date)}" ${options.day ? "readonly" : ""} required>`)
         + fieldHTML(isStore ? "Visitors" : "Clients assisted", "count", `<input name="count" type="number" min="0" step="1" ${isStore ? "" : "required"}>`),
+      onReady: form => {
+        const populate = () => {
+          form.elements.count.value = existingCount(form.elements.branch?.value, form.elements.date.value);
+        };
+        form.elements.branch?.addEventListener("change", populate);
+        form.elements.date.addEventListener("change", populate);
+        populate();
+      },
       onSubmit: async form => {
         const raw = form.elements.count.value.trim();
+        const day = form.elements.date.value;
+        const count = raw === "" ? null : Number(raw);
+        if (day > today || (options.day && day !== options.day) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw Error("Choose a valid date.");
+        if (count === null ? !isStore : !Number.isSafeInteger(count) || count < 0) throw Error("Enter a non-negative whole number.");
         if (isStore) {
-          mustRpc(await client.rpc("save_branch_walkins", { p_branch_id: form.elements.branch.value, p_date: form.elements.date.value, p_count: raw === "" ? null : Number(raw) }));
+          const branch = form.elements.branch.value;
+          if (!branches.some(item => item.id === branch) || !scopeBranchIds().has(branch)) throw Error("Choose an authorized branch.");
+          mustRpc(await client.rpc("save_branch_walkins", { p_branch_id: branch, p_date: day, p_count: count }));
         } else {
-          mustRpc(await client.rpc("save_ps_walkins", { p_date: form.elements.date.value, p_count: Number(raw) }));
+          mustRpc(await client.rpc("save_ps_walkins", { p_date: day, p_count: count }));
         }
         await refreshData();
+        if (options.range) {
+          openWalkInDailyModal(options.range);
+          return false;
+        }
       },
     });
   }
@@ -7653,10 +7687,15 @@
         rate(conversionTy), rate(conversionLy), change(conversionTy, conversionLy),
       ];
       return values.map((value, index) => {
-        if (date && showAssistedComparison && index === 0 && value !== null) {
+        if (date && !collectingExports && showAssistedComparison && index === 0) {
           return '<td><button type="button" class="traffic-assist-link" data-review-ps-day="' +
             escapeHTML(date) + '" aria-label="Review PS inputs for ' + escapeHTML(date) + '">' +
-            escapeHTML(String(value)) + '</button></td>';
+            escapeHTML(String(value ?? "—")) + '</button></td>';
+        }
+        if (date && !collectingExports && (isPs || showAssistedComparison) && index === (showAssistedComparison ? 1 : 0) && date <= localISODate()) {
+          return '<td><button type="button" class="traffic-assist-link" data-walkin-day="' +
+            escapeHTML(date) + '" aria-label="' + (isPs ? "Log clients assisted for " : "Record store visitors for ") + escapeHTML(date) + '">' +
+            escapeHTML(String(value ?? "—")) + '</button></td>';
         }
         return '<td>' + (value ?? "—") + '</td>';
       }).join("");
@@ -7696,24 +7735,22 @@
       <div class="dlg-form"><div class="dlg-head-actions walkin-actions">
         <label class="field"><span>From</span><input type="date" data-walkin-from value="${escapeHTML(monthStart)}" required></label>
         <label class="field"><span>To</span><input type="date" data-walkin-to value="${escapeHTML(through)}" required></label>
-        <button class="button button-outline button-small" type="button" data-walkin-entry>${isPs ? "Log clients assisted" : "Record store visitors"}</button>${showAssistedComparison ? '<button class="button button-outline button-small" type="button" data-review-ps-monthly>Monthly PS performance</button>' : ""}</div>
-        <p class="an-note">${showAssistedComparison ? "PS inputs are shown separately from store visitors. Select a PS inputs number to review staff entries, or open Monthly PS performance. " : "Visitors reflect your clients assisted. "}A dash indicates a missing count. N/A indicates a zero LY baseline or missing or zero traffic for conversion. Percentage changes compare TY with LY, including conversion rates. Totals use recorded counts across the selected dates.</p>
+        ${showAssistedComparison ? '<button class="button button-outline button-small" type="button" data-review-ps-monthly>Monthly PS performance</button>' : ""}</div>
+        <p class="an-note">${showAssistedComparison ? "PS inputs are shown separately from store visitors. Select any daily FT TY cell to record visitors for that date, or a PS inputs cell to review staff entries. " : isPs ? "Select any daily FT TY cell to log your clients assisted for that date. " : ""}A dash indicates a missing count. N/A indicates a zero LY baseline or missing or zero traffic for conversion. Percentage changes compare TY with LY, including conversion rates. Totals use recorded counts across the selected dates.</p>
         <div class="ps-lines traffic-table-wrap"><table class="connected-table"><thead><tr>${headers.map(header => `<th>${escapeHTML(header)}</th>`).join("")}</tr></thead><tbody>${body}</tbody>${footer}</table></div>
       </div></div>`;
     document.body.appendChild(root);
     wireDialogExport(root, "Traffic and transactions by day");
-    if (showAssistedComparison) root.addEventListener("click", event => {
+    root.addEventListener("click", event => {
+      const entry = event.target.closest("[data-walkin-day]");
       const dayButton = event.target.closest("[data-review-ps-day]");
-      if (dayButton) openPsAssistDailyReview(dayButton.dataset.reviewPsDay, { from: monthStart, to: through });
-      else if (event.target.closest("[data-review-ps-monthly]")) openPsAssistMonthlyReview(monthStart.slice(0, 7));
+      if (entry && (isPs || showAssistedComparison)) openWalkInModal(isPs ? "ps" : "store", { day: entry.dataset.walkinDay, ids, range: { from: monthStart, to: through } });
+      else if (showAssistedComparison && dayButton) openPsAssistDailyReview(dayButton.dataset.reviewPsDay, { from: monthStart, to: through });
+      else if (showAssistedComparison && event.target.closest("[data-review-ps-monthly]")) openPsAssistMonthlyReview(monthStart.slice(0, 7));
     });
     root.querySelector(".dlg-close").addEventListener("click", closeModal);
     root.addEventListener("pointerdown", event => {
       if (event.target === root || event.target.closest("[data-modal-close]")) closeModal();
-    });
-    root.querySelector("[data-walkin-entry]")?.addEventListener("click", () => {
-      closeModal();
-      openWalkInModal(isPs ? "ps" : "store");
     });
     const fromInput = root.querySelector("[data-walkin-from]");
     const toInput = root.querySelector("[data-walkin-to]");
