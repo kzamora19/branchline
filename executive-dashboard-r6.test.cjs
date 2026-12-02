@@ -218,6 +218,24 @@ test("PS productivity and no-purchase streaks use recorded dates, not assumed at
   assert.equal(q.purchaseSalesPerPurchaseDay,null);
   assert.equal(p.score,null);
 });
+test("PS repeat purchase share protects small cohorts and excludes other PS and missing identifiers",()=>{
+  const profiles=[{id:"p",role:"ps",active:true,branch_id:"s"},{id:"q",role:"ps",active:true,branch_id:"s"}];
+  const sales=[],facts=[];
+  for(let i=0;i<10;i++)for(let j=0;j<(i<5?2:1);j++){
+    const id=i+"-"+j;
+    sales.push({id,ps_id:"p",branch_id:"s",sold_on:"2026-11-03",customer_name:"Demo "+i,city:"C",barangay:"B"});
+    facts.push({saleId:id,date:"2026-11-03",quantity:1,amount:100,barcode:"x"});
+  }
+  sales.push({id:"other",ps_id:"q",branch_id:"s",sold_on:"2026-11-03",customer_name:"Demo 5",city:"C",barangay:"B"});
+  facts.push({saleId:"other",date:"2026-11-03",quantity:1,amount:100,barcode:"x"});
+  sales.push({id:"missing",ps_id:"p",branch_id:"s",sold_on:"2026-11-03",customer_name:"Unidentified"});
+  facts.push({saleId:"missing",date:"2026-11-03",quantity:1,amount:100,barcode:"x"});
+  const input={profiles,sales,facts,branchIds:["s"],from:"2026-11-01",to:"2026-11-30"};
+  const p=A.executiveCoaching(input).find(r=>r.id==="p");
+  assert.equal(p.repeatCustomerShare,.5);
+  assert.equal(A.executiveCoaching({...input,sales:sales.slice(0,7)}).find(r=>r.id==="p").repeatCustomerShare,null);
+  assert.doesNotMatch(JSON.stringify(p),/Demo |Unidentified/);
+});
 test("R6 customer analytics suppress small groups and count repeat invoice activity",()=>{
   const sales=[],facts=[];
   for(let i=0;i<5;i++){sales.push({id:"i"+i,branch_id:"s",sold_on:"2026-11-02",customer_name:"Demo "+i,city:"A",barangay:"B"});facts.push({saleId:"i"+i,branchId:"s",date:"2026-11-02",amount:100,quantity:1});}
