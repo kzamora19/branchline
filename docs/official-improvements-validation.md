@@ -81,8 +81,8 @@ The original ordered titles were recovered from the December 1 sequential-improv
 | 3 | System Health Center | Candidate core verified; server-wide metrics/hosted verification tracked at final release |
 | 4 | Unified Data and Performance Optimization | Candidate core verified; hosted timing tracked at final release |
 | 5 | Advanced Sales Analytics | Focused candidate behavior verified; live return-reason authorization and broad regression tracked for item 20 |
-| 6 | Universal Analytical Drill-down | Not yet accepted |
-| 7 | Executive Dashboard and Profitability | Not yet accepted |
+| 6 | Universal Analytical Drill-down | Core hierarchy and Analytics entry point verified on candidate; full chart-source integration remains open |
+| 7 | Executive Dashboard and Profitability | Dashboard candidate exists; verified accounting inputs still needed for profitability |
 | 8 | PS Performance Scorecard | Not yet accepted |
 | 9 | Sales Diagnostic Analysis | Not yet accepted |
 | 10 | Customer Intelligence | Not yet accepted |
@@ -140,3 +140,10 @@ Both latest PTG runs passed (46815659954 and 46815659996). Combined with the pri
 - The executive returns panel reads documented reasons for the scoped return invoices on demand. Legacy imports may lack a link. Read-only inspection confirmed the existing source table has RLS and permits authenticated SELECT while excluding anonymous access; the existing schema was not modified. The isolated browser verifies the dialog in demo mode, and the focused request test verifies scope, escaping and suppression of stale-account replies. Hosted authenticated reporting remains an item 20 check.
 - [Candidate analytics/browser workflow](https://github.com/kzamora19/branchline/actions/runs/46827122486) passed for application revision `29d757cf5a017e90fbd5e1ddff18501810c84bc5`, including synthetic administrator and PS analytics. All 84 executed tests in the focused local suite passed, with 4 optional checks skipped. Eight existing local regression failures were corrected. A broader local run reproduced 50 remaining failures on both the pre-item-5 checkout and the candidate, including source-extraction fixtures and missing dependencies; comprehensive regression remains open. Verified-cost profitability and management automation remain under their dedicated items.
 - No production deployment, merge or data write.
+
+### Item 6 focused development evidence
+- The Analytics trend can open supporting transactions using its selected date range and sales basis, the authorized branch scope, and the selected PS or Account Executive grouping. The existing Executive Dashboard entry uses its displayed selling-price detail scope. Reopening from an original invoice restores the selected hierarchy and table page, and a changed account, role, branch scope or source snapshot invalidates that return path.
+- Candidate `52b455df761fa815c7e066bcd527025ddaea877f` passed [actual browser traversal from company through the original invoice and back](https://github.com/kzamora19/branchline/actions/runs/46827556129), [workspace shell](https://github.com/kzamora19/branchline/actions/runs/46827556229), [cross-application regression](https://github.com/kzamora19/branchline/actions/runs/46827556121) and [disposable database recovery](https://github.com/kzamora19/branchline/actions/runs/46827556119). Chart-by-chart linking and hosted authorization still require acceptance.
+
+### Item 7 source availability
+- Read-only Sales Tracker schema discovery found no identifiable accounting, cost-of-goods or operating-expense source for the profitability cards. The connected Drive search returned older transaction and pricing documents, plus unrelated sources, with no verified current branch accounting source identified. The existing executive calculation requires verified branch/period inputs; candidate financial cards continue to show Unavailable. No accounting records were imported, and no production code or data changed.
