@@ -70,3 +70,16 @@ test("management report separates AE from PS and labels unavailable source amoun
   assert.equal(r.sheets.find(s=>s.name==="By category").rows.length,3);
   assert.equal(r.sheets.find(s=>s.name==="Report information").rows.find(x=>x[0]==="Line amounts unavailable (excluded)")[1],1);
 });
+
+test("completed report periods are deterministic across weeks, months and year boundaries",async()=>{
+ const {completedReportAnchor,managementRange}=await import("./management-reports.mjs");
+ const today="2026-12-02";
+ assert.equal(completedReportAnchor("daily",today).day,"2026-12-01");
+ const week=managementRange("weekly",completedReportAnchor("weekly",today));
+ assert.equal(week.from,"2026-11-23");assert.equal(week.to,"2026-11-29");
+ const month=managementRange("monthly",completedReportAnchor("monthly",today));
+ assert.equal(month.from,"2026-11-01");assert.equal(month.to,"2026-11-30");
+ assert.equal(completedReportAnchor("monthly","2027-01-01").day,"2026-12-31");
+ assert.equal(completedReportAnchor("ytd","2027-01-01"),null);
+ assert.throws(()=>completedReportAnchor("daily","2026-02-30"),/Invalid/);
+});
