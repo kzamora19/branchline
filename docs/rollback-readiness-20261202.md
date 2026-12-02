@@ -1,0 +1,43 @@
+# Rollback baseline for Branchline 2026.12.02.2 — HOLD
+
+## Verified source recovery set
+
+All four refs below were created from the exact observed production source and compared against the recorded SHA; each comparison returned identical. These are source preservation refs, not proof of a backup of a deployed private artifact. Never move or delete these refs. Pin the full SHA even if a ref later changes.
+
+| Repository | Production branch | Baseline SHA | Source manifest sequence |
+|---|---|---|---:|
+| branchline | main | d922d0e8b8eac817c4b27e814ab21830ab0d90aa | 2026120201 |
+| first-megasaver-ptg | migration/github-pages | c8374d1347be45ec077066a097e1895bc3c076bd | 2026120102 |
+| megaframe-studio | main | 63e70efdf5a701473b610fe0c7b07cdcde2551bc | 2026113002 |
+| flyer-studio | main | 0ecc8e9f435995503680ec40d55fa5c6407d33b1 | 2026113002 |
+
+Backup branch in each repository: rollback-baseline-2026120201. No Git tag creation capability was available; branches are mutable, so retain and compare exact SHAs.
+
+The production Branchline source registry updates/index.json still reports older 2026112504/2026112503 module values; individual source manifests above are newer. Verify live endpoints and registry coherence before cutover; do not assume the source registry reflects actual deployed artifacts.
+
+## Backend baseline (read-only)
+
+Four production Supabase projects returned ACTIVE_HEALTHY. PTG ptg-products v40, MegaFrame megaframe-editor-delivery v9 and studio-private-package-issuer v5, MegaFlyer flyer-editor-delivery v12 and studio-private-package-issuer v20 observed active. Function versions are not private package identities. Exact enabled switches, currently served private objects and their full SHA-256 digests remain unverified. Capture these in restricted operational storage, not this public repository. Verify old artifacts remain retrievable before switching any pointer.
+
+## Mandatory pre-release gates
+
+- [x] Verify production source SHAs and preserve all four source refs.
+- [ ] Freeze/verify actual hosted manifests, deployed artifacts and their release sources; resolve stale registry values.
+- [ ] Obtain secure, recoverable database backups of all four production projects, separately preserve Storage objects (including old protected editor packages), configuration and function source; record timestamps/checksums and prove restore in isolated environment. No customer data, private packages, credentials or database exports in public GitHub, workflow logs or public artifacts. On a plan without downloadable backups use authorized Supabase CLI logical export to encrypted restricted storage.
+- [ ] Capture existing private package pointer, full digest and feature switches securely; verify private package and backend version rollback.
+- [ ] Verify old clients against exact additive candidate schema, including writes performed by new clients, and reconcile pending receipts before any rollback. Prior disposable database tests are useful evidence, not this exact compatibility/production backup verification.
+- [ ] Implement and rehearse guarded rollback preparation, with per-module or full release selection, explicit expected current heads, monotonically increasing sequence, candidate-only restore commits and no production push in rehearsal. Review/test generated rollback trees. Production publish remains a separate explicit authorization.
+- [ ] Authorize coordinated deployment only after all pre-release gates pass.
+
+## Recovery procedure (not executed)
+
+1. Pause affected write flows if transaction correctness is at risk. Preserve new sales, stock movements, receipts, saved projects and post-cutover changes; reconcile uncertain writes before replay.
+2. Select the compatible baseline set above. Restore old source trees as new forward commits based on the current production heads, not force resets. For selective UI rollback review dependency compatibility; PTG/Data Desk/MegaPost share one repo, and Workspace/Sales Tracker share one repo.
+3. Advance release sequence above every currently published affected module (e.g. 2026120203 only if greater than all live sequences). Reconcile all cache/version markers and central registry; use and review existing stamp tooling, never publish the lower baseline sequence verbatim.
+4. Restore compatible previously verified protected package pointers and backend controllers/configuration as needed without exposing private objects or weakening authorization. Leave additive data-bearing schema and receipt tables intact; disable incompatible new features. Never automatically restore an old database snapshot over live transactions.
+5. Validate candidate restore on isolated fixtures: authorized BM/admin/PS/AE behavior, cross-branch denial, sales and returns, receipt replay, PTG prices, project recovery, protected delivery, six-app switch persistence, desktop/mobile, registry and cache refresh. Require explicit separate production rollback authorization, then publish through normal workflows, verify live and record outcome.
+6. Database restore is last resort for verified corruption only, with separate incident authorization, preservation of all subsequent records and tested reconciliation. It is not the normal UI rollback path.
+
+## Current disposition
+
+HOLD. No production deployment, database modification, private upload, switch change or destructive operation performed. Backup export/restore, protected artifact verification and one-click production rollback automation are not available as verified completed actions in this session. P&L remains deferred. Do not represent this runbook or source refs as full rollback readiness.
