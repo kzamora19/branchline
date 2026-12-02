@@ -27,7 +27,15 @@ function fixture(isPs, psWalkins = [
     storeCountsFor: () => [], withHistoryTransactions: () => [], analyticsFacts: () => [],
     dailyComparisonSheet: (name, body, headers, footer) => ({ name, body, headers, footer }),
     escapeHTML: String, exportButton: () => "", wireDialogExport: () => {},
-    closeModal: () => { closed++; }, openWalkInModal: kind => { assert.equal(kind, "store"); entries++; },
+    localISODate: () => "2026-12-01",
+    closeModal: () => { closed++; }, openWalkInModal: (kind, options) => {
+      assert.equal(kind, isPs ? "ps" : "store");
+      assert.equal(options.day, "2026-11-03");
+      assert.equal(options.range.from, "2026-11-03");
+      assert.equal(options.range.to, "2026-11-03");
+      assert.ok(options.ids.has("branch"));
+      entries++;
+    },
     document: {
       body: { appendChild: root => roots.push(root) },
       createElement: () => {
@@ -71,26 +79,31 @@ for (const isPs of [true, false]) {
   });
 }
 
-test("manager traffic popup still opens store visitor entry", () => {
-  const f = fixture(false);
-  f.context.openWalkInDailyModal();
-  f.roots.at(-1).querySelector("[data-walkin-entry]").handlers.click();
-  assert.equal(f.entries, 1);
-});
+for (const isPs of [true, false]) {
+  test(`${isPs ? "PS" : "manager"} can enter the selected day by clicking FT TY`, () => {
+    const f = fixture(isPs);
+    f.context.openWalkInDailyModal();
+    const root = f.roots.at(-1);
+    assert.doesNotMatch(root.innerHTML, /data-walkin-entry/);
+    assert.match(root.innerHTML, /data-walkin-day="2026-11-03"/);
+    root.handlers.click({ target: { closest: selector => selector === "[data-walkin-day]" ? { dataset: { walkinDay: "2026-11-03" } } : null } });
+    assert.equal(f.entries, 1);
+  });
+}
 
 test("managers see scoped daily PS assistance before store walk-ins", () => {
   const f = fixture(false);
   f.context.openWalkInDailyModal();
   const html = f.roots.at(-1).innerHTML;
   assert.match(html, /<th>Date<\/th><th>Day<\/th><th>PS inputs<\/th><th>FT TY<\/th>/);
-  assert.match(html, /<tr><td>2026-11-03<\/td><td>Tue<\/td><td><button[^>]*>8<\/button><\/td><td>3<\/td>/);
+  assert.match(html, /<tr><td>2026-11-03<\/td><td>Tue<\/td><td><button[^>]*>8<\/button><\/td><td><button[^>]*>3<\/button><\/td>/);
   assert.doesNotMatch(html, />108</);
 });
 
 test("assistance comparison distinguishes missing counts from explicitly recorded zero", () => {
   const missing = fixture(false, []);
   missing.context.openWalkInDailyModal();
-  assert.match(missing.roots.at(-1).innerHTML, /<tr><td>2026-11-03<\/td><td>Tue<\/td><td>—<\/td>/);
+  assert.match(missing.roots.at(-1).innerHTML, /<tr><td>2026-11-03<\/td><td>Tue<\/td><td><button[^>]*>—<\/button><\/td>/);
   const zero = fixture(false, [{ branch_id: "branch", counted_on: "2026-11-03", ps_id: "ps", clients_assisted: 0 }]);
   zero.context.openWalkInDailyModal();
   assert.match(zero.roots.at(-1).innerHTML, /<tr><td>2026-11-03<\/td><td>Tue<\/td><td><button[^>]*>0<\/button><\/td>/);
@@ -140,12 +153,12 @@ test("manager comparison uses store entries or imported history, never PS fallba
     f.context.window.BranchlineAnalytics.walkInSummary = A.walkInSummary;
     f.context.storeCountsFor = () => [...real, ...H.historyWalkins(history, real)];
     f.context.openWalkInDailyModal();
-    assert.ok(f.roots.at(-1).innerHTML.includes(`<tr><td>${date}</td><td>Tue</td><td><button type="button" class="traffic-assist-link" data-review-ps-day="${date}" aria-label="Review PS inputs for ${date}">5</button></td><td>${expected}</td>`));
+    assert.ok(f.roots.at(-1).innerHTML.includes(`<tr><td>${date}</td><td>Tue</td><td><button type="button" class="traffic-assist-link" data-review-ps-day="${date}" aria-label="Review PS inputs for ${date}">5</button></td><td><button type="button" class="traffic-assist-link" data-walkin-day="${date}" aria-label="Record store visitors for ${date}">${expected}</button></td>`));
   }
   const own = fixture(true, ps);
   own.context.window.BranchlineAnalytics.walkInSummary = A.walkInSummary;
   own.context.openWalkInDailyModal();
-  assert.ok(own.roots.at(-1).innerHTML.includes(`<tr><td>${date}</td><td>Tue</td><td>5</td>`));
+  assert.ok(own.roots.at(-1).innerHTML.includes(`<tr><td>${date}</td><td>Tue</td><td><button type="button" class="traffic-assist-link" data-walkin-day="${date}" aria-label="Log clients assisted for ${date}">5</button></td>`));
 });
 
 test("range totals use summed counts and distinguish missing and zero baselines", () => {
@@ -174,7 +187,7 @@ test("range totals use summed counts and distinguish missing and zero baselines"
 });
 
 
-test("manager PS numbers are actionable, but missing dates stay a dash and PS users cannot drill in", () => {
+test("manager PS numbers and missing dates are actionable; PS users cannot drill into others", () => {
   const f = fixture(false);
   f.context.openWalkInDailyModal();
   const html = f.roots.at(-1).innerHTML;
@@ -185,3 +198,72 @@ test("manager PS numbers are actionable, but missing dates stay a dash and PS us
   assert.doesNotMatch(ps.roots.at(-1).innerHTML, /data-review-ps-day|data-review-ps-monthly/);
 });
 
+
+test("daily FT entry is role-scoped, and totals and exports are read-only", () => {
+  const f = fixture(false, []);
+  f.context.window.BranchlineAnalytics.walkInSummary = A.walkInSummary;
+  f.context.openWalkInDailyModal();
+  const html = f.roots.at(-1).innerHTML;
+  assert.match(html, /data-walkin-day="2026-11-03"[^>]*>—<\/button>/);
+  assert.doesNotMatch(html.match(/<tfoot>.*?<\/tfoot>/s)[0], /<button/);
+  f.context.collectingExports = true;
+  assert.doesNotMatch(f.context.openWalkInDailyModal().body, /<button/);
+  f.context.collectingExports = false;
+  f.context.currentProfile.role = "inventory_controller";
+  f.context.openWalkInDailyModal();
+  assert.doesNotMatch(f.roots.at(-1).innerHTML, /data-walkin-day|data-review-ps-day/);
+});
+
+test("date entry preloads existing count, scopes writes, and returns to the same range", async () => {
+  const start = source.indexOf("  function openWalkInModal(");
+  const end = source.indexOf("  function openWalkInDailyModal(", start);
+  let modal, reopened, refreshes = 0;
+  const calls = [];
+  const day = "2026-11-03";
+  const ctx = vm.createContext({
+    currentProfile: { id: "ps", role: "manager" },
+    localISODate: () => "2026-12-01", psAssistReviewAuthorized: () => ctx.currentProfile.role === "manager",
+    isSalesStaff: role => role === "ps" || role === "ae",
+    scopeBranchIds: () => new Set(["one", "two"]),
+    liveData: { branches: [{ id: "one", name: "One" }, { id: "two", name: "Two" }], psWalkins: [{ branch_id: "one", ps_id: "ps", counted_on: day, clients_assisted: 0 }] },
+    storeCountsFor: () => [{ counted_on: day, visitors: 0 }],
+    fieldHTML: (label, name, control) => control,
+    selectHTML: (name, options) => JSON.stringify(options),
+    escapeHTML: String, openModal: options => { modal = options; },
+    client: { rpc: async (name, params) => { calls.push({ name, params }); return {}; } },
+    mustRpc: () => {}, refreshData: async () => { refreshes++; },
+    openWalkInDailyModal: range => { reopened = range; },
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  const range = { from: day, to: day };
+  ctx.openWalkInModal("store", { day, range, ids: new Set(["one"]) });
+  assert.match(modal.body, /readonly/);
+  assert.doesNotMatch(modal.body, /"two"/);
+  const form = { elements: { branch: { value: "one", addEventListener() {} }, date: { value: day, addEventListener() {} }, count: { value: "" } } };
+  modal.onReady(form);
+  assert.equal(Number(form.elements.count.value), 0);
+  form.elements.count.value = "17";
+  assert.equal(await modal.onSubmit(form), false);
+  assert.equal(calls[0].name, "save_branch_walkins");
+  assert.equal(calls[0].params.p_count, 17);
+  assert.equal(calls[0].params.p_date, day);
+  assert.equal(refreshes, 1);
+  assert.equal(reopened, range);
+  form.elements.branch.value = "two";
+  await assert.rejects(modal.onSubmit(form), /authorized branch/);
+  ctx.currentProfile.role = "ps";
+  ctx.openWalkInModal("ps", { day, range, ids: new Set(["one"]) });
+  delete form.elements.branch;
+  modal.onReady(form);
+  assert.equal(Number(form.elements.count.value), 0);
+  form.elements.count.value = "4";
+  await modal.onSubmit(form);
+  assert.equal(calls[1].name, "save_ps_walkins");
+  assert.equal(calls[1].params.p_count, 4);
+  assert.equal(calls[1].params.p_date, day);
+  ctx.currentProfile.role = "inventory_controller";
+  modal = null;
+  ctx.openWalkInModal("store", { day, range });
+  ctx.openWalkInModal("ps", { day, range });
+  assert.equal(modal, null);
+});
