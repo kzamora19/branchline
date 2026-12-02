@@ -1140,10 +1140,25 @@
         previous=date;
       }
       const recordedPurchaseAmount=inv.reduce((a,b)=>a+b.amount,0);
+      // Repeat-purchase indicator is limited to the same recorded PS and period.
+      // Do not expose customer names or small repeat/nonrepeat cohorts.
+      const customerPurchases=new Map();
+      const normalize=value=>String(value||"").trim().toLowerCase().replace(/\s+/g," ");
+      for(const invoiceId of r.invoices.keys()){
+        const sale=invoiceMap.get(invoiceId);
+        const identity=[sale?.customer_name,sale?.city,sale?.barangay].map(normalize);
+        if(identity.some(value=>!value))continue;
+        const key=JSON.stringify(identity);
+        customerPurchases.set(key,(customerPurchases.get(key)||0)+1);
+      }
+      const repeatCount=[...customerPurchases.values()].filter(n=>n>1).length;
+      const singleCount=customerPurchases.size-repeatCount;
+      const publishRepeat=customerPurchases.size>=5&&[repeatCount,singleCount].every(n=>n===0||n>=5);
       return {id:r.id,branchId:r.branchId,name:r.name,target:r.target,net:r.net,achievement:r.target? r.net/r.target:null,
         recordedPurchaseDays:r.days.size,purchaseInvoices:inv.length,avgPurchase:inv.length?recordedPurchaseAmount/inv.length:null,
         purchaseSalesPerPurchaseDay:r.days.size?recordedPurchaseAmount/r.days.size:null,
         countedNoPurchaseDays:countedDates.length?noPurchaseDays:null,longestCountedNoPurchaseRun:countedDates.length?longestNoPurchaseRun:null,
+        repeatCustomerShare:publishRepeat?repeatCount/customerPurchases.size:null,
         multiProductRate:inv.length?inv.filter(i=>i.codes.size>1).length/inv.length:null,assistDays:r.assists.size,assists,matched,
         conversion:assists>0?matched/assists:null,topCategory:category?.[0]||null,score:null};
     }).sort((a,b)=>b.net-a.net);
