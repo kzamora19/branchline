@@ -17,6 +17,19 @@ const assert = require("node:assert/strict");
     for(const label of ["Recorded net sales","PS coaching indicators","Management report downloads","Period comparisons & source coverage","Inventory review","Inventory Health Analysis","Projected target achievement","Net profit margin"]){
       assert.ok(await panel.getByText(label,{exact:false}).first().count(),label+" absent");
     }
+    const quality=panel.locator("#r6-quality");
+    await quality.locator("summary").first().click();
+    assert.ok(await quality.getByText("Data Quality Center",{exact:true}).isVisible());
+    for(const group of await quality.locator("details").all())await group.locator("summary").click();
+    const track=quality.getByRole("button",{name:"Track correction"}).first();
+    if(await track.count()){
+      await track.click();
+      const review=page.getByRole("dialog",{name:"Data Quality Center · Review case"});
+      await review.waitFor();
+      assert.match(await review.locator("[data-quality-case-body]").textContent(),/demo is read-only/);
+      assert.ok(await review.getByRole("button",{name:"Save review state"}).isDisabled());
+      await review.getByRole("button",{name:"Close",exact:true}).click();
+    }
     const health=panel.getByRole("region",{name:"Inventory Health Analysis"});
     await health.waitFor();
     const group=health.locator("details").first();

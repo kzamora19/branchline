@@ -3801,6 +3801,50 @@
       }});
   }
 
+  // Case records contain identifiers and review states only, not customer data.
+  let qualityReviewRows=[];
+  function openQualityCase(row){
+    if(!row||!["manager","district_manager","admin"].includes(currentProfile?.role)||!scopeBranchIds().has(row.branchId))return;
+    const actor=currentProfile.id,role=currentProfile.role,writeClient=client,month=anchorMonth(),source=window.BranchlineAnalytics.qualitySourceKey(row,month);
+    const authorized=()=>client===writeClient&&currentProfile?.id===actor&&currentProfile?.role===role&&scopeBranchIds().has(row.branchId);
+    const args={p_branch:row.branchId,p_kind:row.kind,p_source:source};
+    const rpc=async(action,extra={})=>{
+      if(!authorized())throw Error("Review scope changed. Reopen the case.");
+      const response=await writeClient.rpc("branchline_quality_case",{...args,p_action:action,...extra});
+      if(!authorized())throw Error("Review scope changed.");
+      if(response.error)throw Error(response.error.message);
+      return response.data;
+    };
+    const name=id=>liveData.profiles.find(p=>p.id===id)?.full_name||"Authorized reviewer";
+    openModal({title:"Data Quality Center · Review case",intro:"Review signal, not a confirmed error. Correct the original record using its existing authorized workflow.",wide:true,
+      body:`<h3>${escapeHTML(row.kind)}</h3><p>${escapeHTML(branchName(row.branchId))} · ${escapeHTML(row.date||month)} · ${escapeHTML(row.detail)}</p><div data-quality-case-body><p role="status">Loading case and audit history…</p></div>`,
+      submitLabel:"Save review state",
+      onReady:async form=>{
+        const area=form.querySelector("[data-quality-case-body]"),button=form.querySelector('[type="submit"]');button.disabled=true;
+        if(demoStore){area.innerHTML='<p>Candidate demo is read-only. Persistent review requires an authorized connected account.</p>';return;}
+        try{
+          const data=await rpc("get");
+          if(!area.isConnected||!authorized())return;
+          const record=data?.record||null,history=Array.isArray(data?.history)?data.history:[];
+          const assignees=[["","Unassigned"],[actor,name(actor)],...liveData.profiles.filter(p=>p.id!==actor&&p.active&&p.branch_id===row.branchId&&p.role==="manager").map(p=>[p.id,p.full_name])];
+          if(record?.assignee_id&&!assignees.some(v=>v[0]===record.assignee_id))assignees.push([record.assignee_id,name(record.assignee_id)+" (previous assignment)"]);
+          area.innerHTML=fieldHTML("Assign authorized reviewer","reviewer",selectHTML("reviewer",assignees,record?.assignee_id||""))+
+            fieldHTML("Review status","case_status",selectHTML("case_status",[["open","Open"],["in_progress","In progress"],["resolved","Resolved after source correction"]],record?.status||"open"))+
+            '<p class="an-note">Resolved means a reviewer confirmed the source correction; a continuing detector flag remains visible and can be reopened.</p>'+
+            '<label class="field"><span>Confirmation required when resolving</span><input type="checkbox" name="resolved_confirm"> Source correction has been checked.</label>'+
+            '<h3>Audit history</h3><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Recorded at</th><th>Reviewer</th><th>Status</th><th>Assignment</th></tr></thead><tbody>'+
+            (history.map(h=>'<tr><td>'+escapeHTML(h.created_at)+'</td><td>'+escapeHTML(name(h.actor_id))+'</td><td>'+escapeHTML(h.status)+'</td><td>'+escapeHTML(h.assignee_id?name(h.assignee_id):"Unassigned")+'</td></tr>').join("")||'<tr><td colspan="4">No saved review history.</td></tr>')+'</tbody></table></div>';
+          form.dataset.caseVersion=String(record?.version||0);button.disabled=false;
+        }catch(error){if(area.isConnected)area.textContent="Case tracking unavailable: "+error.message;}
+      },onSubmit:async form=>{
+        if(!form.dataset.caseVersion||!authorized())throw Error("Load a current authorized review first.");
+        const status=form.elements.case_status.value;
+        if(status==="resolved"&&!form.elements.resolved_confirm.checked)throw Error("Confirm that the original record was corrected and reviewed.");
+        const result=await rpc("save",{p_status:status,p_assignee:form.elements.reviewer.value||null,p_expected_version:Number(form.dataset.caseVersion),p_confirmed:form.elements.resolved_confirm.checked});
+        if(!Number.isInteger(result?.record?.version))throw reconciliationRequired("Review save outcome is uncertain. Reopen the case before retrying.");
+        return '<p role="status">Review state saved with an audit event. Business records were not changed.</p>';
+      }});
+  }
   function executiveDashboardPanel() {
     if (!["manager","district_manager","admin"].includes(currentProfile.role)) return "";
     const A = window.BranchlineAnalytics, ids = scopeBranchIds(), month = anchorMonth(), today = localISODate();
@@ -3859,8 +3903,10 @@
     const pts=points=>points.map(p=>`${40+(p.day-1)*680/Math.max(1,m.series.days-1)},${185-(p.value-scaleMin)*155/(scaleMax-scaleMin)}`).join(" ");
     const chart=m.series.actual.length?`<div class="connected-table-wrap"><svg role="img" aria-label="Monthly cumulative net sales, expected pace and forecast" viewBox="0 0 760 220" style="width:100%;min-width:300px;max-height:300px"><line x1="40" y1="185" x2="720" y2="185" stroke="#cbd5e1"/><polyline points="${pts(m.expectedSeries)}" fill="none" stroke="#64748b" stroke-width="2"/><polyline points="${pts(m.series.actual)}" fill="none" stroke="#1457c8" stroke-width="3"/><polyline points="${pts(m.series.forecast)}" fill="none" stroke="#0e9688" stroke-width="3" stroke-dasharray="7 5"/><text x="40" y="208" font-size="12" fill="currentColor">Day 1</text><text x="720" y="208" text-anchor="end" font-size="12" fill="currentColor">Day ${m.series.days}</text></svg><p class="an-note">Blue: recorded cumulative sales (not a confirmation of zero on unrecorded days) · Gray: expected target pace · Dashed teal: forecast</p></div>`:"";
     const qualityRows=[["Missing city/barangay",quality.missingAddress],["Missing invoice numbers",quality.missingInvoice],["Potential duplicate invoice groups",quality.duplicateInvoiceGroups],["Unassigned invoices",quality.unassignedInvoices],["Unclassified product lines",quality.unclassifiedLines],["Invalid line amounts",quality.invalidLineAmounts],["Branches missing a target",quality.missingTargets]];
-    const qualityRecords=A.executiveQualityRecords({sales:visibleSales().filter(s=>!isTestSale(s,liveData.testPsIds)),facts,branchIds:[...ids],targetBranchIds:targets.map(row=>row.branch_id),from:A.monthStart(month),to:through});
-    const qualityHTML=`<details id="r6-quality"><summary>Data quality signals (${quality.invoicesReviewed} purchase invoices reviewed)</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Check</th><th>Records flagged</th></tr></thead><tbody>${qualityRows.map(([label,count])=>`<tr><td>${escapeHTML(label)}</td><td>${count}</td></tr>`).join("")}</tbody></table></div><p class="an-note">Flags are review signals, not proven errors. Historical summary-only data cannot be audited at invoice level.</p><h3>Data Quality Center</h3><p class="an-note">Read-only review queue · ${qualityRecords.length} record-level flags. Severity reflects proposed review priority, not proven misconduct or confirmed errors. Assignment, correction status and resolution audit require a separately authorized persistent workflow.</p>${["high","review"].map(severity=>{const entries=qualityRecords.filter(r=>r.severity===severity);return `<details><summary>${severity==="high"?"High priority":"Review"} · ${entries.length}</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Issue</th><th>Branch</th><th>Date</th><th>Invoice</th><th>Evidence</th><th>Source record</th></tr></thead><tbody>${entries.slice(0,100).map(r=>`<tr><td>${escapeHTML(r.kind)}</td><td>${escapeHTML(branchName(r.branchId))}</td><td>${escapeHTML(r.date||"—")}</td><td>${escapeHTML(r.invoice||"—")}</td><td>${escapeHTML(r.detail)}</td><td>${r.saleId?`<button type="button" class="button button-outline button-small" data-r6-quality-sale="${escapeHTML(r.saleId)}">Review transaction</button>`:"Review monthly targets"}</td></tr>`).join("")||'<tr><td colspan="6">No recorded flags for this priority.</td></tr>'}</tbody></table></div>${entries.length>100?"<p>Showing first 100 flags in this priority; narrow the authorized branch or month to review more.</p>":""}</details>`;}).join("")}</details>`;
+    const qualityInput={sales:visibleSales().filter(s=>!isTestSale(s,liveData.testPsIds)),facts,branchIds:[...ids],targetBranchIds:targets.map(row=>row.branch_id),from:A.monthStart(month),to:through};
+    const qualityRecords=[...A.executiveQualityRecords(qualityInput),...A.executiveQualityExtended({...qualityInput,targets:liveData.targets,month,stock:liveData.inventoryPending||liveData.inventoryError?null:liveData.inventoryStock,serials:liveData.inventoryPending||liveData.inventoryError?null:liveData.inventorySerials,history:liveData.exportWarnings?.includes("Imported daily history")?null:liveData.dailyHistory})];
+    qualityReviewRows=qualityRecords;
+    const qualityHTML=`<details id="r6-quality"><summary>Data quality signals (${quality.invoicesReviewed} purchase invoices reviewed)</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Check</th><th>Records flagged</th></tr></thead><tbody>${qualityRows.map(([label,count])=>`<tr><td>${escapeHTML(label)}</td><td>${count}</td></tr>`).join("")}</tbody></table></div><p class="an-note">Flags are review signals, not proven errors. Historical summary-only data cannot be audited at invoice level.</p><h3>Data Quality Center</h3><p class="an-note">Review queue · ${qualityRecords.length} record-level flags. Severity reflects proposed review priority, not confirmed errors. Connected authorized reviewers can assign a case, record correction status and inspect its audit history. Current stock checks describe the latest available snapshot, not historical stock. Acquisition-cost and cross-app promotion checks require verified sources; unavailable does not mean clean.</p>${["high","review"].map(severity=>{const entries=qualityRecords.filter(r=>r.severity===severity);return `<details><summary>${severity==="high"?"High priority":"Review"} · ${entries.length}</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Issue</th><th>Branch</th><th>Date</th><th>Invoice</th><th>Evidence</th><th>Source record</th></tr></thead><tbody>${entries.slice(0,100).map(r=>`<tr><td>${escapeHTML(r.kind)}</td><td>${escapeHTML(branchName(r.branchId))}</td><td>${escapeHTML(r.date||"—")}</td><td>${escapeHTML(r.invoice||"—")}</td><td>${escapeHTML(r.detail)}</td><td>${r.saleId?`<button type="button" class="button button-outline button-small" data-r6-quality-sale="${escapeHTML(r.saleId)}">Review transaction</button>`:"Review source"} <button type="button" class="button button-outline button-small" data-quality-case="${qualityRecords.indexOf(r)}">Track correction</button></td></tr>`).join("")||'<tr><td colspan="6">No recorded flags for this priority.</td></tr>'}</tbody></table></div>${entries.length>100?"<p>Showing first 100 flags in this priority; narrow the authorized branch or month to review more.</p>":""}</details>`;}).join("")}</details>`;
     const evidence=c=>`${c.observed}/${c.expected} selling branch-days${c.summaryDays?` · ${c.summaryDays} summary day(s)`:""}${c.status==="partial"?" · partial":c.status==="invalid"?" · invalid":c.status==="unavailable"?" · unavailable":""}`;
     const esc=escapeHTML;
     const periodTable=`<details><summary>Period comparisons & source coverage</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Period</th><th>Current dates / coverage</th><th>Recorded sales</th><th>Prior dates / coverage</th><th>Prior sales</th><th>Growth</th></tr></thead><tbody>${periods.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.from+" to "+p.to)}<br><small>${esc(evidence(p.current))}</small></td><td>${esc(money(p.current.amount))}</td><td>${esc(p.priorFrom+" to "+p.priorTo)}<br><small>${esc(evidence(p.prior))}</small></td><td>${esc(money(p.prior.amount))}</td><td>${esc(rate(p.growth))}</td></tr>`).join("")}</tbody></table></div><p class="an-note">Growth is withheld if either period lacks evidence for its selling branch-days. Transaction presence is not certification of a complete import. Missing days are not treated as confirmed zero.</p></details>`;
@@ -10067,6 +10113,8 @@
     }
     const brandSale = event.target.closest("[data-brand-sale]");
     if (brandSale) openBrandSale(brandSale.dataset.brandSale);
+    const qualityCase=event.target.closest("[data-quality-case]");
+    if(qualityCase){openQualityCase(qualityReviewRows[Number(qualityCase.dataset.qualityCase)]);return;}
     const r6QualitySale=event.target.closest("[data-r6-quality-sale]");
     if(r6QualitySale&&["manager","district_manager","admin"].includes(currentProfile.role)){
       const sale=visibleSales().find(s=>s.id===r6QualitySale.dataset.r6QualitySale&&scopeBranchIds().has(s.branch_id)&&!isTestSale(s,liveData.testPsIds));

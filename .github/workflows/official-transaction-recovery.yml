@@ -99,3 +99,8 @@ jobs:
           done
           cmp "$RUNNER_TEMP/central_test-receipts.json" "$RUNNER_TEMP/central_receipt_restore-receipts.json"
           echo 'PASS: integrated sale, inventory and import recovery survives actual backup and restoration.'
+      - name: Verify authorized data-quality review and audit
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/official-quality-cases.sql \
+            -f supabase/tests/official-quality-cases.test.sql

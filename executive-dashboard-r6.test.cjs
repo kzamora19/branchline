@@ -259,3 +259,12 @@ test("R6 data quality review keeps transaction flags scoped, deduplicates line i
  assert.ok(rows.every(r=>r.branchId==="s"&&!Object.hasOwn(r,"customer_name")));
  assert.ok(!rows.some(r=>["x","old","r"].includes(r.saleId)));
 });
+
+test("extended quality flags scope inventory and reconciliation; unavailable sources are not treated as errors",()=>{
+ const base={branch_id:"s",sold_on:"2026-11-01",id:"a",invoice_number:"QA"};
+ const flags=A.executiveQualityExtended({sales:[base,{...base,id:"x",branch_id:"x"}],facts:[{saleId:"a",branchId:"s",date:"2026-11-01",quantity:0,amount:10}],branchIds:["s"],targets:[{branch_id:"s",month:"2026-11",amount:0}],month:"2026-11",from:"2026-11-01",to:"2026-11-30",stock:[{branch_id:"s",barcode:"0001",quantity:2,serialized:true},{branch_id:"x",barcode:"0002",quantity:-1}],serials:[{branch_id:"s",barcode:"0001",serial:"ABC",status:"available"}],history:[{branch_id:"s",day:"2026-11-01",sales:100}]});
+ assert.deepEqual(flags.map(r=>r.kind).sort(),["Invalid monthly target","Invalid quantity","Inventory serial discrepancy","Missing customer name","Sales reconciliation discrepancy"].sort());
+ assert.ok(flags.every(r=>r.branchId==="s"&&r.sourceKey));
+ assert.equal(A.qualitySourceKey({saleId:"a"},"2026-11"),"sale:a");
+ assert.equal(A.executiveQualityExtended({branchIds:["s"],month:"2026-11",stock:null,serials:null,history:null}).length,0);
+});

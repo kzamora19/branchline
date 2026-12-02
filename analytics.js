@@ -902,6 +902,45 @@
     return issues.sort((a,b)=>Number(b.severity==="high")-Number(a.severity==="high")||a.kind.localeCompare(b.kind)||String(a.date||"").localeCompare(String(b.date||""))||String(a.saleId||"").localeCompare(String(b.saleId||"")));
   }
 
+  // Additional data-quality observations use only the actual scoped inputs.
+  // Unavailable sources are not interpreted as clean or missing data.
+  function executiveQualityExtended({sales=[],facts=[],branchIds=[],targets=[],stock=null,serials=null,history=null,from,to,month}={}){
+    const allowed=new Set(branchIds),out=[],scoped=sales.filter(s=>allowed.has(s.branch_id)&&s.sold_on>=from&&s.sold_on<=to&&!/^RET-/i.test(s.invoice_number||""));
+    const add=(kind,severity,branchId,date,sourceKey,detail,saleId=null,invoice=null)=>out.push({kind,severity,branchId,date,sourceKey,detail,saleId,invoice});
+    const detailBySale=new Map();
+    for(const f of facts){if(!f.summary&&allowed.has(f.branchId)&&f.date>=from&&f.date<=to){const list=detailBySale.get(f.saleId)||[];list.push(f);detailBySale.set(f.saleId,list);}}
+    for(const s of scoped){
+      if(!String(s.customer_name||"").trim())add("Missing customer name","review",s.branch_id,s.sold_on,"sale:"+s.id,"Customer name is blank in this purchase record.",s.id,s.invoice_number);
+      if(!detailBySale.has(s.id))add("Missing sale details","high",s.branch_id,s.sold_on,"sale:"+s.id,"No transaction detail lines were loaded for this purchase.",s.id,s.invoice_number);
+      const entries=detailBySale.get(s.id)||[];
+      if(entries.some(f=>f.quantity===0||!Number.isInteger(f.quantity)))add("Invalid quantity","high",s.branch_id,s.sold_on,"sale:"+s.id,"A detail line has zero or non-integer quantity; inspect the source.",s.id,s.invoice_number);
+    }
+    for(const branchId of allowed){
+      const rows=targets.filter(t=>t.branch_id===branchId&&String(t.month||"").slice(0,7)===month);
+      if(rows.some(t=>t.amount==null||t.amount===""||!Number.isFinite(Number(t.amount))||Number(t.amount)<=0)||rows.length>1)
+        add("Invalid monthly target","high",branchId,null,"month:"+month,"A target is invalid or more than one record exists for this branch and month.");
+    }
+    if(Array.isArray(stock)&&Array.isArray(serials)){
+      const byStock=new Map(),serialKeys=new Set(),duplicates=new Set();
+      for(const u of serials){if(!allowed.has(u.branch_id)||u.status!=="available")continue;const key=JSON.stringify([u.branch_id,u.barcode]),serial=String(u.serial||"").trim().toUpperCase(),serialKey=JSON.stringify([u.branch_id,serial]);byStock.set(key,(byStock.get(key)||0)+1);if(!serial||serialKeys.has(serialKey))duplicates.add(key);serialKeys.add(serialKey);}
+      for(const row of stock){if(!allowed.has(row.branch_id))continue;const key=JSON.stringify([row.branch_id,row.barcode]),qty=Number(row.quantity),source="stock:"+String(row.barcode||"");
+        if(row.quantity==null||!Number.isInteger(qty)||qty<0)add("Invalid inventory quantity","high",row.branch_id,null,source,"Recorded stock quantity is missing, negative or non-integer.");
+        if(row.serialized===true&&Number.isInteger(qty)&&qty!==(byStock.get(key)||0))add("Inventory serial discrepancy","high",row.branch_id,null,source,"Serialized stock count differs from available serial record count.");
+        if(duplicates.has(key))add("Invalid serial record","high",row.branch_id,null,source,"Available serial is blank or duplicated in this branch.");
+      }
+    }
+    if(Array.isArray(history)){
+      const sums=new Map();for(const f of facts){if(!f.summary&&allowed.has(f.branchId)&&f.date>=from&&f.date<=to&&Number.isFinite(f.amount)){const k=JSON.stringify([f.branchId,f.date]);sums.set(k,(sums.get(k)||0)+f.amount);}}
+      for(const row of history){const day=String(row.day||"").slice(0,10),key=JSON.stringify([row.branch_id,day]);if(!allowed.has(row.branch_id)||day<from||day>to||!sums.has(key)||!Number.isFinite(row.sales))continue;
+        if(Math.abs(sums.get(key)-row.sales)>0.01)add("Sales reconciliation discrepancy","review",row.branch_id,day,"daily:"+day,"Recorded detail and imported daily monitoring totals differ; coverage and basis must be reviewed before correction.");
+      }
+    }
+    return out;
+  }
+  function qualitySourceKey(row,month){
+    return row.sourceKey||(row.saleId?"sale:"+row.saleId:"month:"+month);
+  }
+
   // R6 reporting: recorded amounts are not evidence of complete periods.
   // Evidence is tracked per authorized branch and calendar date; no missing day is silently zero-filled.
   function executiveCoverageIndex(facts = []) {
@@ -1262,7 +1301,7 @@
 
   const api = {
     executiveScorecard, executiveScorecardWeights, executiveDrilldown, executiveInventory, executiveInventoryHealth, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
-    executiveMetrics, executiveQualityRecords, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
+    executiveMetrics, executiveQualityRecords, executiveQualityExtended, qualitySourceKey, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
     salesLineAmount,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
     paymentMix, comparisonPaymentMode, buildInsights, UNSPECIFIED,
