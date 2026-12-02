@@ -79,7 +79,7 @@ The original ordered titles were recovered from the December 1 sequential-improv
 | 1 | System Reliability and Recovery | Candidate accepted; hosted release verification deferred to item 20 |
 | 2 | Data Quality Center | Candidate core verified; cost and dealer-wide import workflow dependencies remain tracked for items 7 and 13 |
 | 3 | System Health Center | Candidate core verified; server-wide metrics/hosted verification tracked at final release |
-| 4 | Unified Data and Performance Optimization | Candidate changes implemented; focused validation in progress |
+| 4 | Unified Data and Performance Optimization | Candidate core verified; hosted timing tracked at final release |
 | 5 | Advanced Sales Analytics | Not yet accepted |
 | 6 | Universal Analytical Drill-down | Not yet accepted |
 | 7 | Executive Dashboard and Profitability | Not yet accepted |
@@ -131,3 +131,6 @@ Both latest PTG runs passed (46815659954 and 46815659996). Combined with the pri
 - PTG candidate `96026ed2cf851bf12481b449421f3157486fe702` aborts obsolete inventory, comparable offer, sales insight and serial reads when the selected product changes or dialog closes; avoids simultaneous base-stock and expanded serial queries. Existing current-price revalidation and auth remain intact. No persistent price cache.
 - Branchline portable source and focused unit regression passed; workspace shell and disposable transaction checks passed. PTG source/pricing regression passed. Current workflow status: [branchline 46823427328](https://github.com/kzamora19/branchline/actions/runs/46823427328): in_progress; [branchline 46823427296](https://github.com/kzamora19/branchline/actions/runs/46823427296): success; [first-megasaver-ptg 46823480470](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46823480470): in_progress.
 - No verified live response-time improvement claim: production timing measurements and final all-app regression remain item 20. Item 4 acceptance still depends on outstanding UI/build checks. No deployment or production database change.
+
+### Item 4 candidate validation complete
+- All previously pending checks completed successfully. The [Sales Tracker browser regression](https://github.com/kzamora19/branchline/actions/runs/46823427328), [cross-app regression](https://github.com/kzamora19/branchline/actions/runs/46823427296), and [PTG source, protected build, MegaPost and mobile checks](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46823480470) passed. Item 4 candidate core is verified. Hosted performance measurements remain an item 20 gate.
