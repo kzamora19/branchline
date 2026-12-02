@@ -1,0 +1,35 @@
+name: Backup vault disposable PostgreSQL recovery (NO PRODUCTION)
+on:
+  push:
+    branches: [official-improvements-candidate-20261202]
+    paths: ['scripts/backup-vault-*.mjs','tests/backup-vault*.test.mjs','.github/workflows/backup-vault-restore-validation.yml']
+  pull_request:
+    branches: [official-improvements-candidate-20261202]
+    paths: ['.github/workflows/backup-vault-restore-validation.yml']
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run encrypted vault and real disposable database restore tests
+        env:
+          BRANCHLINE_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: node --test tests/backup-vault.test.mjs tests/backup-vault-postgres.test.mjs
