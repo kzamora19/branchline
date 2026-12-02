@@ -8,10 +8,14 @@ permissions:
 jobs:
   recovery:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '17']
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_PASSWORD: disposable_ci_only
           POSTGRES_DB: central_test
@@ -38,9 +42,9 @@ jobs:
             -f supabase/tests/central-promotion-transaction.test.sql
       - name: Backup disposable fixture and restore into separate disposable database
         run: |
-          pg_dump -h 127.0.0.1 -U postgres -d central_test -Fc -f "$RUNNER_TEMP/central-test.dump"
+          docker exec -e PGPASSWORD=disposable_ci_only "${{ job.services.postgres.id }}" pg_dump -U postgres -d central_test -Fc > "$RUNNER_TEMP/central-test.dump"
           createdb -h 127.0.0.1 -U postgres central_restore
-          pg_restore -h 127.0.0.1 -U postgres -d central_restore --exit-on-error "$RUNNER_TEMP/central-test.dump"
+          docker exec -i -e PGPASSWORD=disposable_ci_only "${{ job.services.postgres.id }}" pg_restore -U postgres -d central_restore --exit-on-error < "$RUNNER_TEMP/central-test.dump"
           for db in central_test central_restore; do
             psql -h 127.0.0.1 -U postgres -d "$db" -v ON_ERROR_STOP=1 -f supabase/tests/central-promotion-recovery-restore.test.sql
           done
@@ -80,3 +84,18 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
             -f supabase/official-recovery-install-candidate.sql
           echo 'PASS: atomic candidate release install and repeat install.'
+      - name: Persist synthetic recovery receipts and restore the integrated schema
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/tests/official-recovery-backup-seed.sql
+          docker exec -e PGPASSWORD=disposable_ci_only "${{ job.services.postgres.id }}" pg_dump -U postgres -d central_test -Fc > "$RUNNER_TEMP/official-recovery.dump"
+          createdb -h 127.0.0.1 -U postgres central_receipt_restore
+          docker exec -i -e PGPASSWORD=disposable_ci_only "${{ job.services.postgres.id }}" pg_restore -U postgres -d central_receipt_restore --exit-on-error < "$RUNNER_TEMP/official-recovery.dump"
+          for db in central_test central_receipt_restore; do
+            psql -h 127.0.0.1 -U postgres -d "$db" -v ON_ERROR_STOP=1 \
+              -f supabase/official-recovery-verify.sql \
+              -f supabase/tests/official-recovery-backup-replay.sql
+            psql -h 127.0.0.1 -U postgres -d "$db" -At -v ON_ERROR_STOP=1 -c "select jsonb_build_object('sales',(select jsonb_agg(to_jsonb(s) order by id) from public.sales s),'inventory',(select jsonb_agg(to_jsonb(s) order by branch_id,barcode) from public.inventory_stock s),'sale_receipts',(select jsonb_agg(to_jsonb(r) order by actor_id,request_id) from branchline_private.sale_write_receipts r),'inventory_receipts',(select jsonb_agg(to_jsonb(r) order by branch_id,reported_at) from branchline_private.inventory_write_receipts r),'plans',(select jsonb_agg(to_jsonb(p) order by id) from branchline_private.import_recovery_plans p),'steps',(select jsonb_agg(to_jsonb(s) order by plan_id,step_index) from branchline_private.import_recovery_steps s));" > "$RUNNER_TEMP/$db-receipts.json"
+          done
+          cmp "$RUNNER_TEMP/central_test-receipts.json" "$RUNNER_TEMP/central_receipt_restore-receipts.json"
+          echo 'PASS: integrated sale, inventory and import recovery survives actual backup and restoration.'

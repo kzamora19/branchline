@@ -1,7 +1,7 @@
 -- Candidate release prerequisite checks; no mutation. Intended for psql.
 \set ON_ERROR_STOP on
 do $preflight$
-declare sig text; relation text;
+declare sig text; relation text; requirement record; actual text;
 begin
  if current_setting('server_version_num')::int<160000 then raise exception 'PostgreSQL 16+ required by tested release';end if;
  foreach sig in array array[
@@ -22,5 +22,31 @@ begin
  if to_regprocedure('public.inventory_lock(uuid)') is null then raise exception 'Inventory lock missing';end if;
  foreach relation in array array['public.profiles','public.branches','public.sales','public.inventory_snapshots','public.sales_import_batches'] loop
  if to_regclass(relation) is null then raise exception 'Missing relation: %',relation;end if;
+ end loop;
+ foreach relation in array array['branchline_private.sale_write_receipts','branchline_private.inventory_write_receipts','branchline_private.import_recovery_plans','branchline_private.import_recovery_steps'] loop
+ if to_regclass(relation) is not null and not exists(select 1 from pg_class where oid=to_regclass(relation) and relkind='r') then raise exception 'Receipt relation is not a table: %',relation;end if;
+ end loop;
+ for requirement in select * from (values
+ ('profiles','id','uuid'),
+ ('profiles','dealer_id','uuid'),
+ ('profiles','branch_id','uuid'),
+ ('profiles','active','boolean'),
+ ('profiles','role','text'),
+ ('branches','id','uuid'),
+ ('branches','dealer_id','uuid'),
+ ('sales','id','uuid'),
+ ('sales','dealer_id','uuid'),
+ ('sales','branch_id','uuid'),
+ ('sales','invoice_number','text'),
+ ('sales','updated_at','timestamp with time zone'),
+ ('inventory_snapshots','id','uuid'),
+ ('inventory_snapshots','branch_id','uuid'),
+ ('inventory_snapshots','reported_at','timestamp with time zone'),
+ ('sales_import_batches','id','uuid'),
+ ('sales_import_batches','dealer_id','uuid'),
+ ('sales_import_batches','kind','text')
+ ) as needed(table_name,column_name,data_type) loop
+ select c.data_type into actual from information_schema.columns c where c.table_schema='public' and c.table_name=requirement.table_name and c.column_name=requirement.column_name;
+ if actual is distinct from requirement.data_type then raise exception 'Incompatible required column %.%: expected %, found %',requirement.table_name,requirement.column_name,requirement.data_type,actual;end if;
  end loop;
 end $preflight$;
