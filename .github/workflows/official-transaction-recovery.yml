@@ -1,6 +1,6 @@
 name: Official transaction recovery (DISPOSABLE DATABASE ONLY)
 on:
-  push:
+  pull_request:
     branches: [official-improvements-candidate-20261202]
 
 permissions:
