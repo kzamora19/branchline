@@ -261,6 +261,25 @@ test("R6 customer analytics suppress small groups and count repeat invoice activ
   assert.equal(split.returningFromPrior,5);
 
 });
+test("Customer recency respects exact 90-day boundary, branch scope and cohort privacy",()=>{
+  const sales=[],facts=[];
+  for(let i=0;i<10;i++){
+    const date=i<5?"2026-11-30":"2026-09-01";
+    sales.push({id:"i"+i,branch_id:"s",sold_on:date,customer_name:"Demo "+i,city:"A",barangay:"B"});
+    facts.push({saleId:"i"+i,branchId:"s",date,amount:100,quantity:1});
+  }
+  const input={sales,facts,branchIds:["s"],from:"2026-11-01",to:"2026-11-30"};
+  const x=A.executiveCustomers(input);
+  assert.deepEqual(x.recency.map(r=>r.count),[5,0,0,5]);
+  assert.equal(x.inactive90,5);
+  assert.equal(x.recency[3].share,.5);
+  assert.doesNotMatch(JSON.stringify(x),/Demo /);
+  const small=A.executiveCustomers({...input,sales:sales.slice(0,9)});
+  assert.equal(small.recency,null);
+  assert.equal(small.inactive90,null);
+  assert.equal(A.executiveCustomers({...input,branchIds:["other"]}).recency,null);
+  assert.throws(()=>A.executiveCustomers({...input,minCustomers:1}),/at least five/);
+});
 test("R6 profitability never substitutes SRP and driver contributions reconcile",()=>{
   assert.equal(A.executiveProfitability({netSales:1000,costOfGoods:600}).grossProfit,null);
   const p=A.executiveProfitability({complete:true,netSales:1000,costOfGoods:600,otherIncome:20,operatingExpenses:200,fixedCosts:100,variableCosts:600,averageInventoryCost:800});
