@@ -25,6 +25,25 @@ const assert = require("node:assert/strict");
     for(const label of ["Recorded net sales","PS coaching indicators","Management report downloads","Period comparisons & source coverage","Inventory review","Inventory Health Analysis","Projected target achievement","Net profit margin"]){
       assert.ok(await panel.getByText(label,{exact:false}).first().count(),label+" absent");
     }
+    const comparisonSummary = panel.getByText("Period comparisons & source coverage", { exact: true });
+    await comparisonSummary.click();
+    const comparisonTable = comparisonSummary.locator("..");
+    const evidenceLinks = comparisonTable.locator("[data-period-evidence-from]");
+    assert.ok(await evidenceLinks.count() >= 2, "current and prior period invoice links required");
+    for (let i=0; i<2; i++) {
+      const link = evidenceLinks.nth(i);
+      const from = await link.getAttribute("data-period-evidence-from");
+      const to = await link.getAttribute("data-period-evidence-to");
+      const label = await link.getAttribute("data-period-evidence-label");
+      await link.click();
+      const modal = page.getByRole("dialog", { name: "Universal analytical drill-down" });
+      await modal.waitFor();
+      const intro = await modal.locator(".dlg-intro").textContent();
+      assert.ok(intro.startsWith(from+" to "+to+" · "), "drill-down must preserve clicked date range");
+      assert.ok(intro.includes(label), "drill-down must identify clicked comparison");
+      assert.ok(intro.includes("Selling price"), "executive comparison uses selling-price basis");
+      await modal.getByRole("button", { name: "Close", exact: true }).last().click();
+    }
     const quality=panel.locator("#r6-quality");
     await quality.locator("summary").first().click();
     assert.ok(await quality.getByText("Data Quality Center",{exact:true}).isVisible());
