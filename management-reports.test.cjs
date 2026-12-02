@@ -11,7 +11,10 @@ test("management ranges anchor to selected month/date, handle Monday week starts
     { kind: "daily", from: "2026-11-18", to: "2026-11-18", label: "Daily · 2026-11-18" });
   const w = managementRange("weekly", { month: "2026-11", day: "2026-11-18", today: "2026-11-18" });
   assert.equal(w.from, "2026-11-16");
-  assert.equal(w.to, "2026-11-22");
+  assert.equal(w.to, "2026-11-18");
+  assert.equal(managementRange("weekly", { month: "2026-11", day: "2026-11-11", today: "2026-11-18" }).to, "2026-11-15");
+  assert.throws(() => managementRange("daily", { month: "2026-11", day: "2026-11-31", today: "2026-11-18" }), /Invalid report date/);
+  assert.throws(() => managementRange("monthly", { month: "2026-12", today: "2026-11-18" }), /elapsed dates/);
   assert.equal(managementRange("monthly", { month: "2026-10", today: "2026-11-18" }).to, "2026-10-31");
   assert.equal(managementRange("ytd", { month: "2026-11", today: "2026-11-18" }).from, "2026-01-01");
   assert.throws(() => managementRange("quarterly", { month: "2026-11", today: "2026-11-18" }), /Unsupported/);

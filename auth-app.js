@@ -1577,7 +1577,7 @@
     if (!["manager", "district_manager", "admin"].includes(currentProfile?.role)) return "";
     return panel(
       "Management Report Center",
-      "Download aggregated reports for the selected month or day and your authorized branches. Weekly reports use Monday–Sunday. Customer information is excluded.",
+      "Download aggregated reports for the selected month or day and your authorized branches. Weekly reports start Monday and run through Sunday or today, whichever comes first. Customer information is excluded.",
       '<div class="management-report-center">'
         + '<button type="button" class="button button-outline" data-management-report="daily">Daily report</button>'
         + '<button type="button" class="button button-outline" data-management-report="weekly">Weekly report</button>'

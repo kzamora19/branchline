@@ -1,25 +1,29 @@
 // Read-only aggregated management reporting. Never include customer identifiers.
 const utcDay = value => {
   const d = new Date(String(value || "") + "T12:00:00Z");
-  return Number.isNaN(d.getTime()) ? null : d;
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value ? null : d;
 };
 const iso = d => d.toISOString().slice(0, 10);
 const monthEnd = month => iso(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0, 12)));
 
 export function managementRange(kind, { month, day, today }) {
   if (!["daily", "weekly", "monthly", "ytd"].includes(kind)) throw new Error("Unsupported report period.");
-  const baseMonth = /^\d{4}-\d{2}$/.test(month || "") ? month : String(today).slice(0, 7);
+  if (!utcDay(today)) throw new Error("Invalid reporting cutoff date.");
+  const baseMonth = month || today.slice(0, 7);
+  if (!utcDay(baseMonth + "-01")) throw new Error("Invalid report month.");
+  if (baseMonth > today.slice(0, 7)) throw new Error("Choose a report month with elapsed dates.");
   const endMonth = monthEnd(baseMonth);
-  let anchor = day && day.slice(0, 7) === baseMonth ? day : baseMonth <= String(today).slice(0, 7)
-    ? (baseMonth === String(today).slice(0, 7) && today < endMonth ? today : endMonth) : baseMonth + "-01";
-  if (!utcDay(anchor)) throw new Error("Invalid report date.");
+  if (day && !utcDay(day)) throw new Error("Invalid report date.");
+  const cutoff = endMonth < today ? endMonth : today;
+  const anchor = day?.slice(0, 7) === baseMonth && day < cutoff ? day : cutoff;
   if (kind === "daily") return { kind, from: anchor, to: anchor, label: "Daily · " + anchor };
   if (kind === "weekly") {
     const d = utcDay(anchor), weekday = (d.getUTCDay() + 6) % 7;
     d.setUTCDate(d.getUTCDate() - weekday);
     const from = iso(d);
     d.setUTCDate(d.getUTCDate() + 6);
-    const to = iso(d);
+    const endOfWeek = iso(d);
+    const to = endOfWeek < today ? endOfWeek : today;
     return { kind, from, to, label: "Weekly · " + from + " to " + to };
   }
   const from = kind === "monthly" ? baseMonth + "-01" : baseMonth.slice(0, 4) + "-01-01";
@@ -45,11 +49,12 @@ export function buildManagementReport({
     if (!map.has(key)) map.set(key, { label, amount: 0, transactions: new Set() });
     const row = map.get(key); row.amount += amount; row.transactions.add(transactionId);
   };
-  let transactions = 0, net = 0;
+  let transactions = 0, net = 0, noDetail = 0;
   for (const sale of sales) {
     const date = String(sale.sold_on || "").slice(0, 10);
-    if (date < range.from || date > range.to || !ids.has(sale.branch_id) || isTestSale(sale)) continue;
+    if (!utcDay(date) || date < range.from || date > range.to || !ids.has(sale.branch_id) || isTestSale(sale)) continue;
     const lines = linesForSale(sale.id) || [];
+    if (!lines.length) noDetail += 1;
     const total = lines.reduce((sum, line) => {
       const value = Number(amountForLine(line));
       return sum + (Number.isFinite(value) ? value : 0);
@@ -77,7 +82,7 @@ export function buildManagementReport({
   const sheets = [
     { name: "Report information", rows: [
       ["Field", "Value"], ["Report", range.label], ["Branch scope", scopeLabel],
-      ["Sales basis", basis], ["Generated", today], ["Source", "Recorded sales visible to this account; test records excluded"],
+      ["Sales basis", basis], ["Generated", today], ["Invoices without line details", noDetail], ["Source", "Recorded sales visible to this account; test records excluded"],
       ["Notice", "Daily, weekly and monthly summaries do not estimate missing transactions."],
     ] },
     { name: "KPI summary", rows: [
