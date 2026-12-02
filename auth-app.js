@@ -3782,16 +3782,16 @@
     );
   }
 
-  function openExecutiveDrilldown({ fromAnalytics = false, trendGroup = null, psId = null, campaign = null, comparison = null } = {}){
+  function openExecutiveDrilldown({ fromAnalytics = false, trendGroup = null, psId = null, campaign = null, comparison = null, inventoryEvidence = null } = {}){
     if(!["manager","district_manager","admin"].includes(currentProfile.role))return;
     const A=window.BranchlineAnalytics,authorizedIds=scopeBranchIds(),month=anchorMonth(),today=localISODate();
-    const ids = campaign ? new Set(campaign.branchIds.filter(id => authorizedIds.has(id))) : authorizedIds;
+    const ids = inventoryEvidence ? new Set(authorizedIds.has(inventoryEvidence.branchId)?[inventoryEvidence.branchId]:[]) : campaign ? new Set(campaign.branchIds.filter(id => authorizedIds.has(id))) : authorizedIds;
     const through = ui.period === "day" && !fromAnalytics ? periodDay() : month === today.slice(0, 7) ? today : A.monthEnd(month);
-    const range = campaign || comparison || (fromAnalytics ? resolvePeriod("pdTrend", month, through) : { from: A.monthStart(month), to: through });
+    const range = inventoryEvidence ? {from:A.addDays(today,-89),to:today} : campaign || comparison || (fromAnalytics ? resolvePeriod("pdTrend", month, through) : { from: A.monthStart(month), to: through });
     const from = range.from;
     const to = range.to < today ? range.to : today;
     const basis = fromAnalytics && ui.salesBasis === "srp" ? "srp" : "price";
-    if (!ids.size || from > to) return;
+    if (!ids.size || from > to || (inventoryEvidence && !inventoryEvidence.barcode)) return;
     const staffGroup = fromAnalytics && ["ae", "ps"].includes(ui.anDim) ? ui.anDim : null;
     const executiveIds = new Set(liveData.profiles.filter(profile => profile.role === "ae").map(profile => profile.id));
     const person = psId && liveData.profiles.find(profile => profile.id === psId &&
@@ -3807,7 +3807,7 @@
       profilesById.get(fact.psId)?.full_name || titleCase(fact.psName || "") || "Staff member");
     if (trendGroup && typeof keyOf !== "function") return;
     const facts = analyticsFacts(ids, basis, true).filter(fact => invoices.has(fact.saleId) &&
-      (!keyOf || String(keyOf(fact) ?? "") === trendGroup.trendEvidence))
+      (!keyOf || String(keyOf(fact) ?? "") === trendGroup.trendEvidence) && (!inventoryEvidence || String(fact.barcode||"")===inventoryEvidence.barcode))
       .map(fact => ({ ...fact, invoiceNumber: invoices.get(fact.saleId) }));
     const branches=liveData.branches.filter(b=>ids.has(b.id)).map(b=>({...b,districtName:districtName(b.district_id)}));
     const owner = currentProfile.id, ownerRole = currentProfile.role, ownerClient = client, ownerData = liveData;
@@ -3815,7 +3815,7 @@
     const stillAuthorized = () => client === ownerClient && liveData === ownerData && currentProfile?.id === owner &&
       currentProfile?.role === ownerRole && JSON.stringify([...scopeBranchIds()].sort()) === scope;
     const basisLabel = basis === "srp" ? "SRP with selling-price fallback" : "Selling price";
-    const staffLabel = campaign ? ` · ${campaign.title}` : comparison ? ` · ${comparison.label}` : person ? ` · ${person.full_name || "Product Specialist"}` : trendGroup ? ` · ${trendGroup.trendLabel}` : staffGroup === "ae" ? " · Account Executive sales" : staffGroup === "ps" ? " · Product Specialist sales" : "";
+    const staffLabel = inventoryEvidence ? ` · Inventory barcode ${inventoryEvidence.barcode}` : campaign ? ` · ${campaign.title}` : comparison ? ` · ${comparison.label}` : person ? ` · ${person.full_name || "Product Specialist"}` : trendGroup ? ` · ${trendGroup.trendLabel}` : staffGroup === "ae" ? " · Account Executive sales" : staffGroup === "ps" ? " · Product Specialist sales" : "";
     let page = 0;
     function showDrilldown() {
       if (!stillAuthorized()) { closeModal(); return; }
@@ -4146,9 +4146,10 @@
     const questionKeys=["target-pace","projection","ps-coaching","replenishment","promotion-products","expiring-promotions","barangays","transfers","data-quality"];
     const questionsHTML=`<div aria-label="Suggested management questions">${questions.map(([q,a,target],index)=>`<details data-r6-management-question="${questionKeys[index]}"><summary>${esc(q)}</summary><p>${esc(a)}</p>${target?`<button type="button" class="button button-outline button-small" data-r6-evidence="${esc(target)}">View supporting analysis</button>`:""}</details>`).join("")}</div>`;
     const actionHTML=`<section aria-label="Management review assistant"><h3>Management review assistant</h3><p class="an-note">Rule-based review suggestions from currently recorded evidence. No records are modified, no paid AI service is used, and no cause is assumed.</p>${questionsHTML}${actions.length?reportTable(["Priority","Suggested action","Reason"],actions.map(r=>[r.priority,r.title,r.detail])):'<p>No review prompts triggered by the available indicators. This does not certify data completeness.</p>'}</section>`;
-    const stockHeaders=["Branch","Barcode","Product","Current units","90-day recorded net units","90-day recorded net sales","ABC (recorded positive net sales)","XYZ (weekly purchase variability)","Days of supply","Detail coverage","Known 90+ day serials","Review signal"];
-    const stockData=stockRows.map(r=>[branchName(r.branchId),r.barcode,r.product,r.stock??"Unavailable",r.netUnits??"Unavailable",money(r.netSales),r.abc||"Unavailable",r.xyz||"Unavailable",r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1),r.detailCoverage,r.oldSerials,r.review]);
     const health=A.executiveInventoryHealth(stockRows);
+    const healthByPosition=new Map(health.flatMap(g=>g.rows.map(r=>[JSON.stringify([r.branchId,r.barcode]),g.label])));
+    const stockHeaders=["Branch","Barcode","Product","Inventory health","Current units","90-day recorded net units","90-day recorded net sales","ABC (recorded positive net sales)","XYZ (weekly purchase variability)","Days of supply","Detail coverage","Known 90+ day serials","Review signal"];
+    const stockData=stockRows.map(r=>[branchName(r.branchId),r.barcode,r.product,healthByPosition.get(JSON.stringify([r.branchId,r.barcode]))||"Unclassified",r.stock??"Unavailable",r.netUnits??"Unavailable",money(r.netSales),r.abc||"Unavailable",r.xyz||"Unavailable",r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1),r.detailCoverage,r.oldSerials,r.review]);
     const transferRows = A.executiveTransferReview(stockRows);
     const transferHTML = `<details id="inventory-transfer-review"><summary>Stock transfer review</summary>${transferRows.length
       ? reportTable(["Product", "Barcode", "Stockout branch", "Recent net units", "Branch to check", "Recorded stock", "Days of supply"],
@@ -4161,7 +4162,7 @@
     const healthTotal=health.reduce((sum,g)=>sum+g.count,0);
     let healthOffset=0;
     const healthChart=healthTotal?`<svg viewBox="0 0 220 220" role="group" aria-label="Inventory health distribution by branch and barcode" style="width:100%;max-width:240px;display:block;margin:0 auto"><circle cx="110" cy="110" r="79" fill="none" stroke="#e2e8f0" stroke-width="25"/>${health.map((g,i)=>{const offset=healthOffset;healthOffset+=g.count/healthTotal*100;if(!g.count)return "";return `<a href="#r6-inventory-group-${i}" aria-label="${esc(g.label+": "+g.count+" positions")}" tabindex="0"><circle cx="110" cy="110" r="79" fill="none" stroke="${healthColors[i]}" stroke-width="25" pathLength="100" stroke-dasharray="${g.count/healthTotal*100} ${100-g.count/healthTotal*100}" stroke-dashoffset="${-offset}" transform="rotate(-90 110 110)"><title>${esc(g.label+": "+g.count)}</title></circle></a>`;}).join("")}<text x="110" y="105" font-size="26" font-weight="bold" fill="currentColor" text-anchor="middle">${healthTotal}</text><text x="110" y="125" font-size="12" fill="currentColor" text-anchor="middle">stock positions</text></svg>`:"<p>No inventory positions available.</p>";
-    const healthHTML=`<section id="r6-inventory-health" aria-label="Inventory Health Analysis"><h3>Inventory Health Analysis</h3>${healthChart}<p class="an-note">Advisory classifications by branch/barcode, not inventory value. At least 90 days of detail-day evidence required. Slow-moving: at most 3 purchase days; overstock: more than 90 days of supply after the slow-moving check; dead stock candidate: no purchases and zero net movement. Verify stock age before liquidation. Unknown or insufficient evidence and zero balances are separate.</p>${health.map((g,i)=>`<details><summary><span aria-hidden="true" style="display:inline-block;width:.75em;height:.75em;border-radius:50%;background:${healthColors[i]}"></span> ${esc(g.label)} · ${g.count} (${healthTotal?(g.count/healthTotal*100).toFixed(1):"0"}%)</summary><div id="r6-inventory-group-${i}">${reportTable(["Branch","Barcode","Product","Stock","Purchase days","Days of supply"],g.rows.slice(0,100).map(r=>[branchName(r.branchId),r.barcode,r.product,r.stock??"Unavailable",r.purchaseDays,r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1)]))}${g.count>100?'<p class="an-note">First 100 positions shown. The full inventory report is available in Management report downloads.</p>':""}</div></details>`).join("")}</section>`;
+    const healthHTML=`<section id="r6-inventory-health" aria-label="Inventory Health Analysis"><h3>Inventory Health Analysis</h3>${healthChart}<p class="an-note">Advisory classifications by branch/barcode, not inventory value. At least 90 days of detail-day evidence required. Slow-moving: at most 3 purchase days; overstock: more than 90 days of supply after the slow-moving check; dead stock candidate: no purchases and zero net movement. Verify stock age before liquidation. Unknown or insufficient evidence and zero balances are separate.</p>${health.map((g,i)=>`<details><summary><span aria-hidden="true" style="display:inline-block;width:.75em;height:.75em;border-radius:50%;background:${healthColors[i]}"></span> ${esc(g.label)} · ${g.count} (${healthTotal?(g.count/healthTotal*100).toFixed(1):"0"}%)</summary><div id="r6-inventory-group-${i}">${reportTable(["Branch","Barcode","Product","Stock","Purchase days","Days of supply"],g.rows.slice(0,100).map(r=>[branchName(r.branchId),r.barcode,r.product,r.stock??"Unavailable",r.purchaseDays,r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1)]))}${g.rows.length?`<label class="field"><span>Recorded product sales evidence</span><select data-inventory-evidence-select><option value="">Select a branch and barcode</option>${g.rows.slice(0,100).map(r=>`<option value="${esc(JSON.stringify([r.branchId,String(r.barcode)]))}">${esc(branchName(r.branchId)+" · "+r.barcode+" · "+r.product)}</option>`).join("")}</select></label><button type="button" class="button button-outline button-small" data-inventory-evidence-open>View 90-day recorded invoices</button>`:""}${g.count>100?'<p class="an-note">First 100 positions shown. The full inventory report is available in Management report downloads.</p>':""}</div></details>`).join("")}</section>`;
     const stockHTML=`<details><summary>Inventory review · current stock, last 90 days</summary>${reportTable(stockHeaders,stockData.slice(0,100))}<p class="an-note">Showing up to 100 recorded products, sorted by net sales. ABC is an advisory recorded-sales contribution classification, not profit. XYZ describes 12 weekly gross purchase buckets (X: CV ≤ 0.5, Y: CV ≤ 1, Z: CV > 1). XYZ and days of supply are withheld where complete detail-day evidence is absent. Missing activity is not proof of dead stock. Serial aging covers known receipt dates only. Current stock is not a historical snapshot.</p></details>`;
     const exportAction=(key,title,headers,rows)=>manualExport(key,title,headers,rows,row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`);
     const reports=`<details><summary>Management report downloads</summary><p class="an-note">Recorded data · ${esc(from)} to ${esc(through)} · ${ids.size} authorized branch(es). Stock report is a current snapshot. Download buttons use existing export controls.</p>${exportAction("r6-coaching","R6 PS coaching "+month,coachingHeaders,coachingRows)}${exportAction("r6-inventory","R6 inventory review "+today,stockHeaders,stockData)}${exportAction("r6-campaign","R6 campaign review "+through,["Event","From","Through","Branches","Before sales","Before coverage","During sales","During coverage","After sales","After coverage","Recorded difference"],campaignRows)}</details>`;
@@ -10364,6 +10365,14 @@
       try{const weights=Object.fromEntries([...root.querySelectorAll("[data-r6-score-weight]")].map(input=>[input.dataset.r6ScoreWeight,input.value.trim()===""?NaN:Number(input.value)]));
         window.BranchlineAnalytics.executiveScorecard({weights});status.textContent="Draft valid: 100%. No policy was saved and no score was issued.";
       }catch(error){status.textContent=error.message;}
+    }
+    const inventoryEvidenceButton=event.target.closest("[data-inventory-evidence-open]");
+    if(inventoryEvidenceButton&&["manager","district_manager","admin"].includes(currentProfile?.role)){
+      const selection=inventoryEvidenceButton.closest("details")?.querySelector("[data-inventory-evidence-select]");
+      if(!selection?.value){selection?.focus();return;}
+      let position;try{position=JSON.parse(selection.value);}catch{return;}
+      if(Array.isArray(position)&&position.length===2&&position.every(v=>typeof v==="string"&&v.length>0)&&scopeBranchIds().has(position[0]))openExecutiveDrilldown({inventoryEvidence:{branchId:position[0],barcode:position[1]}});
+      return;
     }
     const r6Health=event.target.closest('a[href^="#r6-inventory-group-"]');
     if(r6Health&&["manager","district_manager","admin"].includes(currentProfile.role)){
