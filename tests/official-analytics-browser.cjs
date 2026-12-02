@@ -14,6 +14,14 @@ const assert = require("node:assert/strict");
     assert.equal(await page.locator("#demo-role").inputValue(),"admin");
     assert.equal(await page.locator("#login-form").isVisible(),false);
     await panel.waitFor({timeout:30000});
+    await page.evaluate(() => {
+      const help = window.BranchlineHelpPanel.create({ document });
+      help.open("assistant", "sales-tracker");
+    });
+    const managementLink = page.getByRole("button", { name: "Open Sales Tracker management review" });
+    await managementLink.click();
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Management review assistant");
+
     for(const label of ["Recorded net sales","PS coaching indicators","Management report downloads","Period comparisons & source coverage","Inventory review","Inventory Health Analysis","Projected target achievement","Net profit margin"]){
       assert.ok(await panel.getByText(label,{exact:false}).first().count(),label+" absent");
     }

@@ -14,10 +14,13 @@ function create(options){
   const option=doc.createElement("option");option.value=value;option.textContent=text;select.append(option);
  }
  const contextText=doc.createElement("p");contextText.className="bl-help-context";
+ const management=doc.createElement("button");
+ management.type="button";management.textContent="Open Sales Tracker management review";management.hidden=true;
+
  const suggestions=doc.createElement("div");suggestions.className="bl-help-suggestions";
  const summary=doc.createElement("p");summary.setAttribute("role","status");
  const results=doc.createElement("div");results.className="bl-help-results";
- panel.append(head,contextText,label,select,suggestions,summary,results);host.append(panel);
+ panel.append(head,contextText,management,label,select,suggestions,summary,results);host.append(panel);
  let mode=null,trigger=null,app="workspace",highlighted=null,activeTour=null;
  const targets={
   "sales-entry":['[role="dialog"][aria-label="Record a sale"]','[role="dialog"][aria-label="Record a sale"] #sale-rows','[role="dialog"][aria-label="Record a sale"] .dlg-actions button[type="submit"]'],
@@ -29,8 +32,25 @@ function create(options){
  function clearHighlight(){highlighted?.classList.remove("bl-guide-highlight");highlighted=null;}
  function locate(item,index){clearHighlight();if(item.app!==app&&item.app!=="workspace")return false;const selector=targets[item.id]?.[index];if(!selector)return false;const node=doc.querySelector(selector);if(!node||!node.getClientRects().length||node.closest("[hidden]")||root.getComputedStyle(node).visibility==="hidden")return false;highlighted=node;node.classList.add("bl-guide-highlight");node.scrollIntoView?.({block:"nearest",inline:"nearest",behavior:"instant"});return true;}
 
+ function managementTarget(){
+  if(app!=="sales-tracker")return null;
+  const selector='[aria-label="Management review assistant"]';
+  const frame=doc.querySelector('#workspace-content iframe[data-app="sales"]:not([hidden])');
+  try{
+   const node=(frame?frame.contentDocument:doc)?.querySelector(selector);
+   return node?.getClientRects().length&&!node.closest("[hidden]")?node:null;
+  }catch{return null;}
+ }
+ management.addEventListener("click",()=>{
+  const node=managementTarget();
+  if(!node){management.hidden=true;return;}
+  close(false);options.onDismiss?.();
+  node.tabIndex=-1;node.focus({preventScroll:true});node.scrollIntoView({block:"start",behavior:"instant"});
+ });
+
  function render(){
   if(!mode)return;
+  management.hidden=mode!=="assistant"||!managementTarget();
   clearHighlight();activeTour=null;
   const q=search.value.trim(),filter=select.value;
   const items=mode==="assistant"&&q?data.answer(q,app,filter):data.searchEntries(mode==="guide"?q:"",filter);
