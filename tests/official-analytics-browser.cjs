@@ -70,6 +70,11 @@ const assert = require("node:assert/strict");
     const question=panel.getByText("Why are we behind our monthly target?",{exact:true});
     await question.click();
     await question.locator("..").getByRole("button",{name:"View supporting analysis"}).click();
+    const diagnosticPanel = panel.locator("#r6-sales-diagnostic");
+    assert.ok(await diagnosticPanel.getByRole("columnheader", { name: "Comparison input" }).isVisible());
+    assert.ok(await diagnosticPanel.getByRole("row", { name: /Sales coverage/i }).isVisible());
+    assert.ok(await diagnosticPanel.getByRole("row", { name: /Store visitors/i }).isVisible());
+
     assert.equal(await panel.locator("#r6-sales-diagnostic").getAttribute("open"),"");
     await panel.getByRole("button",{name:"Explore company-to-transaction drill-down"}).click();
     const drill=page.getByRole("dialog",{name:"Universal analytical drill-down"});
