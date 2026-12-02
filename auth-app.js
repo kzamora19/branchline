@@ -396,6 +396,7 @@
     const productRows = products ? normalizeProductRows(checkResult(products, "Unable to reload received products")) : liveData.products;
     liveData = { ...liveData, ...inventory, inventoryError:null, products:productRows,
       branches:checkResult(branches, "Unable to reload inventory branches").map(item => ({...item,name:titleCase(item.name)})) };
+    setHealthSignal("inventory",demoStore?"demo":"verified");
     renderConnected();
   }
 
@@ -546,6 +547,7 @@
       }
 
       currentProfile = { ...profile, full_name: titleCase(profile.full_name), assigned_brand: titleCase(profile.assigned_brand) };
+      setHealthSignal("auth",isDemoLoad?"demo":"verified");
       loading.update(10, "Loading your workspace...");
       if (!isDemoLoad && resumeVerifiedOauthConsent()) return;
       restoreAccountFilters();
@@ -574,6 +576,7 @@
         if (!rolePageAllowed(activePage)) activePage = "inventory";
         if (location.hash === "#inventory") ui.invView = "transfers";
         workspaceDataPending = false;
+        setHealthSignal("data",isDemoLoad?"demo":"verified");setHealthSignal("inventory",isDemoLoad?"demo":"verified");
         renderConnected();
         autoRegisterPush();
         if (passwordRecoveryPending && !demoStore) openPasswordModal(true);
@@ -758,6 +761,7 @@
       activePage = rolePageAllowed(activePage) ? activePage : "overview";
       liveData.inventoryPending = true;
       workspaceDataPending = false;
+      setHealthSignal("data",isDemoLoad?"demo":liveData.exportWarnings?.length?"partial":"verified");
       renderConnected();
       try {
         const inventory = await inventoryRequest;
@@ -777,6 +781,7 @@
         liveData.inventoryError = `Inventory is unavailable: ${error.message}. ${advice}`;
       }
       liveData.inventoryPending = false;
+      setHealthSignal("inventory",isDemoLoad?"demo":liveData.inventoryError?"unavailable":"verified");
       renderConnected();
       if (passwordRecoveryPending && !demoStore) {
         openPasswordModal(true);
@@ -788,6 +793,7 @@
     } catch (error) {
       if (sequence !== loadSequence) return;
       workspaceDataPending = false;
+      setHealthSignal("data","unavailable");setHealthSignal("inventory","unavailable");if(!currentProfile)setHealthSignal("auth","unavailable");
       console.error("Unable to load the authenticated Branchline workspace.", error);
       if (isDemoLoad) {
         exitDemo(true);
@@ -2138,7 +2144,6 @@
   window.addEventListener("branchline-release-updates-ready",syncFloatingAnnouncements);
 
   function renderConnected() {
-    if(currentProfile&&liveData){setHealthSignal("auth",demoStore?"demo":"verified");setHealthSignal("data",demoStore?"demo":liveData.exportWarnings?.length?"partial":"verified");setHealthSignal("inventory",demoStore?"demo":liveData.inventoryPending?"loading":liveData.inventoryError?"unavailable":"verified");}
     if (!currentProfile || (!workspaceDataPending && !liveData)) return;
     parkAccountControls();
     const pages = rolePages[currentProfile.role] || [];
