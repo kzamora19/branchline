@@ -6407,10 +6407,21 @@
             await guardedBusinessWrite("Promotion sale", () => client.rpc("save_promotion_sales", { ...common, p_bundles: bundles, p_regular_lines: regularLines }));
           }
         } else {
-          await guardedBusinessWrite("Sale submission", () => client.rpc("save_sale_with_delivery", {
+          const payload = {
             ...common, p_lines: regularLines, p_sale_id: sale ? sale.id : null,
             p_reconcile: Boolean(form.elements.reconcile?.checked),
-          }));
+          };
+          if (demoStore) {
+            await guardedBusinessWrite("Sale submission", () => client.rpc("save_sale_with_delivery", payload));
+          } else {
+            const writeClient = client, actor = currentProfile.id, role = currentProfile.role;
+            const expected = sale?.updated_at ?? null;
+            const requestId = await saleRecoveryRequestId(currentProfile, saleBranch, payload, expected);
+            if (client !== writeClient || currentProfile?.id !== actor || currentProfile?.role !== role) throw Error("Account changed before sale submission.");
+            await guardedBusinessWrite("Sale submission", () => writeClient.rpc("branchline_save_sale_once", {
+              p_request_id: requestId, p_payload: payload, p_expected_updated_at: expected,
+            }));
+          }
         }
         activePage = "sales";
         await refreshConfirmedWrite("Sale");
@@ -7938,6 +7949,20 @@
   }
   // A non-idempotent write with a lost/unknown response is not a confirmed failure.
   // Keep the current form locked; never replay an uncertain financial/stock write.
+  async function saleRecoveryRequestId(profile, branch, payload, expected) {
+    if (!profile?.id || !profile?.dealer_id || !branch) throw Error("Verified account and branch required before sale submission.");
+    const identity = payload.p_sale_id ? ["edit", payload.p_sale_id, expected] :
+      ["new", String(payload.p_invoice_number || "").trim().toLowerCase()];
+    if (!identity[1]) throw Error("Invoice identity required before sale submission.");
+    // The same actor and business identity yield the same receipt key across reloads
+    // and devices. The server binds it to the full payload and rejects changed retries.
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(
+      ["branchline-sale-receipt-v1", profile.dealer_id, profile.id, branch, ...identity])));
+    const bytes = new Uint8Array(digest).slice(0, 16);
+    bytes[6] = (bytes[6] & 15) | 80; bytes[8] = (bytes[8] & 63) | 128;
+    const hex = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+    return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
+  }
   function reconciliationRequired(message) {
     const error = new Error(message);
     error.requiresReconciliation = true;
@@ -7947,7 +7972,8 @@
     let response;
     try { response = await send(); }
     catch { throw reconciliationRequired(operation + " outcome is unknown. Do not submit again. Verify the existing record with an authorized manager before starting another operation."); }
-    if (response && !response.error && Object.hasOwn(response, "data")) return response.data;
+    if (response && !response.error && typeof response.data === "string" &&
+        /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(response.data)) return response.data;
     // Only an actual PostgreSQL/PostgREST rejection is treated as a failed write.
     // Unknown transport errors, missing responses and proxy/server failures are not.
     const code = String(response?.error?.code || "");

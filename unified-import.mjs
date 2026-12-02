@@ -282,12 +282,16 @@ export function createImportJobs(preview, uuid) {
 export async function executeImportJobs(jobs, rpc, progress = () => {}) {
   for (const job of jobs) {
     if (job.status === "done") continue;
-    // Stock replacements are not safe to repeat automatically after a lost response.
-    if (job.status === "uncertain" && job.rpc === "import_unified_inventory") {
-      throw new Error("An inventory response was lost. Check Inventory history and prepare a fresh snapshot; automatic retry is blocked.");
+    // No mutation may be replayed merely because its response was lost.
+    // Even upserts can overwrite newer data, so only a definite database rollback
+    // permits resubmission without explicit reconciliation.
+    if (job.status === "uncertain") {
+      const failure = new Error("A previous import response was lost. Verify saved records before proceeding; automatic retry is blocked.");
+      failure.requiresReconciliation = true;
+      throw failure;
     }
-    progress(job);
     job.status = "uncertain";
+    progress(job);
     let response;
     try {
       response = await rpc(job.rpc, job.params);
@@ -297,7 +301,7 @@ export async function executeImportJobs(jobs, rpc, progress = () => {}) {
     if (!response || typeof response !== "object") throw new Error(`${job.label}: missing server response; verify the saved data before continuing.`);
     if (response.error) {
       // Transport failures do not prove rollback.
-      if (/^[0-9A-Z]{5}$/.test(response.error.code || "")) job.status = "pending";
+      if (/^(?:22[A-Z0-9]{3}|23[A-Z0-9]{3}|40[A-Z0-9]{3}|42501|42883|P0001|57014|PGRST202)$/.test(response.error.code || "")) job.status = "pending";
       throw new Error(`${job.label}: ${response.error.message}. Earlier completed steps remain saved.`);
     }
     const countField = { import_unified_products: "products", import_unified_sales_history: "sales", import_daily_history: "days", import_daily_history_with_payments: "days" }[job.rpc];

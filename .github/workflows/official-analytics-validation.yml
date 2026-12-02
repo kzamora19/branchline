@@ -20,7 +20,7 @@ jobs:
           node --check auth-app.js
           node --check analytics.js
           node --check apps/persistent/shell.js
-          node --test executive-dashboard-r6.test.cjs tests/r6-write-safety.test.cjs tests/applications.test.mjs tests/web-release.test.cjs
+          node --test executive-dashboard-r6.test.cjs tests/r6-write-safety.test.cjs tests/official-import-recovery.test.cjs tests/applications.test.mjs tests/web-release.test.cjs
       - name: Install isolated browser
         run: |
           npm install --no-save --ignore-scripts playwright@1.57.0
