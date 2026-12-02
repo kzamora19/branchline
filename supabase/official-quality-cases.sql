@@ -23,7 +23,9 @@ begin
  if p_kind is null or p_kind not in ('Missing invoice','Unassigned sale','Missing location','Possible duplicate invoice','Missing product classification','Invalid line amount','Missing monthly target','Missing customer name','Missing sale details','Invalid quantity','Invalid monthly target','Invalid inventory quantity','Inventory serial discrepancy','Invalid serial record','Sales reconciliation discrepancy') or p_source is null or length(p_source)>110 then raise exception using errcode='22023',message='Invalid review source';end if;
  perform pg_advisory_xact_lock(hashtextextended('quality:'||a.dealer_id||':'||p_branch||':'||p_kind||':'||p_source,0));
  select * into r from branchline_private.quality_cases where dealer_id=a.dealer_id and branch_id=p_branch and kind=p_kind and source_key=p_source for update;
- if p_source ~ '^sale:[0-9a-fA-F-]{36}  sid:=substring(p_source from 6)::uuid;
+ if p_source ~ '^sale:[0-9a-fA-F-]{36}$' then
+  sid:=substring(p_source from 6)::uuid;
+  if p_kind not in ('Missing invoice','Unassigned sale','Missing location','Possible duplicate invoice','Missing product classification','Invalid line amount','Missing customer name','Missing sale details','Invalid quantity') then raise exception using errcode='22023',message='Issue and source do not match';end if;
   if r.id is null and not exists(select 1 from public.sales where id=sid and dealer_id=a.dealer_id and branch_id=p_branch) then raise exception using errcode='42501',message='Transaction source not available';end if;
  elsif p_source ~ '^month:[0-9]{4}-(0[1-9]|1[0-2])$' then
   if p_kind not in ('Missing monthly target','Invalid monthly target') then raise exception using errcode='22023',message='Issue and source do not match';end if;
