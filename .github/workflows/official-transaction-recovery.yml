@@ -104,3 +104,6 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
             -f supabase/official-quality-cases.sql \
             -f supabase/tests/official-quality-cases.test.sql
+      - name: Verify post-upgrade records survive legacy client cutback (DISPOSABLE ONLY)
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 -f supabase/tests/official-client-cutback-preserves-data.test.sql
