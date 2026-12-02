@@ -372,3 +372,15 @@ test("snapshot-scoped fact index reduces repeated line scans without scope leaka
  const next=A.createSalesFactReader({sales:[sales[1]],linesBySale:lines});
  assert.equal(next(["s"],"price").length,0);assert.equal(next(["x"],"price").length,1);
 });
+
+test("Stock transfer review matches only the same barcode in different well-covered branches", () => {
+  const common = { barcode: "001", product: "Demo", historyComplete: true, historyDays: 90 };
+  const donor = { ...common, branchId: "a", stock: 20, daysSupply: 110 };
+  const receiver = { ...common, branchId: "b", stock: 0, netUnits: 5 };
+  const incomplete = { ...receiver, branchId: "c", historyComplete: false };
+  const unrelated = { ...receiver, branchId: "d", barcode: "002" };
+  const lowStock = { ...donor, branchId: "e", stock: 3, daysSupply: 90 };
+  assert.deepEqual(A.executiveTransferReview([lowStock, donor, receiver, incomplete, unrelated]),
+    [{ donor, receiver }]);
+  assert.deepEqual(A.executiveTransferReview([lowStock, receiver]), []);
+});

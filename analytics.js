@@ -1316,6 +1316,26 @@
     return {level:executiveDrillLevels[path.length],matching,invalid,rows:[...groups.values()].map(({invoices,...g})=>({...g,transactions:invoices.size})).sort((a,b)=>b.amount-a.amount||a.label.localeCompare(b.label)||a.key.localeCompare(b.key))};
   }
 
+  function executiveTransferReview(rows) {
+    const donors = new Map();
+    for (const row of rows) {
+      if (!row.historyComplete || row.historyDays < 90 || !row.barcode ||
+          !(row.stock > 0) || !(row.daysSupply > 90)) continue;
+      const previous = donors.get(row.barcode);
+      if (!previous || row.daysSupply > previous.daysSupply ||
+          (row.daysSupply === previous.daysSupply && row.branchId < previous.branchId)) {
+        donors.set(row.barcode, row);
+      }
+    }
+    return rows.flatMap(receiver => {
+      const donor = donors.get(receiver.barcode);
+      if (!donor || !receiver.historyComplete || receiver.historyDays < 90 ||
+          receiver.stock !== 0 || !(receiver.netUnits > 0) || receiver.branchId === donor.branchId) return [];
+      return [{ donor, receiver }];
+    }).sort((a, b) => b.receiver.netUnits - a.receiver.netUnits ||
+      a.receiver.barcode.localeCompare(b.receiver.barcode) || a.receiver.branchId.localeCompare(b.receiver.branchId));
+  }
+
   function executiveInventoryHealth(rows = [], { slowPurchaseDays = 3, overstockDays = 90, minimumHistoryDays = 90 } = {}) {
     if (!Number.isInteger(slowPurchaseDays) || slowPurchaseDays < 1 ||
         !Number.isFinite(overstockDays) || overstockDays <= 0 ||
@@ -1358,7 +1378,7 @@
   }
 
   const api = {
-    executiveScorecard, executiveScorecardWeights, executiveDrilldown, executiveInventory, executiveInventoryHealth, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
+    executiveScorecard, executiveScorecardWeights, executiveDrilldown, executiveInventory, executiveInventoryHealth, executiveTransferReview, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
     executiveMetrics, executiveQualityRecords, executiveQualityExtended, qualitySourceKey, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
     yearEndSalesProjection,
     salesLineAmount, createSalesFactReader,

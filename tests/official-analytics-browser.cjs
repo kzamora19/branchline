@@ -77,6 +77,11 @@ const assert = require("node:assert/strict");
     await panel.getByText("Recorded customer retention and purchase frequency", { exact: true }).click();
     assert.ok(await panel.getByText("First recorded purchase in period", { exact: true }).isVisible());
     assert.ok(await panel.getByText("Returning from prior periods", { exact: true }).isVisible());
+    const transferQuestion = panel.locator('[data-r6-management-question="transfers"]');
+    await transferQuestion.locator("summary").click();
+    await transferQuestion.getByRole("button", { name: "View supporting analysis" }).click();
+    assert.ok(await panel.locator("#inventory-transfer-review").getAttribute("open") !== null);
+
 
 
     assert.equal(await panel.locator("#r6-sales-diagnostic").getAttribute("open"),"");

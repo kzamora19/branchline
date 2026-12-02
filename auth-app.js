@@ -4125,7 +4125,7 @@
       ["Which products should we promote?",stockRows.length?"Review inventory health and verified approved promotional prices before selecting products. Stock conditions alone are not proof of promotional suitability.":"Inventory evidence unavailable.","r6-inventory-health"],
       ["Which promotions are expiring?","This dashboard does not have an authorized complete PTG price registry. Open PTG and review the applicable branch prices and selling periods.",null],
       ["Which barangays generate the highest sales?",ops.geography.length?`${ops.geography.length} location group(s) meet the privacy threshold. Review recorded purchase sales, not inferred market penetration.`:"No barangay group meets the reporting threshold or detail is missing.","r6-geography"],
-      ["Which products should be transferred to other branches?","Verified receiving-branch demand, available stock and transfer constraints are required before making transfer recommendations.","r6-inventory-health"],
+      ["Which products should be transferred to other branches?","Review matching barcodes at stockout and high-supply branches. Confirm current stock and transfer constraints.","inventory-transfer-review"],
       ["Which records require correction?",attention,"r6-quality"]
     ];
     const questionKeys=["target-pace","projection","ps-coaching","replenishment","promotion-products","expiring-promotions","barangays","transfers","data-quality"];
@@ -4134,6 +4134,14 @@
     const stockHeaders=["Branch","Barcode","Product","Current units","90-day recorded net units","90-day recorded net sales","ABC (recorded positive net sales)","XYZ (weekly purchase variability)","Days of supply","Detail coverage","Known 90+ day serials","Review signal"];
     const stockData=stockRows.map(r=>[branchName(r.branchId),r.barcode,r.product,r.stock??"Unavailable",r.netUnits??"Unavailable",money(r.netSales),r.abc||"Unavailable",r.xyz||"Unavailable",r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1),r.detailCoverage,r.oldSerials,r.review]);
     const health=A.executiveInventoryHealth(stockRows);
+    const transferRows = A.executiveTransferReview(stockRows);
+    const transferHTML = `<details id="inventory-transfer-review"><summary>Stock transfer review</summary>${transferRows.length
+      ? reportTable(["Product", "Barcode", "Stockout branch", "Recent net units", "Branch to check", "Recorded stock", "Days of supply"],
+        transferRows.slice(0, 100).map(({ donor, receiver }) => [receiver.product, receiver.barcode, branchName(receiver.branchId),
+          receiver.netUnits, branchName(donor.branchId), donor.stock, donor.daysSupply.toFixed(1)]))
+      : "<p>No pairs meet the recorded stock and demand criteria in the selected branches.</p>"}
+      <p class="an-note">Uses the latest inventory snapshot and complete 90-day detail for both branches. Confirm current stock and transfer constraints before acting.${transferRows.length > 100 ? " Showing the first 100 pairs." : ""}</p></details>`;
+
     const healthColors=["#187d73","#d97706","#2563eb","#b91c1c","#94a3b8","#64748b"];
     const healthTotal=health.reduce((sum,g)=>sum+g.count,0);
     let healthOffset=0;
@@ -4149,7 +4157,7 @@
     }
     const dailyDetail=`<details><summary>Daily source breakdown and transaction drill-down</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Date</th><th>Recorded net sales</th><th>Coverage</th><th>Details</th></tr></thead><tbody>${dayRows.join("")}</tbody></table></div><p class="an-note">Invoice details use recorded transaction data, which may differ from authoritative historical summary amounts. Existing authorization and transaction actions are preserved.</p></details>`;
     const status=m.achievement==null||m.expected==null?"Target pace cannot be evaluated with the available records.":m.achievement>=m.expected?"Recorded sales are on or above expected pace.":"Recorded sales are behind expected pace. Review the existing traffic and brand insights.";
-    return `<section class="connected-panel" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p><div id="r6-executive-kpis" class="connected-metrics">${cards}</div>${chart}<p><button type="button" class="button button-outline" data-r6-drill-open>Explore company-to-transaction drill-down</button></p><p role="status">${escapeHTML(status)}</p>${actionHTML}${qualityHTML}${periodTable}${operations}${geography}${scorecardHTML}${coachingHTML}${customerHTML}${driverHTML}${campaignHTML}${healthHTML}${stockHTML}${reports}${dailyDetail}<p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
+    return `<section class="connected-panel" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p><div id="r6-executive-kpis" class="connected-metrics">${cards}</div>${chart}<p><button type="button" class="button button-outline" data-r6-drill-open>Explore company-to-transaction drill-down</button></p><p role="status">${escapeHTML(status)}</p>${actionHTML}${qualityHTML}${periodTable}${operations}${geography}${scorecardHTML}${coachingHTML}${customerHTML}${driverHTML}${campaignHTML}${healthHTML}${transferHTML}${stockHTML}${reports}${dailyDetail}<p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
   }
 
   function renderOverview() {
