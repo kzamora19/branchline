@@ -1123,7 +1123,7 @@
     }
     for(const c of psCounts){
       const r=rows.get(c.ps_id),date=String(c.counted_on||"").slice(0,10),n=Number(c.clients_assisted);
-      if(r&&r.branchId===c.branch_id&&date>=from&&date<=to&&c.clients_assisted!=null&&Number.isFinite(n)&&n>=0)r.assists.set(date,n);
+      if(r&&r.branchId===c.branch_id&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(Date.parse(date))&&new Date(date).toISOString().slice(0,10)===date&&date>=from&&date<=to&&c.clients_assisted!=null&&Number.isFinite(n)&&n>=0)r.assists.set(date,n);
     }
     return [...rows.values()].map(r=>{
       const inv=[...r.invoices.values()],matched=inv.filter(i=>r.assists.has(i.date)).length,assists=[...r.assists.values()].reduce((a,b)=>a+b,0);
