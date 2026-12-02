@@ -77,7 +77,7 @@ The original ordered titles were recovered from the December 1 sequential-improv
 | # | Original improvement | Acceptance status |
 |---|---|---|
 | 1 | System Reliability and Recovery | Candidate accepted; hosted release verification deferred to item 20 |
-| 2 | Data Quality Center | Not yet accepted |
+| 2 | Data Quality Center | Candidate core verified; cost and dealer-wide import workflow dependencies remain tracked for items 7 and 13 |
 | 3 | System Health Center | Not yet accepted |
 | 4 | Unified Data and Performance Optimization | Not yet accepted |
 | 5 | Advanced Sales Analytics | Not yet accepted |
@@ -114,3 +114,8 @@ No production deployment or database writes. Item 1 remains open until the outst
 
 ### Candidate acceptance decision — item 1
 Both latest PTG runs passed (46815659954 and 46815659996). Combined with the prior successful PostgreSQL 16/17 restore, recovery receipts, integration and actual authenticated launcher/editor tests, item 1 is accepted at the isolated candidate level. Following the owner's approved streamlined execution approach, exact hosted release compatibility and authorized cutover checks remain explicit item 20/release gates. No assertion of production acceptance. Proceed to item 2, completing genuine gaps and focused tests before moving on.
+
+### Item 2 focused development evidence
+- Candidate `a914399dd0599beaf7719830faa6a85f7833943a` adds missing customer names, missing detail lines, invalid quantities/targets, inventory/serial inconsistencies and daily detail-vs-summary reconciliation signals to the existing data quality queue. Persistent branch-scoped correction cases now support authorized assignment, status, confirmation of source correction, optimistic version checks, immutable audit records and a saved-case register (including cleared detector flags). Connected source checks flag recorded promotion-date overlaps and expose incomplete receipt plans only to authorized dealer admins. No source business record is automatically altered.
+- [Sales Tracker analytics/UI](https://github.com/kzamora19/branchline/actions/runs/46819206291), [PostgreSQL 16/17 review case and source checks](https://github.com/kzamora19/branchline/actions/runs/46819206234), and [workspace shell](https://github.com/kzamora19/branchline/actions/runs/46819206221) passed. Latest cross-application workflow 46819206270 is not yet verified complete.
+- Read-only Sales Tracker schema inspection found no verified acquisition-cost field; cost coverage is explicitly unavailable rather than fabricated. Track integration of verified acquisition costs and resulting missing-cost flags under item 7; dealer-wide incomplete import assignment/reconciliation and cross-app promotion source reconciliation under items 12–13. These dependencies are not claimed complete. Candidate core is verified; full item 2 acceptance awaits dependencies in the final register. No production modification or deployment.
