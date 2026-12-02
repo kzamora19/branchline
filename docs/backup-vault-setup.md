@@ -44,4 +44,4 @@ After real capture and restore verification, configure an owner-controlled sched
 
 ## Current state
 
-Vault provisioned and verified through metadata. The first five encryption/transport tests passed in CI run 46878378352 using synthetic data and mocked storage. Capture runner is under separate synthetic validation; live exports and real Storage API transfers have not been attempted. No credentials available through current connectors for direct pg_dump/Storage download or upload, no production records transferred, no scheduler activated, no paid subscription. Production release remains HOLD. 
+Vault provisioned and verified through metadata. The first five encryption/transport tests passed in CI run 46878378352 using synthetic data and mocked storage. Capture runner CI run 46879073289 passed all seven synthetic tests (including connection pinning and disabled-by-default activation); live exports and real Storage API transfers have not been attempted. No credentials available through current connectors for direct pg_dump/Storage download or upload, no production records transferred, no scheduler activated, no paid subscription. Production release remains HOLD. 
