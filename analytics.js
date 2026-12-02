@@ -1252,9 +1252,9 @@
 
   // Rank review priorities by measured negative contribution, not assumed causal factors.
   function executiveDriverReview(drivers){
-    if(!drivers||![drivers.traffic,drivers.conversion,drivers.ticket,drivers.change].every(Number.isFinite))return [];
+    if(!drivers||![drivers.traffic,drivers.conversion,drivers.ticket,drivers.change].every(Number.isFinite))return null;
     const residual=drivers.traffic+drivers.conversion+drivers.ticket-drivers.change;
-    if(Math.abs(residual)>Math.max(.005,Math.abs(drivers.change)*1e-10))return [];
+    if(!Number.isFinite(residual)||Math.abs(residual)>Math.max(.005,Math.abs(drivers.change)*1e-10))return null;
     const reviews=[
       {key:"traffic",label:"Walk-in traffic",amount:drivers.traffic,review:"Check visitor counts, footfall by day, and recorded campaign dates before adjusting field marketing."},
       {key:"conversion",label:"Conversion",amount:drivers.conversion,review:"Review counted visitors, purchase invoices, stock availability and documented customer objections before coaching."},
