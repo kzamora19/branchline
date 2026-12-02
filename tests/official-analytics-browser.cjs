@@ -101,6 +101,15 @@ const assert = require("node:assert/strict");
       for (const period of ["Month to date YoY", "Quarter to date", "Rolling 12 months"]) {
         assert.ok(await comparisons.getByRole("row", { name: new RegExp(period, "i") }).isVisible());
       }
+      if (role === "admin") {
+        await filters.locator("summary").click();
+        await page.locator('[data-filter="anDim"]').selectOption("ae");
+        await filters.locator("summary").click();
+        const aeTrend = page.getByRole("button", { name: "Trend by account executive", exact: true });
+        if (await aeTrend.getAttribute("aria-expanded") === "false") await aeTrend.click();
+        assert.ok(await trend.getByRole("columnheader", { name: /Account Executive/i }).isVisible());
+      }
+
     }
     assert.deepEqual(errors,[]);
     const workspace=await context.newPage();

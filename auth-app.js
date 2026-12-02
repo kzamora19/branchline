@@ -3653,34 +3653,39 @@
         const current = { from: monthStart, to: through };
         const previous = { from: A.monthStart(A.shiftMonth(month, -1)), to: A.sameDayPriorMonth(through) };
         const dims = [["brand", "Brand"], ["category", "Category"], ["subcategory", "Subcategory"], ["product", "Product"]];
-        if (!isPs) dims.push(["ps", "Product Specialist"]);
+        if (!isPs) dims.push(["ps", "Product Specialist"], ["ae", "Account Executive"]);
         if (!isPs && ids.size > 1) dims.push(["branch", "Branch"]);
         if (!isPs && new Set([...ids].map(id => liveData.branches.find(b => b.id === id)?.district_id)).size > 1) dims.push(["district", "District"]);
         const dim = dims.some(([value]) => value === ui.anDim) ? ui.anDim : "brand";
+        const profilesById = new Map(liveData.profiles.map(profile => [profile.id, profile]));
+        const staffName = fact => profilesById.get(fact.psId)?.full_name || titleCase(fact.psName || "") || "Staff member";
+        const trendFacts = dim === "ae" ? facts.filter(fact => profilesById.get(fact.psId)?.role === "ae")
+          : dim === "ps" ? facts.filter(fact => profilesById.get(fact.psId)?.role !== "ae") : facts;
         const keyOf = {
           brand: f => f.brand,
           category: f => f.category || "Unclassified",
           subcategory: f => `${f.category || "Unclassified"} / ${f.subCategory || "Unclassified"}`,
           product: f => f.product,
-          ps: f => liveData.profiles.find(p => p.id === f.psId)?.full_name || titleCase(f.psName || "") || "Staff member",
+          ps: staffName,
+          ae: f => f.psId,
           branch: f => branchName(f.branchId),
           district: f => branchDistrictName(f.branchId),
         }[dim];
         const trendP = resolvePeriod("pdTrend", month, through);
-        const trend = A.groupTrend(facts, keyOf, { from: trendP.from, to: trendP.to }, { from: trendP.prevFrom, to: trendP.prevTo });
+        const trend = A.groupTrend(trendFacts, keyOf, { from: trendP.from, to: trendP.to }, { from: trendP.prevFrom, to: trendP.prevTo });
         const dimLabel = dims.find(([value]) => value === dim)[1];
         const metaOf = new Map();
-        facts.forEach(f => { if (!metaOf.has(keyOf(f))) metaOf.set(keyOf(f), f); });
+        trendFacts.forEach(f => { if (!metaOf.has(keyOf(f))) metaOf.set(keyOf(f), f); });
         const withProduct = dim === "product";
         const trendHead = [...(withProduct ? ["Brand", "Category", "Sub-category"] : []), dimLabel, trendP.name, "Prior period", "Growth", "Share"];
-        const trendPanel = panel(`Trend by ${dimLabel.toLowerCase()}`, `${trendP.label} vs ${trendP.note}.`,
+        const trendPanel = panel(`Trend by ${dimLabel.toLowerCase()}`, `${trendP.label} vs ${trendP.note}.${dim === "ae" ? " Staff roles reflect current profiles." : ""}`,
           tableBlock("an-trend", trendHead, trend,
             row => {
               const meta = metaOf.get(row.key) || {};
               const link = dim === "ps" && meta.psId ? ` class="rank-row" data-ps-detail="${escapeHTML(meta.psId)}" tabindex="0"`
                 : dim === "brand" ? ` class="rank-row" data-brand-detail="${escapeHTML(row.key)}" data-brand-from="${trendP.from}" data-brand-through="${trendP.to}" tabindex="0"` : "";
               const lead = withProduct ? `<td>${escapeHTML(meta.brand || "—")}</td><td>${escapeHTML(meta.category || "—")}</td><td>${escapeHTML(meta.subCategory || "—")}</td>` : "";
-              return `<tr${link}>${lead}<td>${escapeHTML(row.key)}</td><td>${formatMoney(row.current)}</td><td>${formatMoney(row.previous)}</td><td>${growthCell(row.growth)}</td><td>${row.share === null ? "n/a" : (row.share * 100).toFixed(1) + "%"}</td></tr>`;
+              return `<tr${link}>${lead}<td>${escapeHTML(dim === "ae" ? staffName(meta) : row.key)}</td><td>${formatMoney(row.current)}</td><td>${formatMoney(row.previous)}</td><td>${growthCell(row.growth)}</td><td>${row.share === null ? "n/a" : (row.share * 100).toFixed(1) + "%"}</td></tr>`;
             },
             "No sales in this period."),
           `${periodControl("pdTrend", through)}<label class="field an-inline"><span class="visually-hidden">Group by</span><select data-filter="anDim">${dims.map(([value, label]) =>
