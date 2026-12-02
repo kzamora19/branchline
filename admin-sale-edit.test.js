@@ -5,10 +5,12 @@ const path = require("node:path");
 const vm = require("node:vm");
 const PGlite = process.env.BRANCHLINE_PGLITE ? require(process.env.BRANCHLINE_PGLITE).PGlite : null;
 const source = fs.readFileSync(path.join(__dirname, "auth-app.js"), "utf8");
+const isSalesStaff = vm.runInNewContext(source.match(/^  const isSalesStaff = (.+);$/m)[1]);
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 
 test("sale products pair serials by barcode with shared headers and unit prices only", () => {
   const c = vm.createContext({
+    liveData: {},
     escapeHTML: value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;"),
     formatMoney: value => `PHP ${value.toFixed(2)}`,
     serialsFor: (id, barcode) => {
@@ -41,7 +43,7 @@ test("transaction summary stays compact and accessible; details respect visible 
     sold_on: "2026-11-03", created_at: "2026-11-03T03:00:00Z", city: "City", barangay: "Barangay", payment_mode: "Cash", fulfillment_method: "delivery" };
   const lines = [{ barcode: "A", model_description: "Multi-unit product", brand: "BRAND", quantity: 2, selling_price: 25, srp: 40 }];
   let modal;
-  const c = vm.createContext({
+  const c = vm.createContext({ isSalesStaff, demoStore: null, exportButton: () => "",
     escapeHTML: value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;"),
     formatMoney: value => `PHP ${value.toFixed(2)}`, serialsFor: () => ["S1", "S2"],
     ui: { salesBasis: "price" }, currentProfile: { id: "ps", role: "ps" }, scopeBranchIds: () => new Set(["b"]),
@@ -60,7 +62,7 @@ test("transaction summary stays compact and accessible; details respect visible 
   assert.doesNotMatch(summary, /<button|text-link/);
   assert.match(summary, /TEST – not counted/);
   assert.doesNotMatch(summary, /Multi-unit product|S1|data-edit-sale|data-delete-sale|Serial number|Unit price/);
-  for (const role of ["ps", "manager", "district_manager", "admin", "inventory_controller", "stock_custodian"]) {
+  for (const role of ["ps", "ae", "manager", "district_manager", "admin", "inventory_controller", "stock_custodian"]) {
     c.currentProfile.role = role;
     c.openSaleDetails("sale");
     assert.equal(modal.readOnly, true);
@@ -70,7 +72,7 @@ test("transaction summary stays compact and accessible; details respect visible 
     assert.match(modal.body, /S1[\s\S]*S2[\s\S]*<td>2<\/td><td>PHP 25.00/);
     assert.match(modal.body, /Transaction total: PHP 50.00/);
     assert.doesNotMatch(modal.body, /Line total/);
-    assert.equal(modal.body.includes("data-edit-sale"), ["ps", "manager", "district_manager", "admin"].includes(role));
+    assert.equal(modal.body.includes("data-edit-sale"), ["ps", "ae", "manager", "district_manager", "admin"].includes(role));
     assert.equal(modal.body.includes("data-delete-sale"), role === "admin");
     assert.equal(modal.body.includes("Delivery Guarranty: PHP 10.00"), ["manager", "district_manager", "admin"].includes(role));
   }
@@ -82,12 +84,12 @@ test("transaction summary stays compact and accessible; details respect visible 
 
 test("plain transaction and DG rows support Enter and Space like ranking rows", () => {
   const c = vm.createContext({});
-  const start = source.indexOf('    const saleRow = event.target.closest("[data-sale-details], [data-delivery-person]");');
+  const start = source.indexOf('    const saleRow = event.target.closest("[data-sale-details], [data-delivery-person],');
   assert.ok(start >= 0);
   const handler = source.slice(start, source.indexOf('    const pie = ', start));
   let clicked = 0, prevented = 0;
   for (const key of ["Enter", " ", "Tab"]) {
-    c.event = { key, preventDefault: () => { prevented++; }, target: { closest: () => ({ click: () => { clicked++; } }) } };
+    c.event = { key, preventDefault: () => { prevented++; }, target: { closest: selector => selector.includes("[data-sale-details]") ? ({ click: () => { clicked++; } }) : null } };
     vm.runInContext(`(function(){${handler}})()`, c);
   }
   assert.equal(clicked, 2);
@@ -96,9 +98,9 @@ test("plain transaction and DG rows support Enter and Space like ranking rows", 
 
 test("sales log offers Edit to sales roles and keeps Delete restricted to administrators", () => {
   assert.match(source, /const canCorrectBundleSale = role => \["manager", "district_manager", "admin"\]\.includes\(role\)/);
-  assert.match(source, /const canEdit = currentProfile.role === "ps" \|\| canCorrectBundleSale\(currentProfile.role\)/);
+  assert.match(source, /const canEdit = isSalesStaff\(currentProfile.role\) \|\| canCorrectBundleSale\(currentProfile.role\)/);
   assert.match(source, /sale-log-actions[\s\S]*data-edit-sale=[\s\S]*currentProfile.role === "admin" \?[\s\S]*data-delete-sale=/);
-  assert.match(source, /if \(editSale && \(currentProfile.role === "ps" \|\| canCorrectBundleSale\(currentProfile.role\)\)\)/);
+  assert.match(source, /if \(editSale && \(isSalesStaff\(currentProfile.role\) \|\| canCorrectBundleSale\(currentProfile.role\)\)\)/);
 });
 
 test("demo admin edits preserve PS attribution and cannot create new sales", async () => {

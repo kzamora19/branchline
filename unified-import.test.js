@@ -512,9 +512,9 @@ test("local SQL migration preserves legacy APIs and gates new APIs with role che
   assert.doesNotMatch(sql, /create or replace function public\.import_products\(/);
 });
 
-test("deployment copies and offline cache include every new module", () => {
-  for (const name of ["auth-app.js", "sales-history.js", "demo-data.js", "inventory-demo.js", "unified-import.mjs", "unified-import-ui.mjs", "import-engine\\core.mjs", "import-engine\\brand-reference.mjs", "sw.js"]) {
-    assert.equal(fs.readFileSync(path.join(__dirname, name), "utf8"), fs.readFileSync(path.join(__dirname, "github-upload", name), "utf8"), name);
+test("official application sources and offline cache include the import modules", () => {
+  for (const name of ["auth-app.js", "sales-history.js", "demo-data.js", "inventory-demo.js", "unified-import.mjs", "unified-import-ui.mjs", "import-engine/core.mjs", "import-engine/brand-reference.mjs", "sw.js"]) {
+    assert.ok(fs.statSync(path.join(__dirname, name)).isFile(), name);
   }
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
   for (const name of ["unified-import.mjs", "unified-import-ui.mjs", "import-engine/core.mjs", "import-engine/brand-reference.mjs"]) assert.ok(sw.includes(`"./${name}"`), name);

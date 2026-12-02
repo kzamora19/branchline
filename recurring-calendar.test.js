@@ -20,7 +20,7 @@ test("recurring closures reduce selling exposure only on selected weekdays, not 
   const row=A.inventoryForecast({products:[{branch_id:"one",barcode:"01",category:"TV",quantity:0}],
     facts:[{branchId:"one",barcode:"01",date:"2026-10-01",quantity:30}],branchIds:new Set(["one"]),
     from:"2026-10-01",to:"2026-10-31",today:"2026-11-04",closures:[{...weekend,branch_ids:[]}]}).products[0];
-  assert.equal(row.sellingDays,21);assert.equal(row.forecast,21);assert.equal(row.reorder,21);
+  assert.equal(row.sellingDays,21);assert.equal(row.forecast,21);assert.equal(row.stockTarget,63);assert.equal(row.reorder,63);
 });
 test("memo links preserve case, open safely in a new tab and never render executable URLs",()=>{
   const c=vm.createContext({URL,escapeHTML:value=>String(value).replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;")});

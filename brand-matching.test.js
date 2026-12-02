@@ -157,6 +157,7 @@ test("grouped target drilldowns match their rows, include aliases and show the a
     { id: "remote", branch_id: "other", sold_on: "2026-11-02", lines: [{ brand: "CONDURA", category: "Aircon" }] },
   ];
   const context = vm.createContext({
+    isSalesStaff: vm.runInNewContext(source.match(/^  const isSalesStaff = (.+);$/m)[1]), currentProfile: { role: "manager" },
     window: { BranchlineInventory: I }, scopeBranchIds: () => new Set(["b"]),
     visibleSales: () => rows, inStatus: () => true, periodLabel: () => "November 2026",
     linesForSale: id => rows.find(row => row.id === id).lines,
@@ -166,9 +167,9 @@ test("grouped target drilldowns match their rows, include aliases and show the a
     ] }, openBreakdownModal: options => { opened = options; },
   });
   vm.runInContext(section("  function openBrandDetailModal(", "  function openBreakdownModal("), context);
-  context.openBrandDetailModal("CARRIER / CONDURA - AIRCON");
+  context.openBrandDetailModal({ dataset: { brandDetail: "CARRIER / CONDURA - AIRCON" }, closest: () => null });
   assert.deepEqual(Array.from(opened.all, row => row.sale.id), ["ac", "carrier"]);
   assert.equal(opened.showBrand, true);
-  context.openBrandDetailModal("CONDURA");
+  context.openBrandDetailModal({ dataset: { brandDetail: "CONDURA" }, closest: () => null });
   assert.deepEqual(Array.from(opened.all, row => row.sale.id), ["ref"]);
 });

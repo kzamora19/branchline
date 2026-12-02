@@ -21,6 +21,7 @@ jobs:
           node --check analytics.js
           node --check apps/persistent/shell.js
           node --test executive-dashboard-r6.test.cjs tests/r6-write-safety.test.cjs tests/official-import-recovery.test.cjs tests/applications.test.mjs tests/web-release.test.cjs
+          node --test management-reports.test.cjs inventory-forecast.test.js inventory-moh-drilldown.test.js ps-sales-log.test.js workspace-loaders.test.js admin-sale-edit.test.js brand-matching.test.js recurring-calendar.test.js table-ui.test.js unified-import.test.js
       - name: Install isolated browser
         run: |
           npm install --no-save --ignore-scripts playwright@1.57.0

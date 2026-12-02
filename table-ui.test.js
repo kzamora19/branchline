@@ -26,7 +26,9 @@ test("unavailable values sort last in both directions instead of becoming valid 
 });
 test("table controls load before the application and are cached for offline use", () => {
   const html=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
-  assert.ok(html.indexOf('src="table-ui.js"') < html.indexOf('src="auth-app.js"'));
+  const table = html.search(/src="table-ui\.js(?:\?[^"]*)?"/);
+  const app = html.search(/src="auth-app\.js(?:\?[^"]*)?"/);
+  assert.ok(table >= 0 && app > table);
   assert.match(fs.readFileSync(path.join(__dirname,"sw.js"),"utf8"),/"\.\/table-ui\.js"/);
   assert.match(source,/table:not\(\.event-calendar\)/);
   assert.match(source,/\.total-row, \[data-sort-fixed\]/);
@@ -94,12 +96,12 @@ test("section choices survive rerender/reload and do not leak across pages", () 
   const other = sectionFixture(first.storage);
   other.api.enhanceSections(other.root, "analytics");
   assert.equal(other.panel.childNodes.at(-1).hidden, true);
-  for (const page of ["overview", "inventory", "products", undefined]) {
+  for (const page of ["inventory", "products", undefined]) {
     const untouched = sectionFixture();
     untouched.api.enhanceSections(untouched.root, page);
     assert.equal(untouched.panel.dataset.collapsibleSection, undefined);
   }
-  for (const page of ["settings", "targets", "users"]) {
+  for (const page of ["overview", "settings", "targets", "users"]) {
     const included = sectionFixture();
     included.api.enhanceSections(included.root, page);
     assert.equal(included.panel.childNodes.at(-1).hidden, true);
