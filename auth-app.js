@@ -3782,11 +3782,12 @@
     );
   }
 
-  function openExecutiveDrilldown(fromAnalytics = false, trendGroup = null, psId = null){
+  function openExecutiveDrilldown({ fromAnalytics = false, trendGroup = null, psId = null, campaign = null } = {}){
     if(!["manager","district_manager","admin"].includes(currentProfile.role))return;
-    const A=window.BranchlineAnalytics,ids=scopeBranchIds(),month=anchorMonth(),today=localISODate();
+    const A=window.BranchlineAnalytics,authorizedIds=scopeBranchIds(),month=anchorMonth(),today=localISODate();
+    const ids = campaign ? new Set(campaign.branchIds.filter(id => authorizedIds.has(id))) : authorizedIds;
     const through = ui.period === "day" && !fromAnalytics ? periodDay() : month === today.slice(0, 7) ? today : A.monthEnd(month);
-    const range = fromAnalytics ? resolvePeriod("pdTrend", month, through) : { from: A.monthStart(month), to: through };
+    const range = campaign || (fromAnalytics ? resolvePeriod("pdTrend", month, through) : { from: A.monthStart(month), to: through });
     const from = range.from;
     const to = range.to < today ? range.to : today;
     const basis = fromAnalytics && ui.salesBasis === "srp" ? "srp" : "price";
@@ -3810,11 +3811,11 @@
       .map(fact => ({ ...fact, invoiceNumber: invoices.get(fact.saleId) }));
     const branches=liveData.branches.filter(b=>ids.has(b.id)).map(b=>({...b,districtName:districtName(b.district_id)}));
     const owner = currentProfile.id, ownerRole = currentProfile.role, ownerClient = client, ownerData = liveData;
-    const scope = JSON.stringify([...ids].sort()), path = [], labels = [];
+    const scope = JSON.stringify([...authorizedIds].sort()), path = [], labels = [];
     const stillAuthorized = () => client === ownerClient && liveData === ownerData && currentProfile?.id === owner &&
       currentProfile?.role === ownerRole && JSON.stringify([...scopeBranchIds()].sort()) === scope;
     const basisLabel = basis === "srp" ? "SRP with selling-price fallback" : "Selling price";
-    const staffLabel = person ? ` · ${person.full_name || "Product Specialist"}` : trendGroup ? ` · ${trendGroup.trendLabel}` : staffGroup === "ae" ? " · Account Executive sales" : staffGroup === "ps" ? " · Product Specialist sales" : "";
+    const staffLabel = campaign ? ` · ${campaign.title}` : person ? ` · ${person.full_name || "Product Specialist"}` : trendGroup ? ` · ${trendGroup.trendLabel}` : staffGroup === "ae" ? " · Account Executive sales" : staffGroup === "ps" ? " · Product Specialist sales" : "";
     let page = 0;
     function showDrilldown() {
       if (!stillAuthorized()) { closeModal(); return; }
@@ -4112,8 +4113,20 @@
     );
     const driverBars=drivers?(()=>{const values=[["Traffic",drivers.traffic],["Conversion",drivers.conversion],["Net sales per purchase",drivers.ticket]];const max=Math.max(1,...values.map(([,v])=>Math.abs(v)));return `<svg role="img" aria-label="Positive and negative contributions to recorded sales change" viewBox="0 0 680 150" style="width:100%;max-height:220px"><line x1="400" x2="400" y1="10" y2="130" stroke="#94a3b8"/>${values.map(([label,v],i)=>{const w=Math.abs(v)/max*220,y=17+i*38;return `<text x="8" y="${y+15}" fill="currentColor" font-size="13">${esc(label)}</text><rect x="${v<0?400-w:400}" y="${y}" width="${w}" height="22" fill="${v<0?"#b45309":"#187d73"}"><title>${esc(label+": "+money(v))}</title></rect>`;}).join("")}<text x="400" y="145" font-size="12" fill="currentColor" text-anchor="middle">0 · negative left / positive right</text></svg>`;})():"";
     const driverHTML=`<details id="r6-sales-diagnostic"><summary>Sales change diagnostic</summary>${driverEvidence}${through === today ? '<p class="an-note">Today’s sales and store counts are in progress.</p>' : ""}${driverBars}${drivers?reportTable(["Measured contribution","Amount"],[["Traffic",money(drivers.traffic)],["Conversion",money(drivers.conversion)],["Net sales per purchase",money(drivers.ticket)],["Total recorded change",money(drivers.change)]]):'<p>Comparable full-period recorded sales and store counts are required before attributing the change.</p>'}<p class="an-note">Sequential mathematical decomposition, not evidence of causation. Compare customer objections, availability and financing separately.</p></details>`;
-    const campaignRows=A.executiveCampaigns({events:liveData.calendar?.error?[]:liveData.calendar?.events||[],facts:reconciled,branchIds:[...ids],through,rulesByBranch}).map(r=>[r.title,r.from,r.to,r.branches,money(r.before.amount),evidence(r.before),money(r.during.amount),evidence(r.during),money(r.after?.amount),r.after?evidence(r.after):"Not elapsed",money(r.difference)]);
-    const campaignHTML=`<details><summary>Campaign before / during / after comparison</summary>${reportTable(["Event","From","Through","Branches","Before sales","Before coverage","During sales","During coverage","After sales","After coverage","Recorded difference"],campaignRows)}<p class="an-note">Contiguous calendar campaigns only. Compares equal-length periods, after period only when elapsed. Difference is not causal campaign lift; product attribution, sell-through and costs need linked data.</p></details>`;
+    const campaignComparisons = A.executiveCampaigns({events:liveData.calendar?.error?[]:liveData.calendar?.events||[],
+      facts:reconciled,branchIds:[...ids],through,rulesByBranch});
+    const campaignHeaders = ["Event","From","Through","Branches","Before sales","Before coverage",
+      "During sales","During coverage","After sales","After coverage","Recorded difference"];
+    const campaignRows = campaignComparisons.map(r=>[r.title,r.from,r.to,r.branches,money(r.before.amount),
+      evidence(r.before),money(r.during.amount),evidence(r.during),money(r.after?.amount),
+      r.after?evidence(r.after):"Not elapsed",money(r.difference)]);
+    const campaignHTML = `<details><summary>Campaign before / during / after comparison</summary>
+      ${reportTable(campaignHeaders,campaignRows)}
+      ${campaignComparisons.length ? `<label class="field"><span>Campaign sales evidence</span><select data-campaign-evidence>
+        <option value="">Select a campaign</option>
+        ${campaignComparisons.filter(row => row.id).map(row => `<option value="${esc(row.id)}">${esc(row.title)} · ${esc(row.from)} to ${esc(row.to)}</option>`).join("")}
+      </select></label><button class="button button-outline" type="button" data-campaign-evidence-open>View invoices during campaign</button>` : ""}
+      <p class="an-note">Compares equal-length calendar periods. Review the coverage and recorded invoices before interpreting sales change.</p></details>`;
     const stockRows=liveData.inventoryPending||liveData.inventoryError?[]:A.executiveInventory({products:A.inventorySummary({catalog:liveData.inventoryCatalog||[],stock:liveData.inventoryStock||[],serials:liveData.inventorySerials||[],facts:[],branchIds:ids,today,from:today,to:today}).products,facts,coverageFacts:reconciled,rulesByBranch,branchIds:[...ids],today});
     const actions=A.executiveReviewActions({metrics:m,coverage:currentCoverage,quality,inventory:stockRows,coaching});
     const attention=(actions.map(a=>a.title+": "+a.detail).join(" ")||"No review prompt triggered. This does not certify complete data.");
@@ -10314,7 +10327,19 @@
       const sale=visibleSales().find(s=>s.id===r6QualitySale.dataset.r6QualitySale&&scopeBranchIds().has(s.branch_id)&&!isTestSale(s,liveData.testPsIds));
       if(sale)openSaleDetails(sale.id);
     }
-    if (event.target.closest("[data-analytics-drill-open]")) { openExecutiveDrilldown(true); return; }
+    if (event.target.closest("[data-analytics-drill-open]")) { openExecutiveDrilldown({ fromAnalytics: true }); return; }
+    const campaignEvidence = event.target.closest("[data-campaign-evidence-open]");
+    if (campaignEvidence && ["manager","district_manager","admin"].includes(currentProfile.role)) {
+      const selection = campaignEvidence.closest("details").querySelector("[data-campaign-evidence]");
+      if (!selection.value) { selection.focus(); return; }
+      const A = window.BranchlineAnalytics, month = anchorMonth(), today = localISODate();
+      const through = ui.period === "day" ? periodDay() : month === today.slice(0,7) ? today : A.monthEnd(month);
+      const events = liveData.calendar?.error ? [] : liveData.calendar?.events || [];
+      const campaign = A.executiveCampaigns({ events: events.filter(row => row.id === selection.value),
+        branchIds: [...scopeBranchIds()], through })[0];
+      if (campaign) openExecutiveDrilldown({ campaign });
+      return;
+    }
     const r6Drill=event.target.closest("[data-r6-drill-open]");
     if(r6Drill&&["manager","district_manager","admin"].includes(currentProfile.role))openExecutiveDrilldown();
     const r6Evidence=event.target.closest("[data-r6-evidence]");
@@ -10323,7 +10348,7 @@
       if(target){if(target.tagName==="DETAILS")target.open=true;target.scrollIntoView({block:"start"});}
     }
     const scorecardEvidence = event.target.closest("[data-scorecard-evidence]");
-    if (scorecardEvidence) { openExecutiveDrilldown(false, null, scorecardEvidence.dataset.scorecardEvidence); return; }
+    if (scorecardEvidence) { openExecutiveDrilldown({ psId: scorecardEvidence.dataset.scorecardEvidence }); return; }
     const r6ScorePreview=event.target.closest("[data-r6-score-preview]");
     if(r6ScorePreview&&["manager","district_manager","admin"].includes(currentProfile.role)){
       const root=r6ScorePreview.closest("details"),status=root.querySelector("[data-r6-score-status]");
@@ -10771,7 +10796,7 @@
     const trendEvidence = event.target.closest("[data-trend-evidence]");
     if (trendEvidence && activePage === "analytics") {
       const { trendDimension: dimension, trendEvidence: key, trendLabel } = trendEvidence.dataset;
-      openExecutiveDrilldown(true, { dimension, trendEvidence: key, trendLabel });
+      openExecutiveDrilldown({ fromAnalytics: true, trendGroup: { dimension, trendEvidence: key, trendLabel } });
       return;
     }
     const detailRow = event.target.closest("[data-ps-detail]");

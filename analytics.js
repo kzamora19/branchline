@@ -1372,7 +1372,7 @@
       const calc=(from,to)=>executiveCoverage({index,branchIds:branches,from,to,rulesByBranch});
       const before=calc(addDays(e.starts_on,-days),addDays(e.starts_on,-1)),during=calc(e.starts_on,end);
       const afterEnd=addDays(e.ends_on,days),after=afterEnd<=through?calc(addDays(e.ends_on,1),afterEnd):null;
-      return {title:e.title,from:e.starts_on,to:end,branches:branches.length,before,during,after,
+      return {id:e.id,branchIds:branches,title:e.title,from:e.starts_on,to:end,branches:branches.length,before,during,after,
         difference:before.complete&&during.complete&&before.amount!==null&&during.amount!==null?during.amount-before.amount:null};
     }).filter(Boolean);
   }

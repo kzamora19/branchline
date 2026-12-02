@@ -236,8 +236,9 @@ test("R6 inventory distinguishes unknown stock from zero and campaigns require c
   const facts=[{branchId:"s",barcode:"a",date:"2026-11-02",quantity:3,amount:300},{branchId:"s",barcode:"a",date:"2026-11-03",quantity:-1,amount:-100}];
   const stock=A.executiveInventory({products:[{branch_id:"s",barcode:"a",quantity:0},{branch_id:"s",barcode:"b",quantity:null}],facts,branchIds:["s"],today:"2026-11-30"});
   assert.equal(stock[0].netUnits,2);assert.equal(stock[0].review,"Stockout candidate");assert.equal(stock[1].stock,null);assert.equal(stock[1].daysSupply,null);
-  const events=[{title:"Sample",campaign_type:"sale",starts_on:"2026-11-03",ends_on:"2026-11-03",branch_ids:["s"]}];
+  const events=[{id:"campaign",title:"Sample",campaign_type:"sale",starts_on:"2026-11-03",ends_on:"2026-11-03",branch_ids:["s","outside"]}];
   const r=A.executiveCampaigns({events,facts,branchIds:["s"],through:"2026-11-30"});assert.equal(r[0].difference,-400);assert.equal(r[0].after.amount,null);
+  assert.equal(r[0].id,"campaign");assert.deepEqual(r[0].branchIds,["s"]);
 });
 
 test("R6 traffic diagnostic requires matching branch-days, not just matching counts",()=>{
