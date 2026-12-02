@@ -115,6 +115,59 @@ test("Year-end sales projection uses completed recorded days and branch-specific
   assert.equal(A.yearEndSalesProjection({ ...args, index, through: "2026-01-05" }), null);
 });
 
+test("Return reason lookup limits selected invoices and discards replies after an account change", async () => {
+  const vm = require("node:vm");
+  const source = fs.readFileSync(path.join(__dirname, "auth-app.js"), "utf8");
+  const scope = new Set(["s"]);
+  const sales = [
+    { id: "return", branch_id: "s", sold_on: "2026-11-02", invoice_number: "RET-1" },
+    { id: "foreign", branch_id: "other", sold_on: "2026-11-02", invoice_number: "RET-2" },
+    { id: "purchase", branch_id: "s", sold_on: "2026-11-02", invoice_number: "INV-1" },
+  ];
+  const status = {}, table = {};
+  const form = { isConnected: true, querySelector: selector => selector.includes("status") ? status : table };
+  let modal, reply, queried;
+  const c = vm.createContext({
+    window: { BranchlineAnalytics: A },
+    currentProfile: { id: "manager", role: "manager" }, demoStore: null, ui: { period: "month" },
+    scopeBranchIds: () => scope, anchorMonth: () => "2026-11", localISODate: () => "2026-11-03",
+    analyticsFacts: () => sales.map(sale => ({ saleId: sale.id, date: sale.sold_on, amount: -50,
+      quantity: sale.id === "purchase" ? 1 : -1 })),
+    visibleSales: () => sales, branchName: id => id, formatMoney: String, openModal: options => { modal = options; },
+    client: { from(tableName) {
+      assert.equal(tableName, "sales_returns");
+      return { select(columns) {
+        assert.equal(columns, "return_sale_id,reason");
+        return { in(column, ids) {
+          assert.equal(column, "return_sale_id");
+          queried = Array.from(ids);
+          return new Promise(resolve => { reply = resolve; });
+        } };
+      } };
+    } },
+  });
+  const reportStart = source.indexOf("  function openRecordedSaleReturns()");
+  vm.runInContext(source.match(/^  function escapeHTML\(value\) \{[\s\S]*?^  \}/m)[0], c);
+  vm.runInContext(source.slice(reportStart, source.indexOf("  function executiveDashboardPanel()", reportStart)), c);
+  c.openRecordedSaleReturns();
+  const first = modal.onReady(form);
+  assert.deepEqual(queried, ["return"]);
+  reply({ data: [{ return_sale_id: "return", reason: "<example>" }] });
+  await first;
+  assert.match(table.innerHTML, /RET-1[\s\S]*&lt;example&gt;/);
+  assert.doesNotMatch(table.innerHTML, /RET-2|INV-1/);
+  const previous = table.innerHTML;
+  const second = modal.onReady(form);
+  c.currentProfile = { id: "another-manager", role: "manager" };
+  reply({ data: [{ return_sale_id: "return", reason: "Stale response" }] });
+  await second;
+  assert.equal(table.innerHTML, previous);
+  c.currentProfile = { id: "staff", role: "ps" };
+  modal = null;
+  c.openRecordedSaleReturns();
+  assert.equal(modal, null);
+});
+
 test("R6 operations separate returns, staff roles and fees; location reporting suppresses small customer groups",()=>{
   const sales=[],facts=[],deliveryFees=[];
   for(let i=1;i<=5;i++){
