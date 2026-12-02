@@ -1166,6 +1166,7 @@
 
   // Aggregate customer activity from the selected branch's recorded detail, not identity inference across branches.
   function executiveCustomers({sales=[],facts=[],branchIds=[],from,to,minCustomers=5}){
+    if(!Number.isInteger(minCustomers)||minCustomers<5)throw Error("Customer reporting threshold must be at least five");
     const ids=new Set(branchIds),bySale=new Map(),customers=new Map();
     for(const f of facts){
       if(!ids.has(f.branchId)||f.date>to||f.summary||!Number.isFinite(f.amount)||!Number.isFinite(f.quantity))continue;
@@ -1186,11 +1187,24 @@
     const returningFromPrior = current.filter(row => row.priorPurchase).length;
     const firstObserved = current.length - returningFromPrior;
     const publishCohorts = enough && [returningFromPrior, firstObserved].every(count => count === 0 || count >= minCustomers);
-    const inactive=[...customers.values()].filter(r=>r.last&&r.last<addDays(to,-90));
+    const inactive=[...customers.values()].filter(r=>r.last&&r.last<=addDays(to,-90));
+    // Each published recency bucket must pass the privacy floor, including its complement.
+    // These are recorded purchase groups, not verified unique people or marketing lists.
+    const history=[...customers.values()].filter(r=>r.last);
+    const recencyBuckets=[{label:"0–30 days",count:0},{label:"31–60 days",count:0},{label:"61–89 days",count:0},{label:"90+ days",count:0}];
+    for(const r of history){
+      const days=Math.floor((toMs(to)-toMs(r.last))/DAY_MS);
+      if(!Number.isFinite(days)||days<0)continue;
+      recencyBuckets[days<=30?0:days<=60?1:days<90?2:3].count++;
+    }
+    const recencyTotal=recencyBuckets.reduce((n,r)=>n+r.count,0);
+    const publishRecency=recencyTotal>=minCustomers&&recencyBuckets.every(r=>r.count===0||r.count>=minCustomers);
+    const purchaseHistoryDays=history.length;
+    const publishInactive=inactive.length>=minCustomers&&(purchaseHistoryDays-inactive.length===0||purchaseHistoryDays-inactive.length>=minCustomers);
     return {active:enough?current.length:null,repeatRate:enough?returning.length/current.length:null,
       firstObserved:publishCohorts?firstObserved:null,returningFromPrior:publishCohorts?returningFromPrior:null,
       frequency:enough?visits/current.length:null,averageRecordedLifetime:enough?current.reduce((a,r)=>a+r.net,0)/current.length:null,
-      inactive90:inactive.length>=minCustomers?inactive.length:null,unidentified};
+      inactive90:publishInactive?inactive.length:null,recency:publishRecency?recencyBuckets.map(r=>({...r,share:r.count/recencyTotal})):null,unidentified};
   }
 
   // Measured change decomposition using comparable recorded traffic days only.
