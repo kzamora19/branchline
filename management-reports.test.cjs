@@ -57,3 +57,16 @@ test("management Report Center is manager-only and reuses existing export functi
   assert.match(source, /exportWorkbook\(result\.sheets/);
   assert.ok(source.includes('!["manager", "district_manager", "admin"].includes(currentProfile?.role)'));
 });
+
+test("management report separates AE from PS and labels unavailable source amounts", async()=>{
+  const {buildManagementReport}=await import("./management-reports.mjs");
+  const r=buildManagementReport({kind:"daily",today:"2026-12-02",branches:[{id:"a",name:"Demo"}],
+    profiles:[{id:"ae",role:"ae",active:true,full_name:"Demo AE"},{id:"ps",role:"ps",active:true,branch_id:"a",full_name:"Demo PS"}],
+    sales:[{id:"i",branch_id:"a",ps_id:"ae",sold_on:"2026-12-02"},{id:"j",branch_id:"a",ps_id:"ps",sold_on:"2026-12-02"},{id:"k",branch_id:"outside",ps_id:"ae",sold_on:"2026-12-02"}],
+    isTestSale:()=>false,linesForSale:id=>id==="i"?[{brand:"X",category:"Aircon",value:100},{brand:"Y",value:null}]:[{brand:"Z",category:"TV",value:200}],amountForLine:l=>l.value});
+  assert.equal(r.net,300);
+  assert.equal(r.sheets.find(s=>s.name==="By AE").rows[1][2],100);
+  assert.equal(r.sheets.find(s=>s.name==="By PS").rows[1][2],200);
+  assert.equal(r.sheets.find(s=>s.name==="By category").rows.length,3);
+  assert.equal(r.sheets.find(s=>s.name==="Report information").rows.find(x=>x[0]==="Line amounts unavailable (excluded)")[1],1);
+});
