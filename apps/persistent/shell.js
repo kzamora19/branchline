@@ -24,20 +24,45 @@
   const loadStarts = new WeakMap();
   const healthDialog=document.getElementById("workspace-health");
   function observed(id,patch){observations.set(id,{...observations.get(id),...patch,at:new Date().toISOString()});if(healthDialog?.open)renderHealth();}
+  const routeChecks=new Map();
+  let healthRun=0,storageCheck=0,healthController=null;
+  const safeSignals=new Set(["loading","verified","partial","unavailable","restricted","signed_out","maintenance","demo"]);
+  const labels={loading:"Loading",verified:"Last request succeeded",partial:"Partial data available",unavailable:"Last request failed",restricted:"Authorization required",signed_out:"Signed out",maintenance:"Maintenance restriction",demo:"Synthetic demo"};
+  function serviceSignals(frame){
+    const doc=frame&&knownDocument(frame);
+    if(!doc)return [];
+    const values=[];
+    for(const [key,label] of [["auth","Authentication"],["data","Application data"],["inventory","Inventory"],["editor","Protected editor"]]){
+      const state=doc.documentElement.getAttribute("data-bl-health-"+key);
+      const at=Number(doc.documentElement.getAttribute("data-bl-health-"+key+"-at"));
+      if(safeSignals.has(state)&&Number.isFinite(at)&&at>0&&at<=Date.now()+5000){
+        const age=Math.max(0,Date.now()-at),stale=age>300000;
+        values.push({label,state,age,stale,text:label+": "+labels[state]+(stale?" (over 5 minutes old)":"")});
+      }
+    }
+    return values;
+  }
+  function healthRows(){
+    return apps.map(app=>{
+      const f=frames.get(app.id),o=observations.get(app.id),probe=routeChecks.get(app.id),signals=serviceSignals(f);
+      const status=!f?(o?"Frame removed":"Not opened"):o?.error?"Frame error observed":f.dataset.ready==="true"?(knownDocument(f)?"Local document observed":"Document inaccessible or route unrecognized"):"Waiting for document";
+      const ms=v=>Number.isFinite(v)?Math.round(v)+" ms":"Not measured";
+      const route=probe?probe.state+(Number.isFinite(probe.ms)?" · "+ms(probe.ms):""):"Not checked";
+      const action=navigator.onLine===false?"Check network connection":probe?.state==="Unavailable"||probe?.state==="Timed out"?"Check hosting/network; keep current work open":signals.some(s=>s.state==="restricted"||s.state==="signed_out")?"Sign in within the application":signals.some(s=>s.state==="unavailable"||s.state==="partial")?"Review the affected application's message; save work before retrying":signals.some(s=>s.state==="maintenance")?"Contact administrator or check maintenance notice":!signals.length?"Open the application to observe authenticated services":"No automatic action; review timestamps";
+      return {app:app.name,status,at:o?.at||null,load:ms(o?.loadMs),switch:ms(o?.switchMs),route,routeAt:probe?.at||null,signals:signals.map(s=>s.text),action};
+    });
+  }
   function renderHealth(){
     const tbody=document.getElementById("workspace-health-rows");if(!tbody)return;
     tbody.replaceChildren();
-    for(const app of apps){
-      const row=document.createElement("tr"),f=frames.get(app.id),o=observations.get(app.id);
-      const status=!f?(o?"Frame removed":"Not opened"):o?.error?"Frame error observed":f.dataset.ready==="true"?(knownDocument(f)?"Local document observed":"Document inaccessible or route unrecognized"):"Waiting for document";
-      const ms=v=>Number.isFinite(v)?Math.round(v)+" ms":"Not measured";
-      for(const value of [app.name,status,o?.at?new Date(o.at).toLocaleTimeString():"Not observed",ms(o?.loadMs),ms(o?.switchMs)]){
+    for(const info of healthRows()){
+      const row=document.createElement("tr");
+      for(const value of [info.app,info.status,info.at?new Date(info.at).toLocaleTimeString():"Not observed",info.load,info.switch,info.route,info.signals.join("; ")||"Not observed",info.action]){
         const td=document.createElement("td");td.style.padding="8px";td.style.borderBottom="1px solid #e2e8f0";td.textContent=value;row.append(td);
-      }
-      tbody.append(row);
+      }tbody.append(row);
     }
+    document.getElementById("workspace-health-network").textContent=navigator.onLine===false?"Browser reports offline.":"Browser reports a network connection; this does not prove internet access.";
   }
-  let storageCheck=0;
   async function showHealth(){
     if(!healthDialog)return;
     account.open=false;renderHealth();if(!healthDialog.open)healthDialog.showModal();
@@ -50,6 +75,32 @@
       storage.textContent="Local origin storage: approximately "+(info.usage/1048576).toFixed(1)+" MB used / "+(info.quota/1048576).toFixed(1)+" MB quota. Browser estimate, not database usage.";
     }catch{if(check===storageCheck)storage.textContent="Local storage estimate unavailable.";}
   }
+  async function checkPublicRoutes(){
+    const token=++healthRun;healthController?.abort();healthController=new AbortController();
+    const parent=healthController,button=document.getElementById("workspace-health-probe");
+    button.disabled=true;for(const app of apps)routeChecks.set(app.id,{state:"Checking"});renderHealth();
+    await Promise.all(apps.map(async app=>{
+      const start=performance.now(),controller=new AbortController();
+      const stop=()=>controller.abort();parent.signal.addEventListener("abort",stop,{once:true});
+      const timer=setTimeout(stop,8000);let state="Unavailable";
+      try{
+        if(navigator.onLine===false)throw Error("offline");
+        const url=new URL(app.path,location.origin);if(url.origin!==location.origin)throw Error("Invalid route");
+        const result=await fetch(url.href,{method:"HEAD",credentials:"omit",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",signal:controller.signal});
+        state=result.ok?"HTTP "+result.status+" · route reachable":"HTTP "+result.status+" · route not healthy";
+      }catch{state=controller.signal.aborted?"Timed out":"Unavailable";}
+      finally{clearTimeout(timer);parent.signal.removeEventListener("abort",stop);}
+      if(token===healthRun){routeChecks.set(app.id,{state,ms:performance.now()-start,at:new Date().toISOString()});renderHealth();}
+    }));
+    if(token===healthRun)button.disabled=false;
+  }
+  function exportHealth(){
+    const payload={format:"branchline-local-health-v1",capturedAt:new Date().toISOString(),online:navigator.onLine,observations:healthRows(),scope:"Local browser and public route observations only. No tokens, user names, URLs, project data or raw error messages."};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}));
+    const link=document.createElement("a");link.href=url;link.download="branchline-health.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  window.addEventListener("online",()=>{if(healthDialog?.open)renderHealth();});
+  window.addEventListener("offline",()=>{if(healthDialog?.open)renderHealth();});
 
   const artwork="../../icons/r6/Approved.";
   const content=document.getElementById("workspace-content");
@@ -254,6 +305,8 @@
   document.getElementById("workspace-desk").addEventListener("click",()=>open("desk"));
   for(const id of ["workspace-health-open","workspace-health-menu","workspace-health-refresh"])document.getElementById(id)?.addEventListener("click",()=>void showHealth());
   document.getElementById("workspace-health-close")?.addEventListener("click",()=>healthDialog.close());
+  document.getElementById("workspace-health-probe")?.addEventListener("click",()=>void checkPublicRoutes());
+  document.getElementById("workspace-health-export")?.addEventListener("click",exportHealth);
   recover.addEventListener("click",()=>{
     if(recover.hidden||!current)return;
     const app=apps.find(a=>a.id===current),frame=frames.get(current);

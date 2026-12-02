@@ -221,6 +221,7 @@
   }
 
   function setWorkspaceMode(mode) {
+    if(mode!=="connected"){setHealthSignal("auth","signed_out");document.documentElement.removeAttribute("data-bl-health-data");document.documentElement.removeAttribute("data-bl-health-inventory");}
     authScreen.hidden = true;
     connectedShell.hidden = mode !== "connected";
     demoApp.hidden = mode !== "demo";
@@ -503,7 +504,12 @@
     }
   }
 
+  function setHealthSignal(key,state){
+    const node=document.documentElement;
+    node.setAttribute("data-bl-health-"+key,state);node.setAttribute("data-bl-health-"+key+"-at",String(Date.now()));
+  }
   async function loadLiveWorkspace(session) {
+    setHealthSignal("auth","loading");setHealthSignal("data","loading");setHealthSignal("inventory","loading");
     parkAccountControls();
     const client = demoStore ? demoStore.client : liveClient;
     const fetchAll = (...args) => fetchAllFrom(client, ...args);
@@ -2132,6 +2138,7 @@
   window.addEventListener("branchline-release-updates-ready",syncFloatingAnnouncements);
 
   function renderConnected() {
+    if(currentProfile&&liveData){setHealthSignal("auth",demoStore?"demo":"verified");setHealthSignal("data",demoStore?"demo":liveData.exportWarnings?.length?"partial":"verified");setHealthSignal("inventory",demoStore?"demo":liveData.inventoryPending?"loading":liveData.inventoryError?"unavailable":"verified");}
     if (!currentProfile || (!workspaceDataPending && !liveData)) return;
     parkAccountControls();
     const pages = rolePages[currentProfile.role] || [];

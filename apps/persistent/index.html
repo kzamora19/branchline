@@ -46,11 +46,11 @@
 </main>
 <dialog id="workspace-health" aria-labelledby="workspace-health-title" style="width:min(850px,94vw);max-height:85vh;border:1px solid #94a3b8;border-radius:12px;padding:20px;color:#152b46;background:#fff">
   <h2 id="workspace-health-title">Workspace Health · Local observation</h2>
-  <p>Observed frame loading and switching on this device only. A loaded document does not prove successful sign-in, application health, database access or synchronization. No production requests are made by these checks.</p>
-  <div style="overflow:auto"><table style="width:100%;text-align:left;border-collapse:collapse"><thead><tr><th>Application</th><th>Observed status</th><th>Last observation</th><th>Document load</th><th>Last switch</th></tr></thead><tbody id="workspace-health-rows"></tbody></table></div>
-  <p id="workspace-health-storage" role="status"></p>
+  <p>System Health Center · Observed frame loading, switching and application-reported service results on this device. Public route checks are optional credential-free HEAD requests. Neither an HTTP success nor a loaded frame certifies database health, synchronization or server uptime.</p>
+  <div style="overflow:auto"><table style="width:100%;text-align:left;border-collapse:collapse"><thead><tr><th>Application</th><th>Observed status</th><th>Last observation</th><th>Document load</th><th>Last switch</th><th>Public route</th><th>Observed service results</th><th>Suggested action</th></tr></thead><tbody id="workspace-health-rows"></tbody></table></div>
+  <p id="workspace-health-network" role="status"></p><p id="workspace-health-storage" role="status"></p><p>Server-wide database storage, uptime and backup metrics: not connected. No automatic reloads or writes are performed.</p>
   <p>Authentication, database services, shared assets, data freshness, failed business operations, pending synchronization and backup integrity require separately authorized checks.</p>
-  <p><button type="button" id="workspace-health-refresh">Refresh observations</button> <button type="button" id="workspace-health-close">Close</button></p>
+  <p><button type="button" id="workspace-health-refresh">Refresh observations</button> <button type="button" id="workspace-health-probe">Check public routes</button> <button type="button" id="workspace-health-export">Export diagnostic report</button> <button type="button" id="workspace-health-close">Close</button></p>
 </dialog>
 <script src="./shell.js?v=20261202-candidate-health" defer></script>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("../../sw.js").catch(()=>{});</script>
