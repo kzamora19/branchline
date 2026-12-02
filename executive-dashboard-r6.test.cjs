@@ -268,3 +268,18 @@ test("extended quality flags scope inventory and reconciliation; unavailable sou
  assert.equal(A.qualitySourceKey({saleId:"a"},"2026-11"),"sale:a");
  assert.equal(A.executiveQualityExtended({branchIds:["s"],month:"2026-11",stock:null,serials:null,history:null}).length,0);
 });
+
+test("snapshot-scoped fact index reduces repeated line scans without scope leakage or stale mutation",()=>{
+ const sales=[{id:"a",branch_id:"s",ps_id:"p",sold_on:"2026-11-01",ps_name:"PS"},{id:"b",branch_id:"x",ps_id:"q",sold_on:"2026-11-02"},{id:"t",branch_id:"s",ps_id:"p",sold_on:"2026-11-03"}];
+ const line={barcode:"0001",brand:"QA",model_description:"Item",quantity:2,srp:100,selling_price:80};
+ const lines=new Map(sales.map(s=>[s.id,[line]]));let lookups=0;
+ const reader=A.createSalesFactReader({sales,linesBySale:{get:id=>{lookups++;return lines.get(id)}},staffId:"p",isExcluded:s=>s.id==="t"});
+ const first=reader(new Set(["s"]),"price",true);
+ assert.equal(first.length,1);assert.equal(first[0].amount,160);
+ first[0].amount=999;
+ assert.equal(reader(["s"],"price",true)[0].amount,160);
+ assert.equal(reader(["x"],"price",true).length,0);assert.equal(lookups,1);
+ assert.equal(reader(["s"],"srp",true)[0].amount,200);assert.equal(lookups,2);
+ const next=A.createSalesFactReader({sales:[sales[1]],linesBySale:lines});
+ assert.equal(next(["s"],"price").length,0);assert.equal(next(["x"],"price").length,1);
+});

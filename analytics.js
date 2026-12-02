@@ -818,6 +818,42 @@
     return Number(price) * Number(line.quantity);
   }
 
+  // Snapshot-scoped index: no persistent cache, no sharing between accounts.
+  // Build line facts only once for each basis and role scope; return new objects
+  // so callers cannot mutate the cached data. Refresh replaces the source snapshot.
+  function createSalesFactReader({sales,linesBySale,staffId=null,isExcluded=()=>false}){
+    const variants=new Map();
+    return (ids,basis="price",exclude=false)=>{
+      const key=JSON.stringify([basis,exclude]),allowed=new Set(ids);
+      let byBranch=variants.get(key);
+      if(!byBranch){
+        byBranch=new Map();
+        for(const sale of sales){
+          if(staffId!==null&&sale.ps_id!==staffId||exclude&&isExcluded(sale))continue;
+          const branch=sale.branch_id,rows=byBranch.get(branch)||[];
+          for(const line of linesBySale.get(sale.id)||[]){
+            rows.push({
+              date:sale.sold_on.slice(0,10),saleId:sale.id,branchId:branch,psId:sale.ps_id,psName:sale.ps_name||"",
+              brand:(line.brand||"").trim()||"Unbranded",category:(line.category||"").trim(),subCategory:(line.sub_category||"").trim(),
+              product:(line.model_description||"").trim()||"Unnamed product",barcode:line.barcode,quantity:Number(line.quantity),
+              amount:salesLineAmount(line,basis),
+              srpAmount:line.srp!=null&&Number(line.srp)>0&&Number(line.selling_price)>0?Number(line.srp)*Number(line.quantity):0,
+              soldAmount:line.srp!=null&&Number(line.srp)>0&&Number(line.selling_price)>0?Number(line.selling_price)*Number(line.quantity):0
+            });
+          }
+          byBranch.set(branch,rows);
+        }
+        variants.set(key,byBranch);
+        // Only the supported price bases and optional exclusion variants need
+        // to be retained; bound memory even if a caller supplies other values.
+        if(variants.size>4)variants.delete(variants.keys().next().value);
+      }
+      const result=[];
+      for(const id of allowed)for(const row of byBranch.get(id)||[])result.push({...row});
+      return result;
+    };
+  }
+
   // R6 BI lab: pure, read-only executive metrics. Callers supply authorized, reconciled selling-price data only.
   function executiveMetrics({ month, through, today, daily, rules, target, transactions = [], storeCounts = [], priorAvailable = false, currentAvailable = false, targetCoverageComplete = false }) {
     const start = monthStart(month), end = monthEnd(month);
@@ -1302,7 +1338,7 @@
   const api = {
     executiveScorecard, executiveScorecardWeights, executiveDrilldown, executiveInventory, executiveInventoryHealth, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
     executiveMetrics, executiveQualityRecords, executiveQualityExtended, qualitySourceKey, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
-    salesLineAmount,
+    salesLineAmount, createSalesFactReader,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
     paymentMix, comparisonPaymentMode, buildInsights, UNSPECIFIED,
     RULES, addDays, weekday, daysInMonth, monthStart, monthEnd, shiftMonth, weekStart,

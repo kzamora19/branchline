@@ -519,6 +519,7 @@
     currentSession = session;
     currentProfile = null;
     liveData = null;
+    factSnapshot = null;
     resultsView = null;
     workspaceDataPending = true;
     connectedNav.replaceChildren();
@@ -584,6 +585,8 @@
         return;
       }
       const isPsUser = isSalesStaff(profile.role);
+      // Independent context reads overlap sales retrieval. No cached financial data or permission bypass.
+      const contextRequest = Promise.all([loadClimateContext(client), loadEventCalendar(client)]).then(data => ({data,error:null}), error => ({data:null,error}));
       const deliveryRequest = fetchAll("sale_delivery_guaranties", "sale_id,amount", [["sale_id", true]]);
       const inventoryRequest = loadInventoryData(client).then(
         data => ({ data, error: null }),
@@ -735,9 +738,7 @@
           ...(profile.role === "admin" ? [["Push messages", pushMessages], ["Push schedules", pushSchedules]] : []),
         ].filter(([, result]) => result.error).map(([label]) => label),
       };
-      // Independent forecast/calendar reads overlap the remaining inventory wait.
-      // Capture failures now so a sign-out cannot leave an unhandled rejection.
-      const contextRequest = Promise.all([loadClimateContext(client), loadEventCalendar(client)]).then(data => ({data,error:null}), error => ({data:null,error}));
+      // Forecast/calendar reads already started after profile authorization.
       const contextResult = await contextRequest;
       if (sequence !== loadSequence || !currentSession) return;
       if (contextResult.error) throw contextResult.error;
@@ -2783,31 +2784,14 @@
     return history.length ? [...real, ...window.BranchlineDailyHistory.historyWalkins(history, real)] : real;
   }
 
-  function analyticsFacts(ids, basis = ui.salesBasis, excludeTest = false) {
-    const sales = isSalesStaff(currentProfile.role) ? visibleSales() : liveData.sales;
-    const facts = [];
-    sales.forEach(sale => {
-      if (!ids.has(sale.branch_id) || (excludeTest && isTestSale(sale, liveData.testPsIds))) return;
-      linesForSale(sale.id).forEach(line => {
-        facts.push({
-          date: sale.sold_on.slice(0, 10),
-          saleId: sale.id,
-          branchId: sale.branch_id,
-          psId: sale.ps_id,
-          psName: sale.ps_name || "",
-          brand: (line.brand || "").trim() || "Unbranded",
-          category: (line.category || "").trim(),
-          subCategory: (line.sub_category || "").trim(),
-          product: (line.model_description || "").trim() || "Unnamed product",
-          barcode: line.barcode,
-          quantity: Number(line.quantity),
-          amount: window.BranchlineAnalytics.salesLineAmount(line, basis),
-          srpAmount: line.srp != null && Number(line.srp) > 0 && Number(line.selling_price) > 0 ? Number(line.srp) * Number(line.quantity) : 0,
-          soldAmount: line.srp != null && Number(line.srp) > 0 && Number(line.selling_price) > 0 ? Number(line.selling_price) * Number(line.quantity) : 0,
-        });
-      });
-    });
-    return facts;
+  let factSnapshot=null;
+  function analyticsFacts(ids,basis=ui.salesBasis,excludeTest=false){
+    const data=liveData,actor=currentProfile.id,role=currentProfile.role;
+    if(!factSnapshot||factSnapshot.data!==data||factSnapshot.sales!==data.sales||factSnapshot.lines!==data.linesBySale||factSnapshot.testPsIds!==data.testPsIds||factSnapshot.actor!==actor||factSnapshot.role!==role){
+      const reader=window.BranchlineAnalytics.createSalesFactReader({sales:data.sales,linesBySale:data.linesBySale,staffId:isSalesStaff(role)?actor:null,isExcluded:sale=>isTestSale(sale,data.testPsIds)});
+      factSnapshot={data,sales:data.sales,lines:data.linesBySale,testPsIds:data.testPsIds,actor,role,reader};
+    }
+    return factSnapshot.reader(ids,basis,excludeTest);
   }
 
   function dailySalesChart(rows, month, today, isPs = false) {
