@@ -305,6 +305,9 @@ test("R6 inventory distinguishes unknown stock from zero and campaigns require c
   const events=[{id:"campaign",title:"Sample",campaign_type:"sale",starts_on:"2026-11-03",ends_on:"2026-11-03",branch_ids:["s","outside"]}];
   const r=A.executiveCampaigns({events,facts,branchIds:["s"],through:"2026-11-30"});assert.equal(r[0].difference,-400);assert.equal(r[0].after.amount,null);
   assert.equal(r[0].id,"campaign");assert.deepEqual(r[0].branchIds,["s"]);
+  assert.deepEqual(r[0].beforeRange,{from:"2026-11-02",to:"2026-11-02"});
+  assert.deepEqual(r[0].duringRange,{from:"2026-11-03",to:"2026-11-03"});
+  assert.deepEqual(r[0].afterRange,{from:"2026-11-04",to:"2026-11-04"});
 });
 
 test("R6 traffic diagnostic requires matching branch-days, not just matching counts",()=>{
