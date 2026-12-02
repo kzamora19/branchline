@@ -56,6 +56,7 @@
   let currentProfile = null;
   const calendarNoticesShown = new Set();
   let liveData = null;
+  let factSnapshot=null;
   let activePage = "overview";
   let loadSequence = 0;
   let workspaceDataPending = false;
@@ -236,6 +237,7 @@
     currentSession = null;
     currentProfile = null;
     liveData = null;
+    factSnapshot = null;
     resultsView = null;
     activePage = "overview";
     filterAccount = "";
@@ -285,6 +287,7 @@
     window.BranchlineReleaseUpdates?.clearAnnouncements?.();
     currentProfile = null;
     liveData = null;
+    factSnapshot = null;
     resultsView = null;
     connectedShell.hidden = true;
     authScreen.hidden = false;
@@ -2784,7 +2787,6 @@
     return history.length ? [...real, ...window.BranchlineDailyHistory.historyWalkins(history, real)] : real;
   }
 
-  let factSnapshot=null;
   function analyticsFacts(ids,basis=ui.salesBasis,excludeTest=false){
     const data=liveData,actor=currentProfile.id,role=currentProfile.role;
     if(!factSnapshot||factSnapshot.data!==data||factSnapshot.sales!==data.sales||factSnapshot.lines!==data.linesBySale||factSnapshot.testPsIds!==data.testPsIds||factSnapshot.actor!==actor||factSnapshot.role!==role){

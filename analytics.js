@@ -825,32 +825,31 @@
     const variants=new Map();
     return (ids,basis="price",exclude=false)=>{
       const key=JSON.stringify([basis,exclude]),allowed=new Set(ids);
-      let byBranch=variants.get(key);
-      if(!byBranch){
-        byBranch=new Map();
+      let index=variants.get(key);
+      if(!index){
+        const byBranch=new Map(),allRows=[];
         for(const sale of sales){
           if(staffId!==null&&sale.ps_id!==staffId||exclude&&isExcluded(sale))continue;
           const branch=sale.branch_id,rows=byBranch.get(branch)||[];
           for(const line of linesBySale.get(sale.id)||[]){
-            rows.push({
+            const fact={
               date:sale.sold_on.slice(0,10),saleId:sale.id,branchId:branch,psId:sale.ps_id,psName:sale.ps_name||"",
               brand:(line.brand||"").trim()||"Unbranded",category:(line.category||"").trim(),subCategory:(line.sub_category||"").trim(),
               product:(line.model_description||"").trim()||"Unnamed product",barcode:line.barcode,quantity:Number(line.quantity),
               amount:salesLineAmount(line,basis),
               srpAmount:line.srp!=null&&Number(line.srp)>0&&Number(line.selling_price)>0?Number(line.srp)*Number(line.quantity):0,
               soldAmount:line.srp!=null&&Number(line.srp)>0&&Number(line.selling_price)>0?Number(line.selling_price)*Number(line.quantity):0
-            });
+            };rows.push(fact);allRows.push(fact);
           }
           byBranch.set(branch,rows);
         }
-        variants.set(key,byBranch);
+        index={byBranch,allRows};variants.set(key,index);
         // Only the supported price bases and optional exclusion variants need
         // to be retained; bound memory even if a caller supplies other values.
         if(variants.size>4)variants.delete(variants.keys().next().value);
       }
-      const result=[];
-      for(const id of allowed)for(const row of byBranch.get(id)||[])result.push({...row});
-      return result;
+      const rows=allowed.size===1?(index.byBranch.get(allowed.values().next().value)||[]):index.allRows.filter(row=>allowed.has(row.branchId));
+      return rows.map(row=>({...row}));
     };
   }
 
