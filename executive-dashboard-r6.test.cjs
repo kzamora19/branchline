@@ -199,6 +199,25 @@ test("R6 coaching excludes AEs and rounds PS targets up",()=>{
   const r=A.executiveCoaching({profiles,sales,facts,targets:[{branch_id:"s",amount:1910000}],psCounts:[{ps_id:"p",branch_id:"s",counted_on:"2026-11-02",clients_assisted:4}],branchIds:["s"],from:"2026-11-01",to:"2026-11-30"});
   assert.equal(r.length,2);assert.equal(r[0].target,1000000);assert.equal(r[0].net,300);assert.equal(r[0].conversion,.25);assert.equal(r[0].multiProductRate,1);assert.equal(r[0].score,null);
 });
+test("PS productivity and no-purchase streaks use recorded dates, not assumed attendance",()=>{
+  const profiles=[{id:"p",role:"ps",active:true,branch_id:"s"},{id:"q",role:"ps",active:true,branch_id:"s"},{id:"ae",role:"ae",active:true,branch_id:"s"}];
+  const sales=[{id:"a",ps_id:"p",branch_id:"s",sold_on:"2026-11-03"}];
+  const facts=[{saleId:"a",date:"2026-11-03",quantity:1,amount:800,barcode:"x"},{saleId:"a",date:"2026-11-03",quantity:1,amount:200,barcode:"y"}];
+  const psCounts=["01","02","03","05","06","08","0x"].map(day=>({ps_id:"p",branch_id:"s",counted_on:"2026-11-"+day,clients_assisted:3}));
+  psCounts.push({ps_id:"q",branch_id:"other",counted_on:"2026-11-01",clients_assisted:2});
+  const rows=A.executiveCoaching({profiles,sales,facts,targets:[{branch_id:"s",amount:1910000}],psCounts,branchIds:["s"],from:"2026-11-01",to:"2026-11-30"});
+  const p=rows.find(r=>r.id==="p"),q=rows.find(r=>r.id==="q");
+  assert.equal(rows.length,2);
+  assert.equal(p.target,1000000);
+  assert.equal(p.purchaseSalesPerPurchaseDay,1000);
+  assert.equal(p.assistDays,6);
+  assert.equal(p.countedNoPurchaseDays,5);
+  assert.equal(p.longestCountedNoPurchaseRun,2);
+  assert.equal(q.countedNoPurchaseDays,null);
+  assert.equal(q.longestCountedNoPurchaseRun,null);
+  assert.equal(q.purchaseSalesPerPurchaseDay,null);
+  assert.equal(p.score,null);
+});
 test("R6 customer analytics suppress small groups and count repeat invoice activity",()=>{
   const sales=[],facts=[];
   for(let i=0;i<5;i++){sales.push({id:"i"+i,branch_id:"s",sold_on:"2026-11-02",customer_name:"Demo "+i,city:"A",barangay:"B"});facts.push({saleId:"i"+i,branchId:"s",date:"2026-11-02",amount:100,quantity:1});}
