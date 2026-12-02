@@ -4127,7 +4127,7 @@
       ${campaignComparisons.length ? `<label class="field"><span>Campaign sales evidence</span><select data-campaign-evidence>
         <option value="">Select a campaign</option>
         ${campaignComparisons.filter(row => row.id).map(row => `<option value="${esc(row.id)}">${esc(row.title)} · ${esc(row.from)} to ${esc(row.to)}</option>`).join("")}
-      </select></label><div class="management-report-center"><button class="button button-outline" type="button" data-campaign-evidence-open="before">View invoices before campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="during">View invoices during campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="after">View invoices after campaign</button></div><p data-campaign-evidence-status role="status"></p>` : ""}
+      </select></label><div class="management-report-center"><button class="button button-outline" type="button" data-campaign-evidence-open="before">View invoices before campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="during">View invoices during campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="after">View invoices after campaign</button></div><button class="button button-outline" type="button" data-campaign-reference-download>Download campaign reference packet</button><p data-campaign-evidence-status role="status"></p>` : ""}
       <p class="an-note">Compares equal-length calendar periods within the authorized campaign branches. Calendar overlap alone does not prove that an invoice or artwork belongs to a campaign. Gross profit and cross-app asset attribution remain unavailable without verified links.</p></details>`;
     const stockRows=liveData.inventoryPending||liveData.inventoryError?[]:A.executiveInventory({products:A.inventorySummary({catalog:liveData.inventoryCatalog||[],stock:liveData.inventoryStock||[],serials:liveData.inventorySerials||[],facts:[],branchIds:ids,today,from:today,to:today}).products,facts,coverageFacts:reconciled,rulesByBranch,branchIds:[...ids],today});
     const actions=A.executiveReviewActions({metrics:m,coverage:currentCoverage,quality,inventory:stockRows,coaching});
@@ -10371,6 +10371,18 @@
       if(sale)openSaleDetails(sale.id);
     }
     if (event.target.closest("[data-analytics-drill-open]")) { openExecutiveDrilldown({ fromAnalytics: true }); return; }
+    const campaignPacket=event.target.closest("[data-campaign-reference-download]");
+    if(campaignPacket&&["manager","district_manager","admin"].includes(currentProfile?.role)){
+      const root=campaignPacket.closest("details"),selection=root.querySelector("[data-campaign-evidence]"),status=root.querySelector("[data-campaign-evidence-status]");
+      const ids=scopeBranchIds(),entry=liveData.calendar?.error?null:liveData.calendar?.events?.find(row=>row.id===selection.value&&!row.cancelled_at&&!row.closed);
+      if(!entry){status.textContent="Select an available calendar campaign.";return;}
+      const branches=liveData.branches.filter(b=>ids.has(b.id)&&(!entry.branch_ids?.length||entry.branch_ids.includes(b.id)));
+      if(!branches.length){status.textContent="No authorized campaign branches.";return;}
+      const packet={schema:"branchline-campaign-reference-v1",campaignId:entry.id,title:entry.title,startsOn:entry.starts_on,endsOn:entry.ends_on,branches:branches.map(b=>({code:b.code||"",name:b.name})),memoLinks:(entry.memo_links||[]).filter(l=>validCalendarMemoURL(l.url)).map(l=>({label:l.label,url:l.url})),generatedOn:localISODate(),notice:"Calendar reference only. Does not approve offers or establish invoice/artwork attribution."};
+      downloadFile("branchline-campaign-"+String(entry.id).replace(/[^a-zA-Z0-9-]/g,"")+".json",new Blob([JSON.stringify(packet,null,2)],{type:"application/json"}));
+      status.textContent="Campaign reference packet requested. Use the exact campaign ID in the creative/import review.";
+      return;
+    }
     const campaignEvidence = event.target.closest("[data-campaign-evidence-open]");
     if (campaignEvidence && ["manager","district_manager","admin"].includes(currentProfile.role)) {
       const selection = campaignEvidence.closest("details").querySelector("[data-campaign-evidence]");
