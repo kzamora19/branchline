@@ -71,6 +71,20 @@ const assert = require("node:assert/strict");
     await group.locator("summary").click();
     assert.equal(await group.getAttribute("open"),"");
     assert.equal(await group.locator("table").isVisible(),true);
+    const stockEvidence=health.locator("[data-inventory-evidence-select]").first();
+    if(await stockEvidence.count()){
+      const stockGroup=stockEvidence.locator("xpath=ancestor::details[1]");
+      if(await stockGroup.getAttribute("open")===null)await stockGroup.locator("summary").click();
+      await stockEvidence.selectOption({index:1});
+      await stockGroup.getByRole("button",{name:"View 90-day recorded invoices"}).click();
+      const inventoryDrill=page.getByRole("dialog",{name:"Universal analytical drill-down"});
+      await inventoryDrill.waitFor();
+      const intro=await inventoryDrill.locator(".dlg-intro").textContent();
+      assert.ok(intro.includes("1 authorized branch(es)"));
+      assert.ok(intro.includes("Inventory barcode"));
+      await inventoryDrill.getByRole("button",{name:"Close",exact:true}).last().click();
+    }
+
     const returns = panel.locator("details").filter({
       has: page.getByText("Returns, fulfillment and staff sales", { exact: true }),
     });
