@@ -75,6 +75,11 @@ const assert = require("node:assert/strict");
       });
       await comparisons.waitFor();
       assert.equal(await comparisons.locator("tbody tr").count(), 9);
+      await page.locator('[data-filter="pdTrend"]').selectOption("wtd");
+      const trend = page.locator('[data-table-key="an-trend"]');
+      await trend.waitFor();
+      assert.ok(await trend.getByRole("columnheader", { name: /Week to date/ }).count());
+      assert.ok(await trend.getByRole("columnheader", { name: /Share/ }).count());
       assert.match(await comparisons.getByRole("row", { name: /Day vs last year/ }).innerText(), /same weekday 52 weeks earlier/);
       for (const period of ["Month to date YoY", "Quarter to date", "Rolling 12 months"]) {
         assert.ok(await comparisons.getByRole("row", { name: new RegExp(period) }).isVisible());

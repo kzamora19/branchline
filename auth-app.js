@@ -2885,6 +2885,11 @@
   // Period filters for the analytics tables: MTD, YTD or a single day picked on a calendar.
   function resolvePeriod(key, month, through) {
     const A = window.BranchlineAnalytics;
+    if (key === "pdTrend" && ui[key] === "wtd") {
+      const from = A.weekStart(through);
+      return { mode: "wtd", from, to: through, prevFrom: A.addDays(from, -7), prevTo: A.addDays(through, -7),
+        name: "Week to date", note: "the same days last week", label: `${from} to ${through}` };
+    }
     const mode = ["mtd", "ytd", "day"].includes(ui[key]) ? ui[key] : "mtd";
     const throughMonth = through.slice(0, 7);
     const throughYear = through.slice(0, 4);
@@ -2910,8 +2915,9 @@
   }
 
   function periodControl(key, through) {
-    const mode = ["mtd", "ytd", "day"].includes(ui[key]) ? ui[key] : "mtd";
+    const mode = key === "pdTrend" && ui[key] === "wtd" ? "wtd" : ["mtd", "ytd", "day"].includes(ui[key]) ? ui[key] : "mtd";
     const options = [["mtd", "Month to date"], ["ytd", "Year to date"], ["day", "Daily (calendar)"]];
+    if (key === "pdTrend") options.splice(1, 0, ["wtd", "Week to date"]);
     const years = new Set([through.slice(0, 4), String(Number(through.slice(0, 4)) - 1)]);
     [...liveData.sales.map(sale => sale.sold_on), ...liveData.targets.map(row => row.month), ...(liveData.dailyHistory || []).map(row => row.day)]
       .forEach(date => date && years.add(String(date).slice(0, 4)));
@@ -2926,7 +2932,7 @@
     return `<label class="field an-inline"><span class="visually-hidden">Period</span><select data-filter="${key}">${options.map(([value, text]) =>
       `<option value="${value}" ${mode === value ? "selected" : ""}>${text}</option>`).join("")}</select></label>${mode === "day"
       ? `<label class="field an-inline"><span class="visually-hidden">Date</span><input type="date" data-filter="${key}Date" value="${escapeHTML(ui[`${key}Date`] || through)}"></label>`
-      : mode === "ytd" ? yearSelect : `${monthSelect}${yearSelect}`}`;
+      : mode === "wtd" ? "" : mode === "ytd" ? yearSelect : `${monthSelect}${yearSelect}`}`;
   }
 
   // Branch target for a period: whole-month targets for every month it touches; a single day gets its share of the month.
