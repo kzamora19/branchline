@@ -1017,9 +1017,11 @@
     const priorQuarterMonth = shiftMonth(m,-3);
     const priorQuarterEnd = `${priorQuarterMonth}-${pad(Math.min(Number(through.slice(8)),daysInMonth(priorQuarterMonth)))}`;
     const prevYearEnd = sameDayPriorYear(through);
+    const priorYearWeekday = addDays(through, -52 * 7);
     const ranges = [
       ["Day vs yesterday",through,through,addDays(through,-1),addDays(through,-1),"previous day"],
       ["Day vs last week",through,through,addDays(through,-7),addDays(through,-7),"same weekday last week"],
+      ["Day vs last year",through,through,priorYearWeekday,priorYearWeekday,"same weekday 52 weeks earlier"],
       ["Week to date",weekStart(through),through,addDays(weekStart(through),-7),addDays(through,-7),"same elapsed week"],
       ["Month to date",monthStart(m),through,monthStart(shiftMonth(m,-1)),sameDayPriorMonth(through),"same elapsed month"],
       ["Month to date YoY",monthStart(m),through,monthStart(prevYearEnd.slice(0,7)),prevYearEnd,"same elapsed month last year"],

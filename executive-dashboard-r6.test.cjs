@@ -82,12 +82,17 @@ test("R6 comparisons clamp dates, handle leap years, and withhold growth on part
     {branchId:"s",date:"2026-03-30",amount:100},
     {branchId:"s",date:"2026-03-24",amount:50},
     {branchId:"s",date:"2026-02-28",amount:80},
-    {branchId:"s",date:"2025-03-31",amount:70}
+    {branchId:"s",date:"2025-03-31",amount:70},
+    {branchId:"s",date:"2025-04-01",amount:80}
   ];
   const rows=A.executivePeriodComparisons({through:"2026-03-31",facts,branchIds:["s"]});
-  assert.equal(rows.length,8);
+  assert.equal(rows.length,9);
   assert.equal(rows.find(r=>r.name==="Day vs yesterday").growth,1);
   assert.equal(rows.find(r=>r.name==="Day vs last week").growth,3);
+  const lastYear=rows.find(r=>r.name==="Day vs last year");
+  assert.equal(lastYear.priorFrom,"2025-04-01");
+  assert.equal(lastYear.priorTo,lastYear.priorFrom);
+  assert.equal(lastYear.growth,1.5);
   const m=rows.find(r=>r.name==="Month to date");
   assert.equal(m.priorTo,"2026-02-28");assert.equal(m.growth,null);
   assert.equal(rows.find(r=>r.name==="Quarter to date").priorFrom,"2025-10-01");

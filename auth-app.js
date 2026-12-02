@@ -3628,16 +3628,14 @@
           ${inventoryMohCard(ids, facts, today)}
         </div>`;
 
-        const sum = (from, to) => A.sumDaily(daily, from, to);
-        const weekFrom = A.weekStart(through);
-        const comparisons = [
-          ["Day", `${through}${isCurrent ? " (today, still in progress)" : ""}`, sum(through, through), sum(A.addDays(through, -1), A.addDays(through, -1)), "vs previous day"],
-          ["Week to date", `${weekFrom} – ${through}`, sum(weekFrom, through), sum(A.addDays(weekFrom, -7), A.addDays(through, -7)), "vs same days last week"],
-          ["Month to date", `${monthStart} – ${through}`, sum(monthStart, through), sum(A.monthStart(A.shiftMonth(month, -1)), A.sameDayPriorMonth(through)), "vs same days last month"],
-          ["Year to date", `${month.slice(0, 4)}-01-01 – ${through}`, sum(`${month.slice(0, 4)}-01-01`, through), sum(`${Number(month.slice(0, 4)) - 1}-01-01`, A.sameDayPriorYear(through)), "vs same period last year"],
-        ];
-        const comparisonTable = `<div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Period</th><th>Dates</th><th>Actual</th><th>Prior</th><th>Growth</th></tr></thead><tbody>${comparisons.map(([name, dates, current, prior, note]) =>
-          `<tr><td>${escapeHTML(name)}<br><small class="an-muted">${escapeHTML(note)}</small></td><td>${escapeHTML(dates)}</td><td>${formatMoney(current)}</td><td>${formatMoney(prior)}</td><td>${growthCell(A.growth(current, prior))}</td></tr>`).join("")}</tbody></table></div>`;
+        const rulesByBranch = Object.fromEntries([...ids].map(id => [id, calendarForecastRules(new Set([id]))]));
+        const comparisons = A.executivePeriodComparisons({ through, facts: allFacts, branchIds: [...ids], rulesByBranch });
+        const comparisonHeaders = ["Period", "Current dates", "Recorded sales", "Prior dates", "Prior sales", "Growth"];
+        const comparisonAmount = ({ amount }) => amount === null ? "No data" : formatMoney(amount);
+        const comparisonCoverage = ({ observed, expected, status }) => status === "invalid" ? "Invalid sales records" : `${observed}/${expected} selling branch-days with records`;
+        const comparisonDate = (from, to, period, todayInProgress = false) => `${escapeHTML(from === to ? from : `${from} – ${to}`)}${todayInProgress ? " (today in progress)" : ""}<br><small class="an-muted">${escapeHTML(comparisonCoverage(period))}</small>`;
+        const comparisonRow = period => `<tr><td>${escapeHTML(period.name)}<br><small class="an-muted">${escapeHTML(period.comparison)}</small></td><td>${comparisonDate(period.from, period.to, period.current, isCurrent)}</td><td>${comparisonAmount(period.current)}</td><td>${comparisonDate(period.priorFrom, period.priorTo, period.prior)}</td><td>${comparisonAmount(period.prior)}</td><td>${growthCell(period.growth)}</td></tr>`;
+        const comparisonTable = `<div class="connected-table-wrap"><table class="connected-table"><thead><tr>${comparisonHeaders.map(name => `<th>${escapeHTML(name)}</th>`).join("")}</tr></thead><tbody>${comparisons.map(comparisonRow).join("")}</tbody></table></div>`;
 
         const current = { from: monthStart, to: through };
         const previous = { from: A.monthStart(A.shiftMonth(month, -1)), to: A.sameDayPriorMonth(through) };
@@ -3754,8 +3752,7 @@
         });
 
         const missing = `<p class="an-note">Walk-in traffic and conversion use only days with a recorded count. A store count entered by a manager overrides the sum of PS counts. Nothing is estimated.</p>`;
-        return `${warning}${cards}${insightsPanel(insights)}${panel("Period comparison", "Growth compares like-for-like elapsed days.", comparisonTable, manualExport("an-compare", "Period comparison", ["Period", "Comparison", "Dates", "Actual", "Prior", "Growth"], comparisons,
-          ([name, dates, current, prior, note]) => { const g = A.growth(current, prior); return `<tr><td>${escapeHTML(name)}</td><td>${escapeHTML(note)}</td><td>${escapeHTML(dates)}</td><td>${formatMoney(current)}</td><td>${formatMoney(prior)}</td><td>${g === null ? "n/a" : (g * 100).toFixed(1) + "%"}</td></tr>`; }))}${traffic.compare}${traffic.trend}${paymentMixPanels(month, mixView, mixLabel, `${panelBranchSelect("bpMix", ids)}${periodControl("pdMix", through)}`)          }${trendPanel}${psPanel}${missing}${inventoryAnalyticsPanels(ids, facts, monthStart, through, today)}`;
+        return `${warning}${cards}${insightsPanel(insights)}${panel("Period comparison", "Growth is shown when both periods have records for every selling branch-day. Current results can change throughout the day.", comparisonTable, manualExport("an-compare", "Period comparison", comparisonHeaders, comparisons, comparisonRow))}${traffic.compare}${traffic.trend}${paymentMixPanels(month, mixView, mixLabel, `${panelBranchSelect("bpMix", ids)}${periodControl("pdMix", through)}`)          }${trendPanel}${psPanel}${missing}${inventoryAnalyticsPanels(ids, facts, monthStart, through, today)}`;
       },
     );
   }
