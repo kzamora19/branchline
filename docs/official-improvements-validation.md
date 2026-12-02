@@ -76,7 +76,7 @@ The original ordered titles were recovered from the December 1 sequential-improv
 
 | # | Original improvement | Acceptance status |
 |---|---|---|
-| 1 | System Reliability and Recovery | Candidate validation in progress |
+| 1 | System Reliability and Recovery | Candidate accepted; hosted release verification deferred to item 20 |
 | 2 | Data Quality Center | Not yet accepted |
 | 3 | System Health Center | Not yet accepted |
 | 4 | Unified Data and Performance Optimization | Not yet accepted |
@@ -111,3 +111,6 @@ No production deployment or database writes. Item 1 remains open until the outst
 - PTG candidate `c134784365ba98db8320e564ee383a5a3c1dd94e` supplies an isolated protected-operation relay: consume actual one-use signed proof, return an explicitly denied synthetic operation with valid rotated challenge, and report early launcher lock diagnostics. No application permissions or production endpoints changed. [Rerun](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46808562828) is in progress. Item 1 remains open; the existing item 2 read-only data quality review is not yet accepted or modified.
 
 - Launcher rerun 46808562828 passed both studio Auth/vault and full editor recoveries plus MegaFrame launcher recovery, but MegaFlyer correctly locked when the photo-service permission request was blocked. Candidate `83186de45e60c618e36c4122fd1e6edc9c9e2d57` extends the isolated signed relay to the exact photo endpoint and its preflight, denying synthetic photo access while rotating the real proof. [New isolated regression](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46815659954) must pass before acceptance. No production network calls or production changes authorized.
+
+### Candidate acceptance decision — item 1
+Both latest PTG runs passed (46815659954 and 46815659996). Combined with the prior successful PostgreSQL 16/17 restore, recovery receipts, integration and actual authenticated launcher/editor tests, item 1 is accepted at the isolated candidate level. Following the owner's approved streamlined execution approach, exact hosted release compatibility and authorized cutover checks remain explicit item 20/release gates. No assertion of production acceptance. Proceed to item 2, completing genuine gaps and focused tests before moving on.
