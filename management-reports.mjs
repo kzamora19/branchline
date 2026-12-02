@@ -30,6 +30,19 @@ export function managementRange(kind, { month, day, today }) {
   return { kind, from, to: anchor, label: (kind === "monthly" ? "Monthly" : "Year to date") + " · " + from + " to " + anchor };
 }
 
+// Previous fully elapsed calendar period; Philippine-local cutoff is supplied by caller.
+// This is independent of the dashboard month/day selection.
+export function completedReportAnchor(kind,today){
+ if(!["daily","weekly","monthly","ytd"].includes(kind)||!utcDay(today))throw Error("Invalid completed report period.");
+ const d=utcDay(today);
+ if(kind==="weekly"){const mondayOffset=(d.getUTCDay()+6)%7;d.setUTCDate(d.getUTCDate()-mondayOffset-1);}
+ else if(kind==="monthly"){d.setUTCDate(0);}
+ else {d.setUTCDate(d.getUTCDate()-1);}
+ if(kind==="ytd"&&iso(d).slice(0,4)!==today.slice(0,4))return null;
+ const day=iso(d);
+ return {month:day.slice(0,7),day,today};
+}
+
 function sortedRows(groups, headings) {
   return [headings, ...[...groups.values()]
     .sort((a, b) => b.amount - a.amount || String(a.label).localeCompare(String(b.label)))
