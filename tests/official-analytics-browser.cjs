@@ -88,6 +88,10 @@ const assert = require("node:assert/strict");
     assert.match(await scorecard.locator("[data-r6-score-status]").textContent(),/must total 100%/);
     const personEvidence = scorecard.locator("[data-scorecard-evidence]").first();
     await personEvidence.locator("..").locator("summary").click();
+    const personMetrics=personEvidence.locator("..");
+    for(const label of ["Purchase sales per recorded purchase day","Recorded purchase days","Counted days with no recorded purchase","Longest consecutive counted no-purchase days"]){
+      assert.ok(await personMetrics.getByRole("cell",{name:label,exact:true}).isVisible(),label+" missing");
+    }
     const name = (await personEvidence.textContent()).replace("View recorded sales for ", "");
     await personEvidence.click();
     const personDrill = page.getByRole("dialog", { name: "Universal analytical drill-down" });
