@@ -67,6 +67,19 @@ const assert = require("node:assert/strict");
     await drill.getByRole("button",{name:"Close",exact:true}).last().click();
     await page.locator("#demo-role").selectOption("ps");
     await panel.waitFor({state:"detached",timeout:30000});
+    for (const role of ["ps", "admin"]) {
+      await page.locator("#demo-role").selectOption(role);
+      await page.locator('[data-live-page="analytics"]').click();
+      const comparisons = page.locator("section.connected-panel").filter({
+        has: page.getByRole("heading", { name: "Period comparison", exact: true }),
+      });
+      await comparisons.waitFor();
+      assert.equal(await comparisons.locator("tbody tr").count(), 9);
+      assert.match(await comparisons.getByRole("row", { name: /Day vs last year/ }).innerText(), /same weekday 52 weeks earlier/);
+      for (const period of ["Month to date YoY", "Quarter to date", "Rolling 12 months"]) {
+        assert.ok(await comparisons.getByRole("row", { name: new RegExp(period) }).isVisible());
+      }
+    }
     assert.deepEqual(errors,[]);
     const workspace=await context.newPage();
     const shellErrors=[];workspace.on("pageerror",e=>shellErrors.push(e.message));
