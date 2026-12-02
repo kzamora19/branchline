@@ -1128,8 +1128,22 @@
     return [...rows.values()].map(r=>{
       const inv=[...r.invoices.values()],matched=inv.filter(i=>r.assists.has(i.date)).length,assists=[...r.assists.values()].reduce((a,b)=>a+b,0);
       const category=[...r.categories].sort((a,b)=>b[1]-a[1])[0];
+      // Only recorded assisted-count days are observable; a missing date breaks a streak.
+      // A day with no purchase is not proof of attendance or complete transaction coverage.
+      const countedDates=[...r.assists.keys()].sort();
+      let noPurchaseDays=0,longestNoPurchaseRun=0,run=0,previous=null;
+      for(const date of countedDates){
+        if(r.days.has(date)){run=0;}else{
+          noPurchaseDays++;run=previous&&addDays(previous,1)===date?run+1:1;
+          longestNoPurchaseRun=Math.max(longestNoPurchaseRun,run);
+        }
+        previous=date;
+      }
+      const recordedPurchaseAmount=inv.reduce((a,b)=>a+b.amount,0);
       return {id:r.id,branchId:r.branchId,name:r.name,target:r.target,net:r.net,achievement:r.target? r.net/r.target:null,
-        recordedPurchaseDays:r.days.size,purchaseInvoices:inv.length,avgPurchase:inv.length?inv.reduce((a,b)=>a+b.amount,0)/inv.length:null,
+        recordedPurchaseDays:r.days.size,purchaseInvoices:inv.length,avgPurchase:inv.length?recordedPurchaseAmount/inv.length:null,
+        purchaseSalesPerPurchaseDay:r.days.size?recordedPurchaseAmount/r.days.size:null,
+        countedNoPurchaseDays:countedDates.length?noPurchaseDays:null,longestCountedNoPurchaseRun:countedDates.length?longestNoPurchaseRun:null,
         multiProductRate:inv.length?inv.filter(i=>i.codes.size>1).length/inv.length:null,assistDays:r.assists.size,assists,matched,
         conversion:assists>0?matched/assists:null,topCategory:category?.[0]||null,score:null};
     }).sort((a,b)=>b.net-a.net);
