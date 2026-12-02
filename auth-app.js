@@ -3782,7 +3782,7 @@
     );
   }
 
-  function openExecutiveDrilldown(fromAnalytics = false, trendGroup = null){
+  function openExecutiveDrilldown(fromAnalytics = false, trendGroup = null, psId = null){
     if(!["manager","district_manager","admin"].includes(currentProfile.role))return;
     const A=window.BranchlineAnalytics,ids=scopeBranchIds(),month=anchorMonth(),today=localISODate();
     const through = ui.period === "day" && !fromAnalytics ? periodDay() : month === today.slice(0, 7) ? today : A.monthEnd(month);
@@ -3793,9 +3793,13 @@
     if (!ids.size || from > to) return;
     const staffGroup = fromAnalytics && ["ae", "ps"].includes(ui.anDim) ? ui.anDim : null;
     const executiveIds = new Set(liveData.profiles.filter(profile => profile.role === "ae").map(profile => profile.id));
+    const person = psId && liveData.profiles.find(profile => profile.id === psId &&
+      profile.role === "ps" && profile.active && ids.has(profile.branch_id) && !isTestProfile(profile));
+    if (psId && !person) return;
     const invoices = new Map(visibleSales().filter(sale => ids.has(sale.branch_id) &&
       sale.sold_on >= from && sale.sold_on <= to && !isTestSale(sale, liveData.testPsIds) &&
-      (!staffGroup || executiveIds.has(sale.ps_id) === (staffGroup === "ae")))
+      (!staffGroup || executiveIds.has(sale.ps_id) === (staffGroup === "ae")) &&
+      (!person || sale.ps_id === person.id && sale.branch_id === person.branch_id))
       .map(sale => [sale.id, sale.invoice_number]));
     const profilesById = new Map(liveData.profiles.map(profile => [profile.id, profile]));
     const keyOf = trendGroup && analyticsTrendKey(trendGroup.dimension, fact =>
@@ -3810,7 +3814,7 @@
     const stillAuthorized = () => client === ownerClient && liveData === ownerData && currentProfile?.id === owner &&
       currentProfile?.role === ownerRole && JSON.stringify([...scopeBranchIds()].sort()) === scope;
     const basisLabel = basis === "srp" ? "SRP with selling-price fallback" : "Selling price";
-    const staffLabel = trendGroup ? ` · ${trendGroup.trendLabel}` : staffGroup === "ae" ? " · Account Executive sales" : staffGroup === "ps" ? " · Product Specialist sales" : "";
+    const staffLabel = person ? ` · ${person.full_name || "Product Specialist"}` : trendGroup ? ` · ${trendGroup.trendLabel}` : staffGroup === "ae" ? " · Account Executive sales" : staffGroup === "ps" ? " · Product Specialist sales" : "";
     let page = 0;
     function showDrilldown() {
       if (!stillAuthorized()) { closeModal(); return; }
@@ -4079,7 +4083,7 @@
     const coachingHeaders=["Branch","PS","Recorded net sales","Monthly target","Achievement","Purchase days","Purchase invoices","Avg. purchase","Multi-product invoices","Assisted days","Conversion on counted days","Top category"];
     const coachingRows=coaching.map(r=>[branchName(r.branchId),r.name,money(r.net),money(r.target),rate(r.achievement),r.recordedPurchaseDays,r.purchaseInvoices,money(r.avgPurchase),rate(r.multiProductRate),r.assistDays,rate(r.conversion),r.topCategory||"Unavailable"]);
     const scoreLabels={achievement:"Target achievement",conversion:"Customer conversion",average:"Average transaction value",attachment:"Product attachment",consistency:"Sales consistency",compliance:"Reporting compliance"};
-    const scorecardHTML=`<section id="r6-ps-scorecard" aria-label="PS Performance Scorecard"><h3>PS Performance Scorecard</h3><p class="an-note">Proposed weights · current active PS only · AE excluded. Monthly target rounded up to ₱50,000. Recorded indicators are not an approved personnel rating.</p><details><summary>Preview scorecard weights</summary><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">${Object.entries(A.executiveScorecardWeights).map(([key,w])=>`<label>${esc(scoreLabels[key])} (%) <input type="number" min="0" max="100" step="1" value="${w}" data-r6-score-weight="${key}" style="width:100%"/></label>`).join("")}</div><button type="button" class="button button-outline button-small" data-r6-score-preview>Validate draft weights</button><p data-r6-score-status role="status">Proposed total: 100%. Draft only; not saved as management policy.</p></details>${coaching.length?coaching.slice(0,100).map(r=>{const progress=Number.isFinite(r.achievement)?Math.max(0,Math.min(100,r.achievement*100)):null;return `<details><summary>${esc(r.name)} · ${esc(branchName(r.branchId))} · recorded achievement ${esc(rate(r.achievement))}</summary><p>${progress===null?"Target unavailable":`<progress max="100" value="${progress}" aria-label="Recorded target achievement" style="width:100%"></progress> ${esc(rate(r.achievement))}`}</p>${reportTable(["Metric","Recorded indicator"],[["Target achievement",rate(r.achievement)],["Customer conversion on counted days",rate(r.conversion)],["Average purchase",money(r.avgPurchase)],["Multi-product invoice proxy",rate(r.multiProductRate)],["Sales consistency","Verified attendance required"],["Reporting compliance","Verified reporting schedule required"],["Composite score","Unavailable — approved benchmarks and complete evidence required"]])}</details>`;}).join(""):"<p>No active PS records in the selected scope.</p>"}${coaching.length>100?"<p>First 100 PS records displayed; the management coaching export contains all recorded rows.</p>":""}</section>`;
+    const scorecardHTML=`<section id="r6-ps-scorecard" aria-label="PS Performance Scorecard"><h3>PS Performance Scorecard</h3><p class="an-note">Proposed weights · current active PS only · AE excluded. Monthly target rounded up to ₱50,000. Recorded indicators are not an approved personnel rating.</p><details><summary>Preview scorecard weights</summary><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">${Object.entries(A.executiveScorecardWeights).map(([key,w])=>`<label>${esc(scoreLabels[key])} (%) <input type="number" min="0" max="100" step="1" value="${w}" data-r6-score-weight="${key}" style="width:100%"/></label>`).join("")}</div><button type="button" class="button button-outline button-small" data-r6-score-preview>Validate draft weights</button><p data-r6-score-status role="status">Proposed total: 100%. Draft only; not saved as management policy.</p></details>${coaching.length?coaching.slice(0,100).map(r=>{const progress=Number.isFinite(r.achievement)?Math.max(0,Math.min(100,r.achievement*100)):null;return `<details><summary>${esc(r.name)} · ${esc(branchName(r.branchId))} · recorded achievement ${esc(rate(r.achievement))}</summary><p>${progress===null?"Target unavailable":`<progress max="100" value="${progress}" aria-label="Recorded target achievement" style="width:100%"></progress> ${esc(rate(r.achievement))}`}</p>${reportTable(["Metric","Recorded indicator"],[["Target achievement",rate(r.achievement)],["Customer conversion on counted days",rate(r.conversion)],["Average purchase",money(r.avgPurchase)],["Multi-product invoice proxy",rate(r.multiProductRate)],["Sales consistency","Verified attendance required"],["Reporting compliance","Verified reporting schedule required"],["Composite score","Unavailable — approved benchmarks and complete evidence required"]])}<button type="button" class="button button-outline button-small" data-scorecard-evidence="${esc(r.id)}">View recorded sales for ${esc(r.name)}</button></details>`;}).join(""):"<p>No active PS records in the selected scope.</p>"}${coaching.length>100?"<p>First 100 PS records displayed; the management coaching export contains all recorded rows.</p>":""}</section>`;
     const coachingHTML=`<details><summary>PS coaching indicators</summary>${reportTable(coachingHeaders,coachingRows)}<p class="an-note">Current active PS roster only; AE excluded. Monthly targets use the branch target divided by active PS count, rounded upward to ₱50,000. Purchase days are not verified attendance. No composite score is published without validated attendance, reporting coverage and approved scoring benchmarks.</p></details>`;
     const customerHTML=`<details><summary>Recorded customer retention and purchase frequency</summary><div class="connected-metrics">${card("Active customer groups",customers.active??"Unavailable","Same normalized name, city and barangay within a branch")}${card("Repeat purchase share",rate(customers.repeatRate),"More than one recorded purchase invoice through cutoff")}${card("Purchase frequency",customers.frequency==null?"Unavailable":customers.frequency.toFixed(2),"Invoices per active group in period")}${card("Average recorded lifetime net sales",money(customers.averageRecordedLifetime),"Available transaction history only")}${card("No recorded purchase in 90+ days",customers.inactive90??"Unavailable","Historical customer groups; not confirmed inactivity")}</div><p class="an-note">Groups below five are withheld; ${customers.unidentified} purchase invoice(s) lack identity/address fields. No cross-branch identity matching, marketing consent inference or individual customer information.</p></details>`;
     const driverRange=(a,b)=>A.executiveDriverInputs({index:coverageIndex,branchIds:[...ids],rulesByBranch,from:a,to:b,storeCounts:storeCountsFor(ids,false),transactions});
@@ -10289,6 +10293,8 @@
       const target=document.getElementById(r6Evidence.dataset.r6Evidence);
       if(target){if(target.tagName==="DETAILS")target.open=true;target.scrollIntoView({block:"start"});}
     }
+    const scorecardEvidence = event.target.closest("[data-scorecard-evidence]");
+    if (scorecardEvidence) { openExecutiveDrilldown(false, null, scorecardEvidence.dataset.scorecardEvidence); return; }
     const r6ScorePreview=event.target.closest("[data-r6-score-preview]");
     if(r6ScorePreview&&["manager","district_manager","admin"].includes(currentProfile.role)){
       const root=r6ScorePreview.closest("details"),status=root.querySelector("[data-r6-score-status]");

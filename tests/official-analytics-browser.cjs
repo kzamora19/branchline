@@ -59,6 +59,14 @@ const assert = require("node:assert/strict");
     await scorecard.locator('[data-r6-score-weight="achievement"]').fill("41");
     await scorecard.getByRole("button",{name:"Validate draft weights"}).click();
     assert.match(await scorecard.locator("[data-r6-score-status]").textContent(),/must total 100%/);
+    const personEvidence = scorecard.locator("[data-scorecard-evidence]").first();
+    await personEvidence.locator("..").locator("summary").click();
+    const name = (await personEvidence.textContent()).replace("View recorded sales for ", "");
+    await personEvidence.click();
+    const personDrill = page.getByRole("dialog", { name: "Universal analytical drill-down" });
+    assert.ok((await personDrill.locator(".dlg-intro").textContent()).endsWith(`· ${name}.`));
+    await personDrill.getByRole("button", { name: "Close", exact: true }).last().click();
+
     const question=panel.getByText("Why are we behind our monthly target?",{exact:true});
     await question.click();
     await question.locator("..").getByRole("button",{name:"View supporting analysis"}).click();
