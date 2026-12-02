@@ -16,19 +16,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/first-megasaver-ptg
-          ref: 93a1a77f9f8253ca52accf901555c9a157a20cf1
+          ref: 0f68c76307a2556eae7ad87b60e5971b5837d3a9
           path: integration/ptg
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/megaframe-studio
-          ref: b8e50bb11e62e15e277589ac826ccc95d1eb5749
+          ref: 558af6d1ad0050d860dc73f8c8b184f2206c7318
           path: integration/megaframe
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/flyer-studio
-          ref: 32a46b955a20c8e4d23f9c69a7aa511544c2c849
+          ref: 7a839249cb0676b79a89261bda46fc8e15f3497b
           path: integration/flyer
           persist-credentials: false
       - uses: actions/setup-node@v4
