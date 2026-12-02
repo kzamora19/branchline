@@ -3793,38 +3793,43 @@
     const facts = analyticsFacts(ids, basis, true).filter(fact => invoices.has(fact.saleId))
       .map(fact => ({ ...fact, invoiceNumber: invoices.get(fact.saleId) }));
     const branches=liveData.branches.filter(b=>ids.has(b.id)).map(b=>({...b,districtName:districtName(b.district_id)}));
-    const owner = currentProfile.id, ownerRole = currentProfile.role, ownerClient = client;
+    const owner = currentProfile.id, ownerRole = currentProfile.role, ownerClient = client, ownerData = liveData;
     const scope = JSON.stringify([...ids].sort()), path = [], labels = [];
-    const stillAuthorized = () => client === ownerClient && currentProfile?.id === owner &&
+    const stillAuthorized = () => client === ownerClient && liveData === ownerData && currentProfile?.id === owner &&
       currentProfile?.role === ownerRole && JSON.stringify([...scopeBranchIds()].sort()) === scope;
     const basisLabel = basis === "srp" ? "SRP with selling-price fallback" : "Selling price";
     const staffLabel = staffGroup === "ae" ? " · Account Executive sales" : staffGroup === "ps" ? " · Product Specialist sales" : "";
-    openModal({title:"Universal analytical drill-down",wide:true,readOnly:true,
-      intro: `${from} to ${to} · ${ids.size} authorized branch(es) · ${basisLabel} · Recorded invoice detail${staffLabel}.`,
-      body:'<div data-r6-drill-body></div>',
-      onReady:form=>{
-        const body=form.querySelector("[data-r6-drill-body]");let page=0,rows=[],level="";
-        function render(){
-          if(!stillAuthorized()){closeModal();return;}
-          const result=A.executiveDrilldown({facts,branches,branchIds:[...ids],from,to,path});
-          rows=result?.rows||[];level=result?.level||"";
-          const maxPage=Math.max(0,Math.ceil(rows.length/40)-1);page=Math.min(page,maxPage);
-          body.innerHTML=`<p class="an-note">${escapeHTML(["All selected records",...labels].join(" → "))}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="button button-outline button-small" data-r6-drill-back ${path.length?"":"disabled"}>Back one level</button><button type="button" class="button button-outline button-small" data-r6-drill-root ${path.length?"":"disabled"}>Start over</button></div><h3>${escapeHTML(level.charAt(0).toUpperCase()+level.slice(1))}</h3><p class="an-note">${rows.length} group(s) · ${result?.invalid||0} invalid detail line(s) excluded. Transaction counts are distinct within each group and must not be summed across groups.</p><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Group / invoice</th><th>Recorded net amount</th><th>Net units</th><th>Transactions</th></tr></thead><tbody>${rows.slice(page*40,page*40+40).map((r,i)=>`<tr><td><button type="button" class="button button-outline button-small" data-r6-drill-row="${page*40+i}">${escapeHTML(r.label)}</button></td><td>${escapeHTML(formatMoney(r.amount))}</td><td>${r.units}</td><td>${r.transactions}</td></tr>`).join("")||'<tr><td colspan="4">No valid detail records in this scope.</td></tr>'}</tbody></table></div><div style="display:flex;gap:8px;align-items:center"><button type="button" class="button button-outline button-small" data-r6-drill-prev ${page===0?"disabled":""}>Previous</button><span>Page ${page+1} of ${maxPage+1}</span><button type="button" class="button button-outline button-small" data-r6-drill-next ${page===maxPage?"disabled":""}>Next</button></div>`;
-        }
-        form.addEventListener("click",event=>{
-          if(!stillAuthorized()){closeModal();return;}
-          const button=event.target.closest("button");if(!button)return;
-          if(button.hasAttribute("data-r6-drill-back")){path.pop();labels.pop();page=0;render();}
-          else if(button.hasAttribute("data-r6-drill-root")){path.length=labels.length=0;page=0;render();}
-          else if(button.hasAttribute("data-r6-drill-prev")){page=Math.max(0,page-1);render();}
-          else if(button.hasAttribute("data-r6-drill-next")){page++;render();}
-          else if(button.hasAttribute("data-r6-drill-row")){
-            const row=rows[Number(button.dataset.r6DrillRow)];if(!row)return;
-            if(level==="transaction"){if(invoices.has(row.key))openSaleDetails(row.key);return;}
-            path.push(row.key);labels.push(row.label);page=0;render();
+    let page = 0;
+    function showDrilldown() {
+      if (!stillAuthorized()) { closeModal(); return; }
+      openModal({title:"Universal analytical drill-down",wide:true,readOnly:true,
+        intro: `${from} to ${to} · ${ids.size} authorized branch(es) · ${basisLabel} · Recorded invoice detail${staffLabel}.`,
+        body:'<div data-r6-drill-body></div>',
+        onReady:form=>{
+          const body=form.querySelector("[data-r6-drill-body]");let rows=[],level="";
+          function render(){
+            if(!stillAuthorized()){closeModal();return;}
+            const result=A.executiveDrilldown({facts,branches,branchIds:[...ids],from,to,path});
+            rows=result?.rows||[];level=result?.level||"";
+            const maxPage=Math.max(0,Math.ceil(rows.length/40)-1);page=Math.min(page,maxPage);
+            body.innerHTML=`<p class="an-note">${escapeHTML(["All selected records",...labels].join(" → "))}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="button button-outline button-small" data-r6-drill-back ${path.length?"":"disabled"}>Back one level</button><button type="button" class="button button-outline button-small" data-r6-drill-root ${path.length?"":"disabled"}>Start over</button></div><h3>${escapeHTML(level.charAt(0).toUpperCase()+level.slice(1))}</h3><p class="an-note">${rows.length} group(s) · ${result?.invalid||0} invalid detail line(s) excluded. Transaction counts are distinct within each group and must not be summed across groups.</p><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Group / invoice</th><th>Recorded net amount</th><th>Net units</th><th>Transactions</th></tr></thead><tbody>${rows.slice(page*40,page*40+40).map((r,i)=>`<tr><td><button type="button" class="button button-outline button-small" data-r6-drill-row="${page*40+i}">${escapeHTML(r.label)}</button></td><td>${escapeHTML(formatMoney(r.amount))}</td><td>${r.units}</td><td>${r.transactions}</td></tr>`).join("")||'<tr><td colspan="4">No valid detail records in this scope.</td></tr>'}</tbody></table></div><div style="display:flex;gap:8px;align-items:center"><button type="button" class="button button-outline button-small" data-r6-drill-prev ${page===0?"disabled":""}>Previous</button><span>Page ${page+1} of ${maxPage+1}</span><button type="button" class="button button-outline button-small" data-r6-drill-next ${page===maxPage?"disabled":""}>Next</button></div>`;
           }
-        });render();
-      }});
+          form.addEventListener("click",event=>{
+            if(!stillAuthorized()){closeModal();return;}
+            const button=event.target.closest("button");if(!button)return;
+            if(button.hasAttribute("data-r6-drill-back")){path.pop();labels.pop();page=0;render();}
+            else if(button.hasAttribute("data-r6-drill-root")){path.length=labels.length=0;page=0;render();}
+            else if(button.hasAttribute("data-r6-drill-prev")){page=Math.max(0,page-1);render();}
+            else if(button.hasAttribute("data-r6-drill-next")){page++;render();}
+            else if(button.hasAttribute("data-r6-drill-row")){
+              const row=rows[Number(button.dataset.r6DrillRow)];if(!row)return;
+              if(level==="transaction"){if(invoices.has(row.key))openSaleDetails(row.key, null, showDrilldown);return;}
+              path.push(row.key);labels.push(row.label);page=0;render();
+            }
+          });render();
+        }});
+    }
+    showDrilldown();
   }
 
   // Case records contain identifiers and review states only, not customer data.
@@ -4338,7 +4343,7 @@
 
   const canCorrectBundleSale = role => ["manager", "district_manager", "admin"].includes(role);
 
-  function openSaleDetails(saleId, returnToHistory) {
+  function openSaleDetails(saleId, returnToHistory, returnToDrilldown) {
     const ids = scopeBranchIds();
     const sale = [...visibleSales(), ...liveData.testSales.filter(item => !isSalesStaff(currentProfile.role) || item.ps_id === currentProfile.id)]
       .find(item => item.id === saleId && ids.has(item.branch_id));
@@ -4354,7 +4359,7 @@
     openModal({ title: `Transaction · ${sale.invoice_number}`, readOnly: true, wide: true,
       headerAction: `${canOfferReturn ? '<button class="button button-outline button-small" type="button" data-transaction-return disabled title="Checking return eligibility">− Sales return</button>' : ""}${exportButton("data-transaction-export", "Download transaction")}`,
       intro: isTestSale(sale, liveData.testPsIds) ? "TEST transaction — not counted in sales totals." : "",
-      body: `${returnToHistory ? '<button class="button button-outline button-small" type="button" data-return-customer>← Back to Purchase History</button>' : ""}<dl class="sale-detail-info">${detail("Customer", sale.customer_name)}${detail("Address", addressOf(sale))}${detail("Sale date", sale.sold_on)}${detail("Product Specialist", person)}${detail("Branch", branchName(sale.branch_id))}${detail("Payment", sale.payment_mode)}${detail("Delivery / Pick up", fulfillmentLabel(sale))}${detail("Recorded", new Date(sale.created_at).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" }))}</dl>
+      body: `${returnToHistory ? '<button class="button button-outline button-small" type="button" data-return-customer>← Back to Purchase History</button>' : ""}${returnToDrilldown ? '<button class="button button-outline button-small" type="button" data-return-drilldown>← Back to analytical drill-down</button>' : ""}<dl class="sale-detail-info">${detail("Customer", sale.customer_name)}${detail("Address", addressOf(sale))}${detail("Sale date", sale.sold_on)}${detail("Product Specialist", person)}${detail("Branch", branchName(sale.branch_id))}${detail("Payment", sale.payment_mode)}${detail("Delivery / Pick up", fulfillmentLabel(sale))}${detail("Recorded", new Date(sale.created_at).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" }))}</dl>
         <div data-sale-promotions role="status">${demoStore ? "" : "Checking promotion details..."}</div>
         ${saleProductsHTML(sale.id, lines)}
         <div class="sale-detail-total"><span>Total quantity: ${lines.reduce((sum, line) => sum + Number(line.quantity), 0)}</span><strong>Transaction total: ${formatMoney(saleTotal(sale, "price"))}</strong></div>
@@ -4416,6 +4421,7 @@
           }, filename);
         }));
         if (returnToHistory) form.querySelector("[data-return-customer]").addEventListener("click", returnToHistory);
+        if (returnToDrilldown) form.querySelector("[data-return-drilldown]").addEventListener("click", returnToDrilldown);
         form.addEventListener("click", event => {
           const editButton = event.target.closest("[data-edit-sale]");
           if (canEdit && editButton) openEditSaleModal(sale, editButton);

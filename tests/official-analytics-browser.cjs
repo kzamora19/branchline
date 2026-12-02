@@ -66,12 +66,17 @@ const assert = require("node:assert/strict");
     await panel.getByRole("button",{name:"Explore company-to-transaction drill-down"}).click();
     const drill=page.getByRole("dialog",{name:"Universal analytical drill-down"});
     await drill.waitFor();
-    const first=drill.locator("[data-r6-drill-row]").first();
-    if(await first.count()){
-      await first.click();assert.ok(await drill.getByRole("heading",{name:"District",exact:true}).count());
-      await drill.getByRole("button",{name:"Back one level"}).click();
-      assert.ok(await drill.getByRole("heading",{name:"Company",exact:true}).count());
+    for (const level of ["Company", "District", "Branch", "Category", "Subcategory", "Brand", "Product", "Transaction"]) {
+      await drill.getByRole("heading", { name: level, exact: true }).waitFor();
+      await drill.locator("[data-r6-drill-row]").first().click();
     }
+    const transaction = page.getByRole("dialog", { name: /^Transaction ·/ });
+    await transaction.getByRole("button", { name: /Back to analytical drill-down/ }).click();
+    await drill.getByRole("heading", { name: "Transaction", exact: true }).waitFor();
+    await drill.getByRole("button", { name: "Back one level" }).click();
+    await drill.getByRole("heading", { name: "Product", exact: true }).waitFor();
+    await drill.getByRole("button", { name: "Start over" }).click();
+    await drill.getByRole("heading", { name: "Company", exact: true }).waitFor();
     await drill.getByRole("button",{name:"Close",exact:true}).last().click();
     await page.locator("#demo-role").selectOption("ps");
     await panel.waitFor({state:"detached",timeout:30000});
