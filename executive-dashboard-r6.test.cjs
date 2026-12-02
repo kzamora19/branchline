@@ -206,6 +206,23 @@ test("R6 customer analytics suppress small groups and count repeat invoice activ
   const input={sales,facts,branchIds:["s"],from:"2026-11-01",to:"2026-11-30"};
   const result=A.executiveCustomers(input);assert.equal(result.active,5);assert.equal(result.repeatRate,.2);assert.equal(result.averageRecordedLifetime,110);
   assert.equal(A.executiveCustomers({...input,sales:sales.slice(0,4)}).active,null);
+  assert.equal(result.firstObserved,null);
+  assert.equal(result.returningFromPrior,null);
+  const allFirst=A.executiveCustomers({...input,sales:sales.slice(0,5)});
+  assert.equal(allFirst.firstObserved,5);
+  assert.equal(allFirst.returningFromPrior,0);
+  for(let i=1;i<10;i++){
+    const returning=i<5;
+    const reference=returning?sales[i]:sales[0];
+    const date=returning?"2026-10-01":"2026-11-02";
+    const id="cohort"+i;
+    sales.push({...reference,id,sold_on:date,customer_name:returning?reference.customer_name:"Demo "+i});
+    facts.push({saleId:id,branchId:"s",date,amount:100,quantity:1});
+  }
+  const split=A.executiveCustomers(input);
+  assert.equal(split.firstObserved,5);
+  assert.equal(split.returningFromPrior,5);
+
 });
 test("R6 profitability never substitutes SRP and driver contributions reconcile",()=>{
   assert.equal(A.executiveProfitability({netSales:1000,costOfGoods:600}).grossProfit,null);

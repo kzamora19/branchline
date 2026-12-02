@@ -1148,14 +1148,18 @@
       const amount=bySale.get(s.id);if(!ids.has(s.branch_id)||s.sold_on>to||!amount)continue;
       const name=norm(s.customer_name),city=norm(s.city),barangay=norm(s.barangay);
       if(!name||!city||!barangay){if(amount.purchases&&s.sold_on>=from)unidentified++;continue;}
-      const key=JSON.stringify([s.branch_id,name,city,barangay]),r=customers.get(key)||{purchaseIds:new Set(),periodIds:new Set(),last:null,net:0};
-      if(amount.purchases){r.purchaseIds.add(s.id);if(s.sold_on>=from)r.periodIds.add(s.id);if(!r.last||s.sold_on>r.last)r.last=s.sold_on;}
+      const key=JSON.stringify([s.branch_id,name,city,barangay]),r=customers.get(key)||{purchaseIds:new Set(),periodIds:new Set(),last:null,priorPurchase:false,net:0};
+      if(amount.purchases){r.purchaseIds.add(s.id);if(s.sold_on>=from)r.periodIds.add(s.id);else r.priorPurchase=true;if(!r.last||s.sold_on>r.last)r.last=s.sold_on;}
       r.net+=amount.net;customers.set(key,r);
     }
     const current=[...customers.values()].filter(r=>r.periodIds.size),enough=current.length>=minCustomers;
     const returning=current.filter(r=>r.purchaseIds.size>1),visits=current.reduce((a,r)=>a+r.periodIds.size,0);
+    const returningFromPrior = current.filter(row => row.priorPurchase).length;
+    const firstObserved = current.length - returningFromPrior;
+    const publishCohorts = enough && [returningFromPrior, firstObserved].every(count => count === 0 || count >= minCustomers);
     const inactive=[...customers.values()].filter(r=>r.last&&r.last<addDays(to,-90));
     return {active:enough?current.length:null,repeatRate:enough?returning.length/current.length:null,
+      firstObserved:publishCohorts?firstObserved:null,returningFromPrior:publishCohorts?returningFromPrior:null,
       frequency:enough?visits/current.length:null,averageRecordedLifetime:enough?current.reduce((a,r)=>a+r.net,0)/current.length:null,
       inactive90:inactive.length>=minCustomers?inactive.length:null,unidentified};
   }
