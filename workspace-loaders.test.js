@@ -52,14 +52,14 @@ test("non-demo inventory-only workspace loads its scoped calendar and closure da
   const {context,calls}=harness();
   const noop=()=>{},nodes={};
   Object.assign(context,{
-    inventoryOnly:()=>true,sequence:1,loadSequence:1,currentSession:{},profile:{role:"stock_custodian"},
+    inventoryOnly:()=>true,setHealthSignal:noop,isDemoLoad:false,sequence:1,loadSequence:1,currentSession:{},profile:{role:"stock_custodian"},
     currentProfile:{id:"custodian"},roleLabels:{stock_custodian:"Stock custodian"},
     fetchAll:async table=>({data:table==="company_holidays" ? [{holiday_date:"2026-11-04",label:"Closed"}] : [],error:null}),
     loadInventoryData:async()=>({inventoryLoaded:true}),checkResult:result=>result.data,
     loading:{update:noop,finish:async()=>{}},sanitizeAccountScope:noop,connectedUserLabel:()=>"Custodian",
     document:{querySelector:selector=>(nodes[selector] ||= {})},refreshPushButton:noop,
     activePage:"settings",rolePageAllowed:()=>true,location:{hash:""},ui:{},
-    renderConnected:()=>{context.rendered=true;},autoRegisterPush:noop,passwordRecoveryPending:false,showInventoryReminder:async()=>{},
+    renderConnected:()=>{context.rendered=true;},autoRegisterPush:noop,passwordRecoveryPending:false,showInventoryReminder:async()=>{},showOpeningReminders:async()=>{},
   });
   const begin=source.indexOf("      if (inventoryOnly()) {",source.indexOf("  async function loadLiveWorkspace("));
   const end=source.indexOf("      const isPsUser",begin);

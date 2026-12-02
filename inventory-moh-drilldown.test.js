@@ -2,13 +2,14 @@
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
 const A=require("./analytics.js"),I=require("./inventory.js");
 const source=fs.readFileSync(path.join(__dirname,"auth-app.js"),"utf8").replace(/\r\n/g,"\n");
+const isSalesStaff = vm.runInNewContext(source.match(/^  const isSalesStaff = (.+);$/m)[1]);
 const product=(barcode,quantity,srp,brand="TCL",branch_id="one")=>({barcode,quantity,srp,brand,branch_id,category:"TV",model_description:barcode});
 function harness(role="manager"){
   const catalog=[product("A",40,1000),product("B",2,10000),product("LG",5,1000,"LG"),product("FOREIGN",999,1000,"TCL","foreign")];
   const facts=[{branchId:"one",barcode:"A",quantity:100,date:"2026-10-31",brand:"TCL"},
     {branchId:"one",barcode:"B",quantity:50,date:"2026-10-31",brand:"TCL"},
     {branchId:"one",barcode:"LG",quantity:10,date:"2026-10-31",brand:"LG"}];
-  const c=vm.createContext({window:{BranchlineAnalytics:A,BranchlineInventory:I},liveData:{
+  const c=vm.createContext({ isSalesStaff,window:{BranchlineAnalytics:A,BranchlineInventory:I},liveData:{
     inventoryCatalog:catalog,inventoryStock:catalog,profiles:[],brandSales:facts.map(row=>({branch_id:row.branchId,barcode:row.barcode,quantity:row.quantity,sold_on:row.date,brand:row.brand}))},
     currentProfile:{role,assigned_brand:"TCL",branch_id:"one"},tableStore:{},branchName:String,formatMoney:value=>`P${value}`,
     escapeHTML:value=>String(value).replace(/[&<>"]/g,""),scopeBranchIds:()=>new Set(["one"]),analyticsFacts:()=>facts,

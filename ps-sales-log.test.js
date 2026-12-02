@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "auth-app.js"), "utf8");
+const isSalesStaff = vm.runInNewContext(source.match(/^  const isSalesStaff = (.+);$/m)[1]);
 const start = source.indexOf("  function renderSalesPage(");
 const code = source.slice(start, source.indexOf("  let deliveryGroups", start));
 
@@ -23,7 +24,7 @@ function render(role = "ps", filters = {}, branches = ["one"]) {
     saleId: sale.id, psId: sale.ps_id, branchId: sale.branch_id, date: sale.sold_on, amount: amount(sale),
   }));
   const panels = {}, tables = {};
-  const context = vm.createContext({
+  const context = vm.createContext({ isSalesStaff,
     currentProfile: { id: "self", role }, ui,
     liveData: { testSales: ownScope.filter(sale => sale.test), testPsIds: new Set(), profiles: [], psWalkins: [] },
     visibleSales: () => ownScope.filter(sale => !sale.test),

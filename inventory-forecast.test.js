@@ -7,6 +7,7 @@ const vm = require("node:vm");
 const A = require("./analytics.js");
 const I = require("./inventory.js");
 const source = fs.readFileSync(path.join(__dirname, "auth-app.js"), "utf8").replace(/\r\n/g, "\n");
+const isSalesStaff = vm.runInNewContext(source.match(/^  const isSalesStaff = (.+);$/m)[1]);
 
 const product = (barcode = "001", quantity = 5, branch_id = "one") => ({
   branch_id, barcode, quantity, brand: "TCL", category: "TV", model_description: barcode, srp: 100,
@@ -186,7 +187,7 @@ function render(role = "ps", options = {}, filters = {}) {
     ps_name: "Peer name must not leak", invoice_number: "PEER-SECRET",
   }));
   const tables = new Map(), ids = new Set(["one"]);
-  const context = vm.createContext({
+  const context = vm.createContext({ isSalesStaff,
     activeClimateAdjustments: () => [], climateReviewPanel: () => "",
     calendarClosures: () => [], companyHolidayDates: () => [], activeEventAdjustments: () => [], eventCalendarPanel: () => "",
     window: { BranchlineAnalytics: A, BranchlineInventory: I }, PAGE_SIZE: 10,
@@ -243,7 +244,7 @@ test("all manager roles forecast scoped branch demand, and exports retain numeri
 test("registered inventory worksheet exports use raw numeric quantities and text barcodes, not styled HTML", () => {
   const { table } = render();
   table.items = table.rows;
-  const context = vm.createContext({ tableStore: { "an-inventory-products": table }, table });
+  const context = vm.createContext({ isSalesStaff, tableStore: { "an-inventory-products": table }, table });
   const start = source.indexOf("  function tableToSheet(");
   vm.runInContext(source.slice(start, source.indexOf("  function exportTable(", start)), context);
   const sheet = vm.runInContext('tableToSheet(table,"Inventory and product sales")', context);
@@ -437,7 +438,7 @@ test("reversed forecast calendars are rejected without changing saved dates or r
   const listeners = {}, alerts = [];
   let refreshed = 0, saved = 0;
   const ui = { inventoryForecastFrom: "2026-01-01", inventoryForecastTo: "2026-10-31" };
-  const context = vm.createContext({
+  const context = vm.createContext({ isSalesStaff,
     ui, resultsView: () => "", connectedContent: { addEventListener: (type, fn) => { listeners[type] = fn; } },
     alert: message => alerts.push(message), refreshResults: () => refreshed++, saveAccountFilters: () => saved++,
   });
