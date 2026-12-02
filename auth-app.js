@@ -1583,20 +1583,23 @@
         + '<button type="button" class="button button-outline" data-management-report="weekly">Weekly report</button>'
         + '<button type="button" class="button button-outline" data-management-report="monthly">Monthly report</button>'
         + '<button type="button" class="button button-outline" data-management-report="ytd">YTD report</button>'
-        + '</div>'
+        + '</div><h3>Completed-period reports</h3><p>Automatically selects the last elapsed day, Monday–Sunday week or calendar month, or the current year through yesterday. Review source completeness before sharing.</p><div class="management-report-center">'
+        + [ ["daily","Yesterday"],["weekly","Previous completed week"],["monthly","Previous completed month"],["ytd","YTD through yesterday"] ].map(([kind,label])=>'<button type="button" class="button button-outline" data-management-report="' + kind + '" data-completed-report="true">' + label + '</button>').join("") + '</div>'
         + '<p class="ps-award-note">Choose a report, then Excel or PDF. The selected day anchors daily/weekly reports; otherwise they end at the selected month’s latest available date. The weekly range may cross month boundaries. No automatic email delivery is scheduled.</p>',
     );
   }
 
-  async function exportManagementReport(kind, format = "excel") {
+  async function exportManagementReport(kind, format = "excel", completed = false) {
     if (!["manager", "district_manager", "admin"].includes(currentProfile?.role) || activePage !== "overview") return;
     if (liveData?.exportWarnings?.length) throw new Error("Some sales datasets failed to load. Reload successfully before exporting management reports.");
     const owner = currentProfile.id, sessionClient = client;
-    const { buildManagementReport } = await import("./management-reports.mjs");
+    const { buildManagementReport, completedReportAnchor } = await import("./management-reports.mjs");
     if (currentProfile?.id !== owner || client !== sessionClient || activePage !== "overview") return;
     const stamp = localISODate();
+    const anchor=completed?completedReportAnchor(kind,stamp):{month:ui.month,day:ui.period==="day"?periodDay():null,today:stamp};
+    if(!anchor)throw Error("No elapsed dates in the current year yet.");
     const result = buildManagementReport({
-      kind, month: ui.month, day: ui.period === "day" ? periodDay() : null, today: stamp,
+      kind,...anchor,
       branches: liveData.branches, profiles: liveData.profiles, sales: liveData.sales,
       branchIds: scopeBranchIds(),
       isTestSale: sale => isTestSale(sale, liveData.testPsIds),
@@ -1604,7 +1607,7 @@
       amountForLine: line => window.BranchlineAnalytics.salesLineAmount(line, ui.salesBasis),
       basis: ui.salesBasis === "srp" ? "SRP comparison — selling-price fallback" : "Selling price",
     });
-    const name = "branchline-management-" + kind + "-" + stamp;
+    const name = "branchline-management-" + kind + "-" + result.range.from+"-to-"+result.range.to;
     if (format === "pdf") {
       const sheets = ui.salesBasis === "srp"
         ? [{ name: "Comparison basis", rows: [
@@ -10231,7 +10234,7 @@
     const managementReport = event.target.closest("[data-management-report]");
     if (managementReport) {
       if (!["manager", "district_manager", "admin"].includes(currentProfile?.role)) return;
-      chooseExportFormat(managementReport, format => exportManagementReport(managementReport.dataset.managementReport, format));
+      chooseExportFormat(managementReport, format => exportManagementReport(managementReport.dataset.managementReport, format, managementReport.dataset.completedReport==="true"));
       return;
     }
     const exportAll = event.target.closest("[data-export-all]");
