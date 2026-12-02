@@ -108,6 +108,10 @@ const assert = require("node:assert/strict");
         const aeTrend = page.getByRole("button", { name: "Trend by account executive", exact: true });
         if (await aeTrend.getAttribute("aria-expanded") === "false") await aeTrend.click();
         assert.ok(await trend.getByRole("columnheader", { name: /Account Executive/i }).isVisible());
+        await page.getByRole("button", { name: "Explore supporting transactions" }).click();
+        const sourceDrill = page.getByRole("dialog", { name: "Universal analytical drill-down" });
+        assert.match(await sourceDrill.locator(".dlg-intro").textContent(), /Selling price · Recorded invoice detail · Account Executive sales/);
+        await sourceDrill.getByRole("button", { name: "Close", exact: true }).last().click();
       }
 
     }

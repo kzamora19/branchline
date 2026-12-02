@@ -3689,7 +3689,7 @@
             },
             "No sales in this period."),
           `${periodControl("pdTrend", through)}<label class="field an-inline"><span class="visually-hidden">Group by</span><select data-filter="anDim">${dims.map(([value, label]) =>
-            `<option value="${value}" ${dim === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>`);
+            `<option value="${value}" ${dim === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>${isPs ? "" : '<button type="button" class="button button-outline" data-analytics-drill-open>Explore supporting transactions</button>'}`);
 
         let psPanel = "";
         let psEntries = [];
@@ -3775,19 +3775,32 @@
     );
   }
 
-  // R6 BI lab only. Reuses authorized branch scope and established history reconciliation.
-  function openExecutiveDrilldown(){
+  function openExecutiveDrilldown(fromAnalytics = false){
     if(!["manager","district_manager","admin"].includes(currentProfile.role))return;
     const A=window.BranchlineAnalytics,ids=scopeBranchIds(),month=anchorMonth(),today=localISODate();
-    const from=A.monthStart(month),to=ui.period==="day"?periodDay():month===today.slice(0,7)?today:A.monthEnd(month);
-    if(!ids.size||from>to||to>today)return;
-    const invoices=new Map(visibleSales().filter(s=>ids.has(s.branch_id)&&!isTestSale(s,liveData.testPsIds)).map(s=>[s.id,s.invoice_number]));
-    const facts=analyticsFacts(ids,"price",true).filter(f=>invoices.has(f.saleId)&&f.date>=from&&f.date<=to).map(f=>({...f,invoiceNumber:invoices.get(f.saleId)}));
+    const through = ui.period === "day" && !fromAnalytics ? periodDay() : month === today.slice(0, 7) ? today : A.monthEnd(month);
+    const range = fromAnalytics ? resolvePeriod("pdTrend", month, through) : { from: A.monthStart(month), to: through };
+    const from = range.from;
+    const to = range.to < today ? range.to : today;
+    const basis = fromAnalytics && ui.salesBasis === "srp" ? "srp" : "price";
+    if (!ids.size || from > to) return;
+    const staffGroup = fromAnalytics && ["ae", "ps"].includes(ui.anDim) ? ui.anDim : null;
+    const executiveIds = new Set(liveData.profiles.filter(profile => profile.role === "ae").map(profile => profile.id));
+    const invoices = new Map(visibleSales().filter(sale => ids.has(sale.branch_id) &&
+      sale.sold_on >= from && sale.sold_on <= to && !isTestSale(sale, liveData.testPsIds) &&
+      (!staffGroup || executiveIds.has(sale.ps_id) === (staffGroup === "ae")))
+      .map(sale => [sale.id, sale.invoice_number]));
+    const facts = analyticsFacts(ids, basis, true).filter(fact => invoices.has(fact.saleId))
+      .map(fact => ({ ...fact, invoiceNumber: invoices.get(fact.saleId) }));
     const branches=liveData.branches.filter(b=>ids.has(b.id)).map(b=>({...b,districtName:districtName(b.district_id)}));
-    const owner=currentProfile.id,scope=JSON.stringify([...ids].sort()),path=[],labels=[];
-    const stillAuthorized=()=>currentProfile?.id===owner&&["manager","district_manager","admin"].includes(currentProfile.role)&&JSON.stringify([...scopeBranchIds()].sort())===scope;
+    const owner = currentProfile.id, ownerRole = currentProfile.role, ownerClient = client;
+    const scope = JSON.stringify([...ids].sort()), path = [], labels = [];
+    const stillAuthorized = () => client === ownerClient && currentProfile?.id === owner &&
+      currentProfile?.role === ownerRole && JSON.stringify([...scopeBranchIds()].sort()) === scope;
+    const basisLabel = basis === "srp" ? "SRP with selling-price fallback" : "Selling price";
+    const staffLabel = staffGroup === "ae" ? " · Account Executive sales" : staffGroup === "ps" ? " · Product Specialist sales" : "";
     openModal({title:"Universal analytical drill-down",wide:true,readOnly:true,
-      intro:from+" to "+to+" · "+ids.size+" authorized branch(es) · recorded selling-price detail only. Historical summary amounts are excluded.",
+      intro: `${from} to ${to} · ${ids.size} authorized branch(es) · ${basisLabel} · Recorded invoice detail${staffLabel}.`,
       body:'<div data-r6-drill-body></div>',
       onReady:form=>{
         const body=form.querySelector("[data-r6-drill-body]");let page=0,rows=[],level="";
@@ -10250,6 +10263,7 @@
       const sale=visibleSales().find(s=>s.id===r6QualitySale.dataset.r6QualitySale&&scopeBranchIds().has(s.branch_id)&&!isTestSale(s,liveData.testPsIds));
       if(sale)openSaleDetails(sale.id);
     }
+    if (event.target.closest("[data-analytics-drill-open]")) { openExecutiveDrilldown(true); return; }
     const r6Drill=event.target.closest("[data-r6-drill-open]");
     if(r6Drill&&["manager","district_manager","admin"].includes(currentProfile.role))openExecutiveDrilldown();
     const r6Evidence=event.target.closest("[data-r6-evidence]");
