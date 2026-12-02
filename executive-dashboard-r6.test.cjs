@@ -269,6 +269,16 @@ test("R6 profitability never substitutes SRP and driver contributions reconcile"
   assert.ok(Math.abs(d.traffic+d.conversion+d.ticket-d.change)<1e-8);
   assert.equal(A.executiveDrivers({visitors:0,purchases:0,sales:0},{}),null);
 });
+test("Sales diagnostic review orders measured negatives and withholds unreconciled evidence",()=>{
+  const d=A.executiveDrivers({visitors:80,purchases:12,sales:900},{visitors:100,purchases:20,sales:2000});
+  const reviews=A.executiveDriverReview(d);
+  assert.deepEqual(reviews.map(r=>r.key),["conversion","traffic","ticket"]);
+  assert.ok(reviews.every(r=>r.amount<0&&r.review.length>0));
+  assert.equal(A.executiveDriverReview({...d,change:0}),null);
+  assert.equal(A.executiveDriverReview(null),null);
+  assert.equal(A.executiveDriverReview({...d,ticket:Infinity}),null);
+  assert.deepEqual(A.executiveDriverReview({traffic:100,conversion:50,ticket:0,change:150}),[]);
+});
 test("R6 inventory distinguishes unknown stock from zero and campaigns require comparable coverage",()=>{
   const facts=[{branchId:"s",barcode:"a",date:"2026-11-02",quantity:3,amount:300},{branchId:"s",barcode:"a",date:"2026-11-03",quantity:-1,amount:-100}];
   const stock=A.executiveInventory({products:[{branch_id:"s",barcode:"a",quantity:0},{branch_id:"s",barcode:"b",quantity:null}],facts,branchIds:["s"],today:"2026-11-30"});
