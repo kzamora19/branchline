@@ -4685,7 +4685,7 @@
               (!["unified_import_capabilities", "import_unified_inventory"].includes(name) && currentProfile.role !== "admin")) {
             throw new Error("The active account changed or no longer has permission. No further steps were started.");
           }
-          return importClient.rpc(name, {
+          const payload = {
           ...params,
           ...(params.p_items ? { p_items: params.p_items.map(item => ({ ...item,
             brand: uppercaseEntry(item.brand), description: uppercaseEntry(item.description),
@@ -4694,7 +4694,8 @@
             lines: sale.lines.map(line => ({ ...line, description: uppercaseEntry(line.description), brand: uppercaseEntry(line.brand),
               category: uppercaseEntry(line.category), sub_category: uppercaseEntry(line.sub_category) })) })) } : {}),
           ...(params.p_label ? { p_label: uppercaseEntry(params.p_label) } : {}),
-          });
+          };
+          return name === "import_unified_inventory" ? inventoryWriteRpc(importClient, name, payload) : importClient.rpc(name, payload);
         },
       });
     } catch (error) {
@@ -4868,7 +4869,7 @@
       onSubmit: async form => {
         if (!preview) throw new Error("Preview and validate both reports before replacing inventory.");
         window.BranchlineInventory.assertReportBranch(preview.location, liveData.branches.find(branch => branch.id === form.elements.branch.value));
-        await guardedBusinessWrite("Inventory replacement", () => client.rpc("import_inventory", { p_branch: form.elements.branch.value, p_reported_at: `${form.elements.reported.value}:00+08:00`,
+        await guardedBusinessWrite("Inventory replacement", () => inventoryWriteRpc(client, "import_inventory", { p_branch: form.elements.branch.value, p_reported_at: `${form.elements.reported.value}:00+08:00`,
           p_files: `${form.elements.stock.files[0].name} + ${form.elements.serials.files[0].name}`,
           p_items: preview.items.map(item => ({ ...item, source_location: preview.location, description: uppercaseEntry(item.description),
             category: uppercaseEntry(item.category), sub_category: uppercaseEntry(item.sub_category) })) }));
@@ -7963,6 +7964,12 @@
       p_payload: rpc === "save_sale_with_delivery" ? payload : { ...payload, _operation: rpc },
       p_expected_updated_at: expected,
     }));
+  }
+  function inventoryWriteRpc(writeClient, operation, payload) {
+    if (writeClient !== client || !currentProfile?.id) throw Error("Account changed before inventory submission.");
+    return demoStore ? writeClient.rpc(operation, payload) : writeClient.rpc("branchline_import_inventory_once", {
+      p_operation: operation, p_payload: payload,
+    });
   }
   function reconciliationRequired(message) {
     const error = new Error(message);

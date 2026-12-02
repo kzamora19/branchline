@@ -61,3 +61,9 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
             -f supabase/tests/official-promotion-writer-fixture.sql \
             -f supabase/tests/official-promotion-receipts.test.sql
+      - name: Verify legacy and unified inventory recovery against official writer definitions
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/tests/official-inventory-writer-fixture.sql \
+            -f supabase/official-inventory-write-receipts.sql \
+            -f supabase/tests/official-inventory-receipts.test.sql
