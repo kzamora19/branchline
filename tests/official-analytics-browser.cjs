@@ -100,6 +100,17 @@ const assert = require("node:assert/strict");
     await scorecard.locator('[data-r6-score-weight="achievement"]').fill("41");
     await scorecard.getByRole("button",{name:"Validate draft weights"}).click();
     assert.match(await scorecard.locator("[data-r6-score-status]").textContent(),/must total 100%/);
+    await scorecard.locator('[data-r6-score-weight="achievement"]').fill("40");
+    await scorecard.getByRole("button",{name:"Test fictional score"}).click();
+    assert.match(await scorecard.locator("[data-score-sandbox-status]").textContent(),/unavailable/i);
+    for(const key of ["achievement","conversion","average","attachment","consistency","compliance"]){
+      const value=key==="average"?"10000":"80";
+      await scorecard.locator('[data-score-benchmark="'+key+'"]').fill(value);
+      await scorecard.locator('[data-score-sample="'+key+'"]').fill(value);
+    }
+    await scorecard.getByRole("button",{name:"Test fictional score"}).click();
+    assert.match(await scorecard.locator("[data-score-sandbox-status]").textContent(),/Fictional simulation: 100.00 \/ 100/);
+
     const personEvidence = scorecard.locator("[data-scorecard-evidence]").first();
     await personEvidence.locator("..").locator("summary").click();
     const personMetrics=personEvidence.locator("..");
