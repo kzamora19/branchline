@@ -105,6 +105,7 @@ const assert = require("node:assert/strict");
     assert.ok(await diagnosticPanel.getByRole("columnheader", { name: "Comparison input" }).isVisible());
     assert.ok(await diagnosticPanel.getByRole("row", { name: /Sales coverage/i }).isVisible());
     assert.ok(await diagnosticPanel.getByRole("row", { name: /Store visitors/i }).isVisible());
+    assert.ok(await diagnosticPanel.getByRole("heading",{name:"Evidence-based review priorities"}).isVisible());
     await panel.getByText("Recorded customer retention and purchase frequency", { exact: true }).click();
     assert.ok(await panel.getByText("First recorded purchase in period", { exact: true }).isVisible());
     assert.ok(await panel.getByText("Returning from prior periods", { exact: true }).isVisible());
