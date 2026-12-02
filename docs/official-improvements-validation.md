@@ -105,3 +105,7 @@ Original item 1 acceptance scope: recovery unit tests, TypeScript compilation/ap
 - Production hosted delivery controllers inspected read-only (MegaFrame v9 and MegaFlyer v12). No release pointer change, secret extraction, source publishing or production package upload. Hosted cutover tests must remain a separate authorized release gate.
 
 No production deployment or database writes. Item 1 remains open until the outstanding candidate validation and isolated release compatibility gates have been resolved.
+
+### Launcher test follow-up
+- The previous launcher runs (46806141800 and 46806608599) passed both real Auth/vault recoveries, both full editor recoveries, and actual MegaFrame launcher digest rejection, backup/retrieve and revocation. MegaFlyer launcher locked during startup because the harness did not supply its protected operations endpoint. This was not proof of a production editor defect.
+- PTG candidate `c134784365ba98db8320e564ee383a5a3c1dd94e` supplies an isolated protected-operation relay: consume actual one-use signed proof, return an explicitly denied synthetic operation with valid rotated challenge, and report early launcher lock diagnostics. No application permissions or production endpoints changed. [Rerun](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46808562828) is in progress. Item 1 remains open; the existing item 2 read-only data quality review is not yet accepted or modified.
