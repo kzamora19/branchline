@@ -3527,6 +3527,19 @@
       ${inventoryAnalyticsPanels(ids, facts, "0001-01-01", "9999-12-31", today)}`;
   }
 
+  function analyticsTrendKey(dim, staffName) {
+    return {
+      brand: f => f.brand,
+      category: f => f.category || "Unclassified",
+      subcategory: f => `${f.category || "Unclassified"} / ${f.subCategory || "Unclassified"}`,
+      product: f => f.product,
+      ps: staffName,
+      ae: f => f.psId,
+      branch: f => branchName(f.branchId),
+      district: f => branchDistrictName(f.branchId),
+    }[dim];
+  }
+
   function renderAnalyticsPage() {
     const A = window.BranchlineAnalytics;
     const isPs = isSalesStaff(currentProfile.role);
@@ -3661,16 +3674,7 @@
         const staffName = fact => profilesById.get(fact.psId)?.full_name || titleCase(fact.psName || "") || "Staff member";
         const trendFacts = dim === "ae" ? facts.filter(fact => profilesById.get(fact.psId)?.role === "ae")
           : dim === "ps" ? facts.filter(fact => profilesById.get(fact.psId)?.role !== "ae") : facts;
-        const keyOf = {
-          brand: f => f.brand,
-          category: f => f.category || "Unclassified",
-          subcategory: f => `${f.category || "Unclassified"} / ${f.subCategory || "Unclassified"}`,
-          product: f => f.product,
-          ps: staffName,
-          ae: f => f.psId,
-          branch: f => branchName(f.branchId),
-          district: f => branchDistrictName(f.branchId),
-        }[dim];
+        const keyOf = analyticsTrendKey(dim, staffName);
         const trendP = resolvePeriod("pdTrend", month, through);
         const trend = A.groupTrend(trendFacts, keyOf, { from: trendP.from, to: trendP.to }, { from: trendP.prevFrom, to: trendP.prevTo });
         const dimLabel = dims.find(([value]) => value === dim)[1];
@@ -3685,7 +3689,10 @@
               const link = dim === "ps" && meta.psId ? ` class="rank-row" data-ps-detail="${escapeHTML(meta.psId)}" tabindex="0"`
                 : dim === "brand" ? ` class="rank-row" data-brand-detail="${escapeHTML(row.key)}" data-brand-from="${trendP.from}" data-brand-through="${trendP.to}" tabindex="0"` : "";
               const lead = withProduct ? `<td>${escapeHTML(meta.brand || "—")}</td><td>${escapeHTML(meta.category || "—")}</td><td>${escapeHTML(meta.subCategory || "—")}</td>` : "";
-              return `<tr${link}>${lead}<td>${escapeHTML(dim === "ae" ? staffName(meta) : row.key)}</td><td>${formatMoney(row.current)}</td><td>${formatMoney(row.previous)}</td><td>${growthCell(row.growth)}</td><td>${row.share === null ? "n/a" : (row.share * 100).toFixed(1) + "%"}</td></tr>`;
+              const label = dim === "ae" ? staffName(meta) : row.key;
+              const actual = formatMoney(row.current);
+              const supporting = isPs ? actual : `<button type="button" class="button button-outline button-small" data-trend-evidence="${escapeHTML(row.key)}" data-trend-dimension="${escapeHTML(dim)}" data-trend-label="${escapeHTML(label)}" aria-label="View supporting transactions for ${escapeHTML(label)}">${actual}</button>`;
+              return `<tr${link}>${lead}<td>${escapeHTML(label)}</td><td>${supporting}</td><td>${formatMoney(row.previous)}</td><td>${growthCell(row.growth)}</td><td>${row.share === null ? "n/a" : (row.share * 100).toFixed(1) + "%"}</td></tr>`;
             },
             "No sales in this period."),
           `${periodControl("pdTrend", through)}<label class="field an-inline"><span class="visually-hidden">Group by</span><select data-filter="anDim">${dims.map(([value, label]) =>
@@ -3775,7 +3782,7 @@
     );
   }
 
-  function openExecutiveDrilldown(fromAnalytics = false){
+  function openExecutiveDrilldown(fromAnalytics = false, trendGroup = null){
     if(!["manager","district_manager","admin"].includes(currentProfile.role))return;
     const A=window.BranchlineAnalytics,ids=scopeBranchIds(),month=anchorMonth(),today=localISODate();
     const through = ui.period === "day" && !fromAnalytics ? periodDay() : month === today.slice(0, 7) ? today : A.monthEnd(month);
@@ -3790,7 +3797,12 @@
       sale.sold_on >= from && sale.sold_on <= to && !isTestSale(sale, liveData.testPsIds) &&
       (!staffGroup || executiveIds.has(sale.ps_id) === (staffGroup === "ae")))
       .map(sale => [sale.id, sale.invoice_number]));
-    const facts = analyticsFacts(ids, basis, true).filter(fact => invoices.has(fact.saleId))
+    const profilesById = new Map(liveData.profiles.map(profile => [profile.id, profile]));
+    const keyOf = trendGroup && analyticsTrendKey(trendGroup.dimension, fact =>
+      profilesById.get(fact.psId)?.full_name || titleCase(fact.psName || "") || "Staff member");
+    if (trendGroup && typeof keyOf !== "function") return;
+    const facts = analyticsFacts(ids, basis, true).filter(fact => invoices.has(fact.saleId) &&
+      (!keyOf || String(keyOf(fact) ?? "") === trendGroup.trendEvidence))
       .map(fact => ({ ...fact, invoiceNumber: invoices.get(fact.saleId) }));
     const branches=liveData.branches.filter(b=>ids.has(b.id)).map(b=>({...b,districtName:districtName(b.district_id)}));
     const owner = currentProfile.id, ownerRole = currentProfile.role, ownerClient = client, ownerData = liveData;
@@ -3798,7 +3810,7 @@
     const stillAuthorized = () => client === ownerClient && liveData === ownerData && currentProfile?.id === owner &&
       currentProfile?.role === ownerRole && JSON.stringify([...scopeBranchIds()].sort()) === scope;
     const basisLabel = basis === "srp" ? "SRP with selling-price fallback" : "Selling price";
-    const staffLabel = staffGroup === "ae" ? " · Account Executive sales" : staffGroup === "ps" ? " · Product Specialist sales" : "";
+    const staffLabel = trendGroup ? ` · ${trendGroup.trendLabel}` : staffGroup === "ae" ? " · Account Executive sales" : staffGroup === "ps" ? " · Product Specialist sales" : "";
     let page = 0;
     function showDrilldown() {
       if (!stillAuthorized()) { closeModal(); return; }
@@ -10721,6 +10733,12 @@
       openCustomerHistory(customer.dataset.customerHistory);
       return;
     }
+    const trendEvidence = event.target.closest("[data-trend-evidence]");
+    if (trendEvidence && activePage === "analytics") {
+      const { trendDimension: dimension, trendEvidence: key, trendLabel } = trendEvidence.dataset;
+      openExecutiveDrilldown(true, { dimension, trendEvidence: key, trendLabel });
+      return;
+    }
     const detailRow = event.target.closest("[data-ps-detail]");
     if (detailRow) openPsDetailModal(detailRow.dataset.psDetail);
     const brandRow = event.target.closest("[data-brand-detail]");
@@ -10774,6 +10792,7 @@
       openPieTable(pie.dataset.pieTable, pie);
       return;
     }
+    if (event.target.closest?.("[data-trend-evidence]")) return;
     const detailRow = event.target.closest?.("[data-ps-detail]");
     const brandRow = event.target.closest?.("[data-brand-detail]");
     if (brandRow && (event.key === "Enter" || event.key === " ")) {

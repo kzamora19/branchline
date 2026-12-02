@@ -107,6 +107,12 @@ const assert = require("node:assert/strict");
         assert.ok(await comparisons.getByRole("row", { name: new RegExp(period, "i") }).isVisible());
       }
       if (role === "admin") {
+        const brandEvidence = trend.locator("[data-trend-evidence]").first();
+        const brand = await brandEvidence.getAttribute("data-trend-label");
+        await brandEvidence.press("Enter");
+        const brandDrill = page.getByRole("dialog", { name: "Universal analytical drill-down" });
+        assert.ok((await brandDrill.locator(".dlg-intro").textContent()).endsWith(`· ${brand}.`));
+        await brandDrill.getByRole("button", { name: "Close", exact: true }).last().click();
         await filters.locator("summary").click();
         await page.locator('[data-filter="anDim"]').selectOption("ae");
         await filters.locator("summary").click();
