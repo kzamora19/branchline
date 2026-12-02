@@ -44,34 +44,40 @@ export function buildManagementReport({
   const ids = branchIds instanceof Set ? branchIds : new Set(branches.map(row => row.id));
   const names = new Map(branches.map(branch => [branch.id, branch.name]));
   const people = new Map(profiles.map(profile => [profile.id, profile]));
-  const byBranch = new Map(), byBrand = new Map(), byPs = new Map(), byDate = new Map();
+  const byBranch = new Map(), byBrand = new Map(), byCategory = new Map(), byPs = new Map(), byAe = new Map(), byDate = new Map();
   const update = (map, key, label, amount, transactionId) => {
     if (!map.has(key)) map.set(key, { label, amount: 0, transactions: new Set() });
     const row = map.get(key); row.amount += amount; row.transactions.add(transactionId);
   };
-  let transactions = 0, net = 0, noDetail = 0;
+  let transactions = 0, net = 0, noDetail = 0, invalidAmounts=0;
+  const amount = line => {const raw=amountForLine(line);return raw==null||raw===""||!Number.isFinite(Number(raw))?null:Number(raw);};
   for (const sale of sales) {
     const date = String(sale.sold_on || "").slice(0, 10);
     if (!utcDay(date) || date < range.from || date > range.to || !ids.has(sale.branch_id) || isTestSale(sale)) continue;
     const lines = linesForSale(sale.id) || [];
     if (!lines.length) noDetail += 1;
-    const total = lines.reduce((sum, line) => {
-      const value = Number(amountForLine(line));
-      return sum + (Number.isFinite(value) ? value : 0);
-    }, 0);
+    const values = lines.map(line=>({line,value:amount(line)}));
+    const total = values.reduce((sum, row) => {
+      if(row.value===null){invalidAmounts++;return sum;}
+      return sum+row.value;
+    },0);
     transactions += 1; net += total;
     const branchName = names.get(sale.branch_id) || "Unavailable branch";
     update(byBranch, sale.branch_id, branchName, total, sale.id);
     update(byDate, date, date, total, sale.id);
-    for (const line of lines) {
-      const value = Number(amountForLine(line));
-      update(byBrand, String(line.brand || "Unbranded").trim() || "Unbranded",
-        String(line.brand || "Unbranded").trim() || "Unbranded", Number.isFinite(value) ? value : 0, sale.id);
+    for (const {line,value} of values) {
+      if(value===null)continue;
+      const brand=String(line.brand||"Unbranded").trim()||"Unbranded";
+      const category=String(line.category||"Unclassified").trim()||"Unclassified";
+      update(byBrand,brand,brand,value,sale.id);
+      update(byCategory,category,category,value,sale.id);
     }
     const ps = people.get(sale.ps_id);
     if (ps?.role === "ps" && ps.active !== false && ps.branch_id === sale.branch_id
         && !/^\s*test([^a-z]|$)/i.test(ps.full_name || "") && !/^\s*test([^a-z]|$)/i.test(ps.login_id || "")) {
       update(byPs, ps.id, String(ps.full_name || "Staff member") + " · " + branchName, total, sale.id);
+    } else if(ps?.role==="ae"&&ps.active!==false&&!/^\s*test([^a-z]|$)/i.test(ps.full_name||"")&&!/^\s*test([^a-z]|$)/i.test(ps.login_id||"")) {
+      update(byAe,ps.id,String(ps.full_name||"Account Executive"),total,sale.id);
     }
   }
   const scopeNames = branches.filter(branch => ids.has(branch.id)).map(branch => branch.name).sort();
@@ -82,17 +88,19 @@ export function buildManagementReport({
   const sheets = [
     { name: "Report information", rows: [
       ["Field", "Value"], ["Report", range.label], ["Branch scope", scopeLabel],
-      ["Sales basis", basis], ["Generated", today], ["Invoices without line details", noDetail], ["Source", "Recorded sales visible to this account; test records excluded"],
-      ["Notice", "Daily, weekly and monthly summaries do not estimate missing transactions."],
+      ["Sales basis", basis], ["Generated", today], ["Invoices without line details", noDetail], ["Line amounts unavailable (excluded)",invalidAmounts], ["Source", "Recorded sales visible to this account; test records excluded"],
+      ["Notice", "Recorded detail only. Missing or invalid line amounts are not estimated; totals may be partial. Historical monitoring summaries are not included."],
     ] },
     { name: "KPI summary", rows: [
       ["Metric", "Value"], ["Net sales", formatCurrency(net)], ["Transactions", transactions],
-      ["Average ticket", transactions ? formatCurrency(net / transactions) : 0],
-      ["PS with recorded sales", byPs.size],
+      ["Net sales per recorded transaction", transactions ? formatCurrency(net / transactions) : "Unavailable"],
+      ["PS with recorded sales", byPs.size], ["AE with recorded sales",byAe.size],
     ] },
     round({ name: "By branch", rows: sortedRows(byBranch, ["Branch", "Transactions", "Net sales"]) }),
     round({ name: "By brand", rows: sortedRows(byBrand, ["Brand", "Transactions", "Net sales"]) }),
     round({ name: "By PS", rows: sortedRows(byPs, ["Product Specialist and branch", "Transactions", "Net sales"]) }),
+    ...(byAe.size?[round({name:"By AE",rows:sortedRows(byAe,["Account Executive","Transactions","Net sales"])})]:[]),
+    ...(byCategory.size?[round({name:"By category",rows:sortedRows(byCategory,["Category","Transactions","Net sales"])})]:[]),
     round({ name: "Daily totals", rows: [...sortedRows(byDate, ["Date", "Transactions", "Net sales"]).slice(0, 1),
       ...[...byDate.values()].sort((a, b) => a.label.localeCompare(b.label)).map(row =>
         [row.label, row.transactions.size, formatCurrency(row.amount)])] }),
