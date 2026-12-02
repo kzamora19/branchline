@@ -43,7 +43,7 @@ export function openUnifiedImporter(env) {
           : event.target === backdrop || event.target.closest("[data-modal-close]");
         if (!closing) return;
         const partial = jobs?.some(job => job.status !== "pending") && jobs.some(job => job.status !== "done");
-        if (saving || partial && !env.confirm("Some steps may already be saved. Closing loses this dialog's retry progress and batch IDs. Close anyway?")) {
+        if (saving || partial && !env.confirm("Some steps may already be saved. For connected imports, reopen and review the identical input to recover server receipts. Close anyway?")) {
           event.preventDefault(); event.stopImmediatePropagation();
           status.textContent = saving ? "An import step is running. Wait for its result before closing." : "Import progress retained. Keep this dialog open to resume.";
         }
@@ -247,20 +247,28 @@ export function openUnifiedImporter(env) {
           if (preview !== reviewed || !form.elements.confirm.checked) throw new Error("Review settings changed during setup checks. Consolidate and confirm again.");
           env.checkPermission(reviewed.operations);
           if (!env.confirm(`Import reviewed data into ${env.demo ? "this local demo" : "the live database"}? Each step commits separately. Inventory replaces stock and has no automatic undo.`)) throw new Error("Import cancelled.");
-          jobs ||= createImportJobs(preview, env.uuid);
+          if (!jobs) {
+            const initial = createImportJobs(preview, env.uuid);
+            if (env.prepareRecovery) {
+              const recovered = await env.prepareRecovery(initial);
+              if (preview !== reviewed || !form.elements.confirm.checked) throw new Error("Review settings changed during recovery setup. No import steps started.");
+              env.checkPermission(reviewed.operations);
+              jobs = recovered.jobs;
+            } else jobs = initial;
+          }
           locked = true;
           form.querySelectorAll("[data-unified-settings] input,[data-unified-settings] select,[data-unified-settings] button,[data-unified-review],[data-unified-legacy]").forEach(control => { control.disabled = true; });
           const progress = form.querySelector("[data-unified-progress]");
           try {
             await executeImportJobs(jobs, env.rpc, job => {
-              progress.textContent = `${jobs.filter(item => item.status === "done").length}/${jobs.length} steps saved. ${job.label}. Keep this dialog open to retain retry progress.`;
+              progress.textContent = `${jobs.filter(item => item.status === "done").length}/${jobs.length} steps saved. ${job.label}. Connected imports retain server receipts; reopen the same reviewed input to recover.`;
             });
             await env.refresh();
             const paymentDays = jobs.reduce((sum, job) => sum + Number(job.result?.payment_days || 0), 0);
             const paymentSkipped = jobs.reduce((sum, job) => sum + Number(job.result?.payment_skipped || 0), 0);
-            return `<p>All ${jobs.length} import steps completed. Inspect Products, Sales History, Daily Monitoring and Inventory as applicable. Existing invoices/daily totals were not overwritten. Loaded ${paymentDays} payment breakdown(s).${paymentSkipped ? ` ${paymentSkipped} breakdown(s) were not changed because they already exist or their saved totals differ.` : ""}</p>`;
+            return `<p>All ${jobs.length} import steps confirmed (including recovered receipts). Inspect Products, Sales History, Daily Monitoring and Inventory as applicable. Existing invoices/daily totals were not overwritten. Loaded ${paymentDays} payment breakdown(s).${paymentSkipped ? ` ${paymentSkipped} breakdown(s) were not changed because they already exist or their saved totals differ.` : ""}</p>`;
           } catch (caught) {
-            progress.textContent = `${jobs.filter(item => item.status === "done").length}/${jobs.length} steps confirmed saved. ${caught.message} Keep this dialog open to resume; completed steps will not run again.`;
+            progress.textContent = `${jobs.filter(item => item.status === "done").length}/${jobs.length} steps confirmed saved. ${caught.message} Reopen the same reviewed input to reconcile connected imports; confirmed steps will not run again.`;
             throw caught;
           }
         } finally {

@@ -4673,6 +4673,7 @@
         apis: { sales: window.BranchlineSalesHistory, daily: window.BranchlineDailyHistory, inventory: window.BranchlineInventory },
         openLegacy: openLegacyImportCenter, confirm: message => window.confirm(message),
         uuid: () => crypto.randomUUID(), refresh: refreshData,
+        prepareRecovery: demoStore ? null : initial => prepareImportRecovery(initial, importClient, profileId),
         checkPermission: operations => {
           if (currentProfile?.id !== profileId || client !== importClient || !managesInventory() ||
               (operations.some(operation => operation !== "inventory") && currentProfile.role !== "admin")) {
@@ -4680,7 +4681,7 @@
           }
 
         },
-        rpc: (name, params) => {
+        rpc: (name, params, receipt) => {
           if (currentProfile?.id !== profileId || client !== importClient || !managesInventory() ||
               (!["unified_import_capabilities", "import_unified_inventory"].includes(name) && currentProfile.role !== "admin")) {
             throw new Error("The active account changed or no longer has permission. No further steps were started.");
@@ -4695,6 +4696,7 @@
               category: uppercaseEntry(line.category), sub_category: uppercaseEntry(line.sub_category) })) })) } : {}),
           ...(params.p_label ? { p_label: uppercaseEntry(params.p_label) } : {}),
           };
+          if (receipt) return importPlanStepRpc(importClient, profileId, name, payload, receipt);
           return name === "import_unified_inventory" ? inventoryWriteRpc(importClient, name, payload) : importClient.rpc(name, payload);
         },
       });
@@ -7186,19 +7188,17 @@
         progress.hidden = false;
         const totals = { sales: 0, lines: 0, skipped_existing: 0, matched_ps: 0 };
         const chunks = window.BranchlineSalesHistory.chunkSales(sales, 200);
-        for (let index = 0; index < chunks.length; index += 1) {
-          progress.textContent = `Importing… ${Math.min(index * 200, sales.length)} of ${sales.length} sales`;
-          const part = mustRpc(await client.rpc("import_sales_history", {
+        const initial = chunks.map((chunk,index)=>({rpc:"import_sales_history",label:`Sales batch ${index+1}/${chunks.length}`,status:"pending",params:{
             p_batch: batchId, p_label: label, p_file: fileName,
-            p_sales: chunks[index].map(sale => ({ branch_id: sale.branch_id, invoice: sale.invoice, sold_on: sale.sold_on,
+            p_sales: chunk.map(sale => ({ branch_id: sale.branch_id, invoice: sale.invoice, sold_on: sale.sold_on,
               customer: uppercaseEntry(sale.customer), ps_name: uppercaseEntry(sale.ps_name), salespersoncode: sale.salespersoncode || null, payment_mode: sale.payment_mode,
               lines: sale.lines.map(line => ({ ...line, description: uppercaseEntry(line.description), brand: uppercaseEntry(line.brand),
                 category: uppercaseEntry(line.category), sub_category: uppercaseEntry(line.sub_category) })) })),
-          }));
-          Object.keys(totals).forEach(key => { totals[key] += Number(part[key]) || 0; });
-        }
+        }}));
+        const parts=await executeLegacyImportPlan(initial,job=>{progress.textContent=job.label+": "+job.status;});
+        for (const part of parts) Object.keys(totals).forEach(key => { totals[key] += Number(part[key]) || 0; });
         await refreshData();
-        return `<p>Imported <strong>${totals.sales}</strong> sales (${totals.lines} items). ${totals.matched_ps} were matched to a Product Specialist account; the rest keep the salesperson's name only.${totals.skipped_existing ? ` ${totals.skipped_existing} invoice(s) already existed and were left alone.` : ""}</p>`;
+        return `<p>Confirmed <strong>${totals.sales}</strong> imported sales (including recovered receipts) (${totals.lines} items). ${totals.matched_ps} were matched to a Product Specialist account; the rest keep the salesperson's name only.${totals.skipped_existing ? ` ${totals.skipped_existing} invoice(s) already existed and were left alone.` : ""}</p>`;
       },
     });
   }
@@ -7299,16 +7299,14 @@
         const progress = form.querySelector("#history-progress");
         progress.hidden = false;
         const totals = { days: 0, skipped_existing: 0, payment_days: 0, payment_skipped: 0 };
-        for (let index = 0; index < parsed.rows.length; index += 400) {
-          progress.textContent = `Importing… ${index} of ${parsed.rows.length} days`;
-          const part = mustRpc(await client.rpc("import_daily_history_with_payments", {
-            p_batch: batchId, p_label: label, p_file: fileName, p_branch: branch,
-            p_rows: parsed.rows.slice(index, index + 400),
-          }));
-          Object.keys(totals).forEach(key => { totals[key] += Number(part[key]) || 0; });
-        }
+        const initial=[];
+        for (let index=0; index<parsed.rows.length; index+=400) initial.push({rpc:"import_daily_history_with_payments",label:`Daily rows ${index+1}–${Math.min(index+400,parsed.rows.length)}`,status:"pending",params:{
+          p_batch:batchId,p_label:label,p_file:fileName,p_branch:branch,p_rows:parsed.rows.slice(index,index+400),
+        }});
+        const parts=await executeLegacyImportPlan(initial,job=>{progress.textContent=job.label+": "+job.status;});
+        for(const part of parts) Object.keys(totals).forEach(key=>{totals[key]+=Number(part[key])||0;});
         await refreshData();
-        return `<p>Imported <strong>${totals.days}</strong> day(s).${totals.skipped_existing ? ` ${totals.skipped_existing} day(s) already existed; saved totals were retained.` : ""} Loaded payment breakdowns for <strong>${totals.payment_days}</strong> day(s).${totals.payment_skipped ? ` ${totals.payment_skipped} breakdown(s) were not changed because they already exist or their saved totals differ.` : ""}</p>`;
+        return `<p>Confirmed <strong>${totals.days}</strong> imported day(s), including recovered receipts.${totals.skipped_existing ? ` ${totals.skipped_existing} day(s) already existed; saved totals were retained.` : ""} Loaded payment breakdowns for <strong>${totals.payment_days}</strong> day(s).${totals.payment_skipped ? ` ${totals.payment_skipped} breakdown(s) were not changed because they already exist or their saved totals differ.` : ""}</p>`;
       },
     });
   }
@@ -7965,6 +7963,34 @@
       p_expected_updated_at: expected,
     }));
   }
+  function importPlanStepRpc(writeClient, actor, operation, payload, receipt) {
+    if (client !== writeClient || currentProfile?.id !== actor) throw Error("Account changed before import step.");
+    return writeClient.rpc("branchline_import_plan_step", {
+      p_plan:receipt.plan,p_index:receipt.index,p_operation:operation,p_payload:payload,
+    });
+  }
+  async function prepareImportRecovery(initial, writeClient, actor) {
+    const role = currentProfile?.role;
+    const authorized = () => client === writeClient && currentProfile?.id === actor && currentProfile?.role === role;
+    const {prepareDurableImportJobs} = await import("./unified-import.mjs");
+    if (!authorized()) throw Error("Account changed before import recovery.");
+    const result = await prepareDurableImportJobs(initial,(name,params) => {
+      if (!authorized()) throw Error("Account changed before import recovery.");
+      return writeClient.rpc(name,params);
+    },message => authorized() && window.confirm(message));
+    if (!authorized()) throw Error("Account changed before import recovery.");
+    return result;
+  }
+  async function executeLegacyImportPlan(initial, onProgress) {
+    const writeClient=client, actor=currentProfile?.id;
+    const {executeImportJobs}=await import("./unified-import.mjs");
+    const jobs = demoStore ? initial : (await prepareImportRecovery(initial,writeClient,actor)).jobs;
+    await executeImportJobs(jobs,(operation,payload,receipt)=>{
+      if (client!==writeClient || currentProfile?.id!==actor || currentProfile?.role!=="admin") throw Error("Import permission changed.");
+      return receipt ? importPlanStepRpc(writeClient,actor,operation,payload,receipt) : writeClient.rpc(operation,payload);
+    },onProgress);
+    return jobs.map(job=>job.result);
+  }
   function inventoryWriteRpc(writeClient, operation, payload) {
     if (writeClient !== client || !currentProfile?.id) throw Error("Account changed before inventory submission.");
     return demoStore ? writeClient.rpc(operation, payload) : writeClient.rpc("branchline_import_inventory_once", {
@@ -8177,14 +8203,13 @@
       },
       onSubmit: async () => {
         if (!parsed || !parsed.items.length) throw new Error("Choose a file with at least one valid product.");
-        let imported = 0;
-        for (let start = 0; start < parsed.items.length; start += 1000) {
-          const part = mustRpc(await client.rpc("import_products", { p_items: parsed.items.slice(start, start + 1000) }));
-          imported += Number(part.products) || 0;
-        }
+        const initial=[];
+        for(let start=0;start<parsed.items.length;start+=1000) initial.push({rpc:"import_products",label:`Catalog rows ${start+1}–${Math.min(start+1000,parsed.items.length)}`,status:"pending",params:{p_items:parsed.items.slice(start,start+1000)}});
+        const parts=await executeLegacyImportPlan(initial,job=>{const status=document.querySelector("#import-preview");if(status) status.textContent=job.label+": "+job.status;});
+        const imported=parts.reduce((sum,part)=>sum+Number(part.products||0),0);
         const result = { products: imported };
         await refreshData();
-        return `<p>Imported <strong>${escapeHTML(result.products)}</strong> product(s) into every branch.</p>`;
+        return `<p>Confirmed <strong>${escapeHTML(result.products)}</strong> imported product(s) into every branch, including recovered receipts.</p>`;
       },
     });
   }
