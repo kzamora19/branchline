@@ -1,0 +1,53 @@
+name: Forward rollback commit preparation (NO DEPLOY)
+on:
+  push:
+    branches: [official-improvements-candidate-20261202]
+    paths:
+      - scripts/prepare-forward-rollback.mjs
+      - tests/prepare-forward-rollback.test.mjs
+      - .github/workflows/rollback-forward-objects-validation.yml
+  pull_request:
+    branches: [official-improvements-candidate-20261202]
+    paths:
+      - .github/workflows/rollback-forward-objects-validation.yml
+permissions:
+  contents: read
+jobs:
+  forward-objects:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/branchline
+          ref: d922d0e8b8eac817c4b27e814ab21830ab0d90aa
+          path: qa-rollback-fixtures/sales
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/first-megasaver-ptg
+          ref: c8374d1347be45ec077066a097e1895bc3c076bd
+          path: qa-rollback-fixtures/ptg
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/megaframe-studio
+          ref: 63e70efdf5a701473b610fe0c7b07cdcde2551bc
+          path: qa-rollback-fixtures/megaframe
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kzamora19/flyer-studio
+          ref: 0ecc8e9f435995503680ec40d55fa5c6407d33b1
+          path: qa-rollback-fixtures/flyer
+          persist-credentials: false
+      - name: Prepare synthetic forward objects without pushing or touching production
+        env:
+          ROLLBACK_FIXTURE_ROOT: ${{ github.workspace }}/qa-rollback-fixtures
+        run: node --test tests/rollback-preflight.test.mjs tests/prepare-forward-rollback.test.mjs
