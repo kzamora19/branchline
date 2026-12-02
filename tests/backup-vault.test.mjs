@@ -66,3 +66,21 @@ test("failed remote readback never publishes a verified manifest",async()=>{
  assert.equal(writes.length,1);assert.ok(!writes[0].endsWith("manifest.bin"));
  }finally{await rm(f.root,{recursive:true,force:true});}
 });
+
+test("capture runner rejects wrong project, unsafe endpoint, unsafe port and arbitrary parameters",async()=>{
+ const {checkedDbUrl,validateScope,SOURCES}=await import("../scripts/backup-vault-run.mjs");
+ const ref=SOURCES.sales;
+ const direct="postgresql://postgres:synthetic-password@db."+ref+".supabase.co:5432/postgres";
+ assert.match(checkedDbUrl(direct,ref),/sslmode=require$/);
+ const pooled="postgresql://postgres."+ref+":synthetic-password@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=verify-full";
+ assert.equal(checkedDbUrl(pooled,ref),pooled);
+ for(const wrong of [direct.replace(ref,SOURCES.ptg),direct.replace("5432","6543"),direct+"?sslmode=disable",direct+"?host=wrong.invalid",direct.replace("supabase.co","supabase.co.invalid"),direct.replace("/postgres","/other")])assert.throws(()=>checkedDbUrl(wrong,ref));
+ assert.deepEqual(validateScope("all"),["sales","ptg","megaframe","flyer"]);
+ assert.deepEqual(validateScope("ptg"),["ptg"]);assert.throws(()=>validateScope("unknown"));
+});
+test("capture runner stays disabled without explicit approved private runner flag",async()=>{
+ const {run}=await import("../scripts/backup-vault-run.mjs");
+ const old=process.env.BRANCHLINE_BACKUP_ENABLE;
+ try{delete process.env.BRANCHLINE_BACKUP_ENABLE;await assert.rejects(()=>run("all"),/Backup disabled/);}
+ finally{if(old===undefined)delete process.env.BRANCHLINE_BACKUP_ENABLE;else process.env.BRANCHLINE_BACKUP_ENABLE=old;}
+});
