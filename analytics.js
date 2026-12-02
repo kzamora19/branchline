@@ -1428,7 +1428,7 @@
       const calc=(from,to)=>executiveCoverage({index,branchIds:branches,from,to,rulesByBranch});
       const before=calc(addDays(e.starts_on,-days),addDays(e.starts_on,-1)),during=calc(e.starts_on,end);
       const afterEnd=addDays(e.ends_on,days),after=afterEnd<=through?calc(addDays(e.ends_on,1),afterEnd):null;
-      return {id:e.id,branchIds:branches,title:e.title,from:e.starts_on,to:end,branches:branches.length,before,during,after,
+      return {id:e.id,branchIds:branches,title:e.title,from:e.starts_on,to:end,branches:branches.length,before,during,after, beforeRange:{from:addDays(e.starts_on,-days),to:addDays(e.starts_on,-1)},duringRange:{from:e.starts_on,to:end},afterRange:after?{from:addDays(e.ends_on,1),to:afterEnd}:null,
         difference:before.complete&&during.complete&&before.amount!==null&&during.amount!==null?during.amount-before.amount:null};
     }).filter(Boolean);
   }
