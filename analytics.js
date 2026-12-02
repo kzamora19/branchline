@@ -1037,6 +1037,23 @@
     });
   }
 
+  function yearEndSalesProjection({ through, index, branchIds, rulesByBranch = {} }) {
+    if (!branchIds.length) return null;
+    const year = through.slice(0, 4);
+    const from = `${year}-01-01`;
+    const end = `${year}-12-31`;
+    const lastFinishedDay = addDays(through, -1);
+    let projected = 0;
+    for (const id of branchIds) {
+      const rules = rulesByBranch[id] || makeRules("all", []);
+      const coverage = executiveCoverage({ index, branchIds: [id], rulesByBranch, from, to: lastFinishedDay });
+      if (!coverage.complete || coverage.expected < 5) return null;
+      const remaining = countSellingDays(through, end, rules);
+      projected += coverage.amount + coverage.amount / coverage.expected * remaining;
+    }
+    return projected;
+  }
+
   // Detail-only operational analytics. Reconciled summary history has no customer, product or fulfillment detail.
   function executiveOperations({ sales=[], facts=[], branchIds=[], from,to, staff=[], deliveryFees=[] }) {
     const ids=new Set(branchIds), people=new Map(staff.map(row=>[row.id,row.role]));
@@ -1339,6 +1356,7 @@
   const api = {
     executiveScorecard, executiveScorecardWeights, executiveDrilldown, executiveInventory, executiveInventoryHealth, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
     executiveMetrics, executiveQualityRecords, executiveQualityExtended, qualitySourceKey, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
+    yearEndSalesProjection,
     salesLineAmount, createSalesFactReader,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
     paymentMix, comparisonPaymentMode, buildInsights, UNSPECIFIED,

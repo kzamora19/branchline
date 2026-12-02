@@ -3620,6 +3620,13 @@
           : isPs ? `${walk.coveredDays} day(s) logged`
             : `${walk.storeDays} day(s) from store counts, ${walk.psDays} from PS counts`;
 
+        const branchIds = [...ids];
+        const rulesByBranch = Object.fromEntries(branchIds.map(id => [id, calendarForecastRules(new Set([id]))]));
+        const coverageIndex = A.executiveCoverageIndex(allFacts);
+        const yearProjection = isCurrent
+          ? A.yearEndSalesProjection({ through, index: coverageIndex, branchIds, rulesByBranch })
+          : null;
+
         const cards = `<div class="connected-metrics">
           <article class="connected-metric"><span>Actual sales · ${escapeHTML(monthLabel(month))}${isCurrent ? " (to date)" : ""}</span><strong>${formatMoney(actual)}</strong><small>${escapeHTML(targetNote)}</small></article>
           <article class="connected-metric"><span>Sales for the Day</span><strong>${formatMoney(salesForDay)}</strong><small>${escapeHTML(through)} · ${salesForDayCount} transaction${salesForDayCount === 1 ? "" : "s"}${isCurrent ? " · today" : " · selected day"}</small></article>
@@ -3628,14 +3635,14 @@
           ${dailyNeededCard}
           <article class="connected-metric"><span>Remaining gap</span><strong>${gapText}</strong><small>${escapeHTML(gapSmall)}</small></article>
           <article class="connected-metric an-forecast-card"><span>${forecast.status === "final" ? "Month-end result" : `Forecast month-end <em class="an-badge">Forecast</em>`}</span><strong>${forecastText}</strong><small>${escapeHTML(forecastSmall)}</small></article>
+          ${isCurrent ? `<article class="connected-metric an-forecast-card"><span>Projected year-end sales</span><strong>${yearProjection === null ? "Not enough data" : formatMoney(yearProjection)}</strong><small>${yearProjection === null ? "Needs records for all completed selling days this year and at least five completed selling days per branch." : "Projection based on recorded year-to-date sales per completed selling day."}</small></article>` : ""}
           <article class="connected-metric"><span>Transactions</span><strong>${transactions}</strong><span>${isPs ? "Clients assisted" : "Walk-in traffic"}</span><strong>${walk.coveredDays ? walk.visitors : "No data"}</strong><small>${escapeHTML(walkSource)}</small><button class="button button-outline button-small wk-daily-btn" type="button" data-open="walkin-daily">View daily</button></article>
           ${isPs ? "" : `<article class="connected-metric"><span>Sales per PS</span><strong>${sharePerPs === null ? "n/a" : formatMoney(sharePerPs)}</strong><small>${psProfiles.length} active PS${psProfiles.length === 1 ? "" : "s"} in view</small></article>`}
           <article class="connected-metric"><span>Conversion rate</span><strong>${walk.conversion === null ? "n/a" : `${(walk.conversion * 100).toFixed(1)}%`}</strong><small>${walk.conversion === null ? "Needs recorded walk-in counts" : `${walk.transactions} sale${walk.transactions === 1 ? "" : "s"} ÷ ${walk.visitors} on counted days`}</small></article>
           ${inventoryMohCard(ids, facts, today)}
         </div>`;
 
-        const rulesByBranch = Object.fromEntries([...ids].map(id => [id, calendarForecastRules(new Set([id]))]));
-        const comparisons = A.executivePeriodComparisons({ through, facts: allFacts, branchIds: [...ids], rulesByBranch });
+        const comparisons = A.executivePeriodComparisons({ through, index: coverageIndex, branchIds, rulesByBranch });
         const comparisonHeaders = ["Period", "Current dates", "Recorded sales", "Prior dates", "Prior sales", "Growth"];
         const comparisonAmount = ({ amount }) => amount === null ? "No data" : formatMoney(amount);
         const comparisonCoverage = ({ observed, expected, status }) => status === "invalid" ? "Invalid sales records" : `${observed}/${expected} selling branch-days with records`;

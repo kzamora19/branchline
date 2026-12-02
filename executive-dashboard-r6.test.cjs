@@ -101,6 +101,20 @@ test("R6 comparisons clamp dates, handle leap years, and withhold growth on part
   assert.equal(leap.find(r=>r.name==="Month to date YoY").priorTo,"2023-02-28");
 });
 
+test("Year-end sales projection uses completed recorded days and branch-specific pace", () => {
+  const through = "2026-01-06";
+  const branchIds = ["a", "b"];
+  const rulesByBranch = { a: A.makeRules("all", []), b: A.makeRules("all", ["2026-02-01"]) };
+  const facts = branchIds.flatMap((branchId, i) => Array.from({ length: 5 }, (_, day) => ({
+    branchId, date: A.addDays("2026-01-01", day), amount: (i + 1) * 100,
+  })));
+  const args = { through, branchIds, rulesByBranch };
+  const index = A.executiveCoverageIndex([...facts, { branchId: "a", date: through, amount: 9000 }]);
+  assert.equal(A.yearEndSalesProjection({ ...args, index }), 365 * 100 + 364 * 200);
+  assert.equal(A.yearEndSalesProjection({ ...args, index: A.executiveCoverageIndex(facts.slice(1)) }), null);
+  assert.equal(A.yearEndSalesProjection({ ...args, index, through: "2026-01-05" }), null);
+});
+
 test("R6 operations separate returns, staff roles and fees; location reporting suppresses small customer groups",()=>{
   const sales=[],facts=[],deliveryFees=[];
   for(let i=1;i<=5;i++){
