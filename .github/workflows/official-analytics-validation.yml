@@ -1,5 +1,7 @@
 name: Official Sales Tracker analytics and recovery (NO DEPLOY)
 on:
+  pull_request:
+    branches: [official-improvements-candidate-20261202]
   push:
     branches: [official-improvements-candidate-20261202]
 permissions:
