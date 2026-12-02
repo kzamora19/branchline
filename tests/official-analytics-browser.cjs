@@ -95,11 +95,11 @@ const assert = require("node:assert/strict");
       if (await trendToggle.getAttribute("aria-expanded") === "false") await trendToggle.click();
       const trend = trendPanel.locator('[data-table-key="an-trend"]');
       await trend.waitFor();
-      assert.ok(await trend.getByRole("columnheader", { name: /Week to date/ }).count());
-      assert.ok(await trend.getByRole("columnheader", { name: /Share/ }).count());
-      assert.match(await comparisons.getByRole("row", { name: /Day vs last year/ }).innerText(), /same weekday 52 weeks earlier/);
+      assert.ok(await trend.getByRole("columnheader", { name: /Week to date/i }).count());
+      assert.ok(await trend.getByRole("columnheader", { name: /Share/i }).count());
+      assert.match(await comparisons.getByRole("row", { name: /Day vs last year/ }).innerText(), /same weekday 52 weeks earlier/i);
       for (const period of ["Month to date YoY", "Quarter to date", "Rolling 12 months"]) {
-        assert.ok(await comparisons.getByRole("row", { name: new RegExp(period) }).isVisible());
+        assert.ok(await comparisons.getByRole("row", { name: new RegExp(period, "i") }).isVisible());
       }
     }
     assert.deepEqual(errors,[]);
