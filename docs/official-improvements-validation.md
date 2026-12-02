@@ -69,3 +69,39 @@ Remaining acceptance: full protected editor UI/delivery integration, exact relea
   - [first-megasaver-ptg run 46805197104](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46805197104): in_progress.
   - [first-megasaver-ptg run 46805197107](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46805197107): in_progress.
 - Improvement #1 remains open until the full-editor test result is verified and any outstanding hosted delivery and release schema acceptance gaps are resolved. No subsequent numbered improvement is represented as accepted. No production deployment, merge, database write, credential change, paid service or R6 installer build.
+
+## Original numbered acceptance register — recovered from December 1 conversation
+
+The original ordered titles were recovered from the December 1 sequential-improvement discussion at 15:32 UTC. The owner subsequently retired the separate R6 testing workspace and Windows installer; item 20 now requires final official web application regression and controlled release preparation. The numbering is unchanged. Earlier ten-phase summaries are broader groupings, not substitutes for this register.
+
+| # | Original improvement | Acceptance status |
+|---|---|---|
+| 1 | System Reliability and Recovery | Candidate validation in progress |
+| 2 | Data Quality Center | Not yet accepted |
+| 3 | System Health Center | Not yet accepted |
+| 4 | Unified Data and Performance Optimization | Not yet accepted |
+| 5 | Advanced Sales Analytics | Not yet accepted |
+| 6 | Universal Analytical Drill-down | Not yet accepted |
+| 7 | Executive Dashboard and Profitability | Not yet accepted |
+| 8 | PS Performance Scorecard | Not yet accepted |
+| 9 | Sales Diagnostic Analysis | Not yet accepted |
+| 10 | Customer Intelligence | Not yet accepted |
+| 11 | Inventory Health Analysis | Not yet accepted |
+| 12 | PTG Daily Price Change Center | Not yet accepted |
+| 13 | Data Desk Improvements | Not yet accepted |
+| 14 | MegaFrame Studio Improvements | Not yet accepted |
+| 15 | MegaFlyer Studio Improvements | Not yet accepted |
+| 16 | MegaPost Studio Improvements | Not yet accepted |
+| 17 | Integrated Campaign Architecture | Not yet accepted |
+| 18 | Intelligent Assistant | Not yet accepted |
+| 19 | Automated Management Reports | Not yet accepted |
+| 20 | Final Regression Testing and Windows Installer (installer requirement superseded; official web release preparation) | Partial regression evidence; not accepted |
+
+Original item 1 acceptance scope: recovery unit tests, TypeScript compilation/application build, production-backend isolation, browser project recovery, full protected-studio recovery, safe transaction/import retries, duplicate transaction prevention, backup/restoration/rollback and synchronization reliability. Complete, integrate, test, correct and accept before proceeding to item 2. Preserve prior features; no production deployment.
+
+### Latest verified recovery evidence
+- PTG candidate `f50ebde9945eeb48cc35e39d1e63fcdc29c3cf9e`: [complete authenticated protected editor recovery](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46805197104) and [PTG/MegaPost browser regression](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46805197107) both passed. The full private MegaFrame and MegaFlyer packages restored actual editor state across independent browser contexts using real local Auth, an opaque MessagePort and encrypted server backups. Production delivery endpoints were not exercised.
+- PTG candidate `de56a1f322b0e1c190b3cb0fbf1db920c8c2a319`: extended the real Auth test to the actual candidate launchers, their non-extractable signing keys, digest checks, sandbox mount, manual encrypted backup and retrieval controls and session-revocation lock. The delivery network relay is a fixture forwarding to real isolated Auth/proof services; it is not a production gateway or a deployed hosted test. [Launcher test](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/46806141800) is not yet verified complete at this checkpoint.
+- Production hosted delivery controllers inspected read-only (MegaFrame v9 and MegaFlyer v12). No release pointer change, secret extraction, source publishing or production package upload. Hosted cutover tests must remain a separate authorized release gate.
+
+No production deployment or database writes. Item 1 remains open until the outstanding candidate validation and isolated release compatibility gates have been resolved.
