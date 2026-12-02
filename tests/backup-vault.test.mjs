@@ -84,3 +84,25 @@ test("capture runner stays disabled without explicit approved private runner fla
  try{delete process.env.BRANCHLINE_BACKUP_ENABLE;await assert.rejects(()=>run("all"),/Backup disabled/);}
  finally{if(old===undefined)delete process.env.BRANCHLINE_BACKUP_ENABLE;else process.env.BRANCHLINE_BACKUP_ENABLE=old;}
 });
+
+test("verified recovery download round-trips ciphertext; rejects tampered remote chunk and cleans partial files",async()=>{
+ const {downloadVerifiedSet}=await import("../scripts/backup-vault-transport.mjs");
+ const f=await fixture();try{
+ const objects=new Map();
+ const request=async(url,init)=>{
+  const path=new URL(url).pathname.replace("/storage/v1/object/authenticated/","").replace("/storage/v1/object/","");
+  if(init.method==="POST"){objects.set(path,Buffer.from(init.body));return new Response("{}",{status:200});}
+  const data=objects.get(path);return data?new Response(data,{status:200}):new Response("",{status:404});
+ };
+ await uploadVerifiedSet({directory:f.dir,serviceKey:mockKey,expectedManifestSha256:f.manifestSha256,maxAdditionalBytes:20000,request});
+ const dest=join(f.root,"download");
+ await downloadVerifiedSet({source:"sales",id:f.manifest.id,destination:dest,serviceKey:mockKey,expectedManifestSha256:f.manifestSha256,request});
+ const out=join(f.root,"restored-remote");await decryptArchive({directory:dest,output:out,recipientPrivateKey:privateKey,expectedManifestSha256:f.manifestSha256});
+ assert.deepEqual(await readFile(out),f.data);
+ const remote=[...objects.keys()].find(k=>k.endsWith("000003.bin"));const bad=Buffer.from(objects.get(remote));bad[0]^=1;objects.set(remote,bad);
+ const incomplete=join(f.root,"incomplete");
+ await assert.rejects(()=>downloadVerifiedSet({source:"sales",id:f.manifest.id,destination:incomplete,serviceKey:mockKey,expectedManifestSha256:f.manifestSha256,request}),/Vault recovery chunk checksum mismatch/);
+ await assert.rejects(()=>stat(incomplete),{code:"ENOENT"});
+ await assert.rejects(()=>downloadVerifiedSet({source:"sales",id:"../../bad",destination:incomplete,serviceKey:mockKey,expectedManifestSha256:f.manifestSha256,request}),/Invalid recovery identity/);
+ }finally{await rm(f.root,{recursive:true,force:true});}
+});
