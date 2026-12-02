@@ -1250,6 +1250,19 @@
     return {traffic:(current.visitors-prior.visitors)*c0*t0,conversion:current.visitors*(c1-c0)*t0,ticket:current.visitors*c1*(t1-t0),change:current.sales-prior.sales};
   }
 
+  // Rank review priorities by measured negative contribution, not assumed causal factors.
+  function executiveDriverReview(drivers){
+    if(!drivers||![drivers.traffic,drivers.conversion,drivers.ticket,drivers.change].every(Number.isFinite))return [];
+    const residual=drivers.traffic+drivers.conversion+drivers.ticket-drivers.change;
+    if(Math.abs(residual)>Math.max(.005,Math.abs(drivers.change)*1e-10))return [];
+    const reviews=[
+      {key:"traffic",label:"Walk-in traffic",amount:drivers.traffic,review:"Check visitor counts, footfall by day, and recorded campaign dates before adjusting field marketing."},
+      {key:"conversion",label:"Conversion",amount:drivers.conversion,review:"Review counted visitors, purchase invoices, stock availability and documented customer objections before coaching."},
+      {key:"ticket",label:"Net sales per purchase",amount:drivers.ticket,review:"Inspect product and payment mix, discounts, returns and multi-product purchases before changing offers."},
+    ];
+    return reviews.filter(row=>row.amount<-.005).sort((a,b)=>Math.round(a.amount*100)-Math.round(b.amount*100)||a.key.localeCompare(b.key));
+  }
+
   // Cost inputs must be explicit, period-matched accounting records; never substitute SRP.
   function executiveProfitability({netSales,costOfGoods,otherIncome,operatingExpenses,fixedCosts,variableCosts,averageInventoryCost,complete=false}={}){
     const valid=v=>typeof v==="number"&&Number.isFinite(v);
@@ -1407,7 +1420,7 @@
   }
 
   const api = {
-    executiveScorecard, executiveScorecardWeights, executiveDrilldown, executiveInventory, executiveInventoryHealth, executiveTransferReview, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveReviewActions, executiveProfitability,
+    executiveScorecard, executiveScorecardWeights, executiveDrilldown, executiveInventory, executiveInventoryHealth, executiveTransferReview, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveDriverReview, executiveReviewActions, executiveProfitability,
     executiveMetrics, executiveQualityRecords, executiveQualityExtended, qualitySourceKey, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
     yearEndSalesProjection,
     salesLineAmount, createSalesFactReader,
