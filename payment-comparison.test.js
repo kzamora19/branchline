@@ -62,6 +62,7 @@ function paymentContext(role = "admin") {
     saleTotal: sale => sale.total, addTo: (map, key, value) => map.set(key, (map.get(key) || 0) + value),
   });
   vm.runInContext(source.slice(source.indexOf("  function computePaymentMix("), source.indexOf("  const MIX_STATUS")), context);
+  vm.runInContext(source.match(/^  const isSalesStaff = .*;$/m)[0], context);
   return context;
 }
 

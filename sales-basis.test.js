@@ -26,10 +26,12 @@ test("comparison amount preserves zero SRP, falls back only for missing SRP and 
 test("all sales roles use selected basis in invoice totals and analytics while scope and pricing diagnostics stay unchanged", () => {
   for (const role of ["ps", "manager", "district_manager", "admin"]) {
     const lines = [{ srp: 150, selling_price: 100, quantity: 2 }, { srp: null, selling_price: 40, quantity: 1 }, { srp: 0, selling_price: 20, quantity: 1 }];
-    const sales = [{ id: "mine", branch_id: "one", sold_on: "2026-11-03" }, { id: "foreign", branch_id: "two", sold_on: "2026-11-03" }];
+    const sales = [{ id: "mine", ps_id: "staff", branch_id: "one", sold_on: "2026-11-03" }, { id: "foreign", branch_id: "two", sold_on: "2026-11-03" }];
     const c = vm.createContext({ window: { BranchlineAnalytics: A }, ui: { salesBasis: "srp" },
-      currentProfile: { role }, liveData: { sales }, visibleSales: () => [sales[0]], linesForSale: () => lines });
+      currentProfile: { role, id: "staff" }, factSnapshot: null, isTestSale: () => false,
+      liveData: { sales, linesBySale: new Map(sales.map(sale => [sale.id, lines])) }, visibleSales: () => [sales[0]], linesForSale: () => lines });
     vm.runInContext(section("  function saleTotal(", "  function periodDay("), c);
+    vm.runInContext(source.match(/^  const isSalesStaff = .*;$/m)[0], c);
     vm.runInContext(section("  function analyticsFacts(", "  function dailySalesChart("), c);
     assert.equal(c.saleTotal(sales[0]), 340);
     assert.equal(c.saleTotal(sales[0], "price"), 260);

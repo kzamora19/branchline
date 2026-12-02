@@ -32,12 +32,13 @@ function context(role = "admin", ids = new Set(["one"])) {
     escapeHTML: String, formatMoney: value => `P${value}`, monthLabel: value => value,
     panel: (title, note, html) => `${title}\n${note}\n${html}`,
     manualExport: (key, title, head, rows) => { c.exports.set(key, rows); return ""; },
-    columnFilterTable: (key, head, rows) => ({ html: "", kept: rows }),
+    sortableTable: () => "",
     growthCell: value => String(value), exports: new Map(),
     scopeBranchIds: () => ids, anchorMonth: () => "2026-11", inStatus: date => date.startsWith("2026"),
     districtName: id => id, natural: (a, b) => a.localeCompare(b),
   });
   vm.runInContext(section("  function withHistoryFacts(", "  function analyticsFacts("), c);
+  vm.runInContext(source.match(/^  const isSalesStaff = .*;$/m)[0], c);
   vm.runInContext(section("  function trafficStats(", "  function insightsPanel("), c);
   return c;
 }
@@ -139,10 +140,10 @@ test("all-time totals and exported month rows keep sales separate from monitorin
   Object.assign(c, {
     percent: (a, b) => String(a / b), visibleSales: () => [],
     analyticsDataTable: (key, title, detail, headers, rows) => { tables.set(key, rows); return ""; },
-    inventoryAnalyticsPanels: () => "",
+    inventoryAnalyticsPanels: () => "", inventoryMohCard: () => "",
   });
   Object.assign(c.liveData, { sales: [], targets: [], profiles: [] });
-  vm.runInContext(section("  function allTimeAnalyticsPanels(", "  function renderAnalyticsPage("), c);
+  vm.runInContext(section("  function dailyAverageCard(", "  function renderAnalyticsPage("), c);
   const html = c.allTimeAnalyticsPanels(new Set(["one"]), raw.filter(f => f.branchId === "one"), false, "2026-11-03");
   assert.match(html, /All-time sales<\/span><strong>P6720<\/strong>/);
   assert.match(html, /Transactions<\/span><strong>29<\/strong>/);

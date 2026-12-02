@@ -16,6 +16,7 @@ function preferences() {
     console: { warn: (...args) => warnings.push(args) },
   });
   vm.runInContext(source.slice(source.indexOf("  const universalPages"), source.indexOf("  let productsFiltered")), context);
+  vm.runInContext(source.match(/^  const isSalesStaff = .*;$/m)[0], context);
   return { context, store, warnings };
 }
 
@@ -108,7 +109,7 @@ test("Settings is available to every role but imports and danger zone remain rol
     pageHeading: () => "", panel: (title, detail, body) => `${title}${body}`,
     pushMessagesPanel: () => c.currentProfile.role === "admin" ? "Alert messages" : "",
     mountPage: (heading, before, filters, results) => { c.output = results(); } });
-  vm.runInContext(source.slice(source.indexOf("  const rolePages"), source.indexOf("  const PAGE_SIZE")), c);
+  vm.runInContext(source.slice(source.indexOf("  const salesStaffPages"), source.indexOf("  const PAGE_SIZE")), c);
   const start = source.indexOf("  function dangerZonePanel");
   const end = source.indexOf("  function renderDemoControls", start);
   vm.runInContext(source.slice(start, end), c);
