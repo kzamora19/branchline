@@ -71,7 +71,7 @@ What it does:
 - Flags 10 gap types for review.
 
 Gating:
-- `window.BranchlineCampaignAttributionEnabled`.
+- Enabled in this candidate after explicit owner approval. It remains source-backed: attribution is displayed only when the supporting records exist, and gaps are flagged.
 
 ### 5. Scheduled management reports
 
