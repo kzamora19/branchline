@@ -103,6 +103,17 @@ Measured unattended database sets:
 
 These sets skipped no tables, because the existing baselines predate fingerprint version 2. The Sunday 2026-12-06 full set writes version-2 baselines, so the first representative daily set is Monday 2026-12-07 01:00. The plan remains provisional until then.
 
+**Pre-release capture (2026-12-05, 19:32–19:40 Philippine time).** After the owner confirmed C: was 100% encrypted with Protection On, the private runner captured a protected full set for each source. All four passed read-back checksum verification on attempt 1. The egress guard allowed the run: 1,033,619,602 bytes used in the trailing 30 days plus an estimated 185,961,503 bytes for this capture, below the 3,221,225,472-byte guard budget. The runner's pre-release protection is 30 days. Retention kept all 24 sets and removed none; current Vault use is 262,203,831 bytes.
+
+| Source | Database export bytes | Storage downloaded (objects) | Archive bytes | Seconds |
+|---|---:|---:|---:|---:|
+| Sales | 103,187,085 | 0 (0) | 15,385,497 | 130 |
+| PTG | 21,409,371 | 4,376,326 (51) | 7,503,065 | 119 |
+| MegaFrame | 12,770,419 | 32,187,153 (4) | 32,661,334 | 106 |
+| Flyer | 317,877 | 11,760,948 (45) | 7,375,359 | 112 |
+
+The schedule plan still reports a provisional monthly source-egress projection of 7,230,460,386 bytes against the 3,221,225,472-byte budget. The egress guard remains active and will refuse captures that could exceed the budget; this means daily capture coverage is not yet proven within the free-plan budget. Reassess after the representative daily set on 2026-12-07 01:00 Philippine time. Do not raise the budget or enable a paid service to work around the guard.
+
 ## Offline restore preflight (not a restore)
 
 `scripts/backup-vault-restore-offline.ps1` is a local-only first-stage preflight. Run it on the offline restore host with a copy of the `scripts` dependencies, the encrypted full set, the checksum handoff, and the offline private key. It checks BitLocker on the output volume, prompts for the private-key passphrase locally, decrypts only to a new restricted folder, rejects unsafe archive entries, and verifies captured SQL, project-admin and Storage file hashes. It makes no network requests and does not connect to Supabase.
