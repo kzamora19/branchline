@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'supabase/official-scheduled-reports-candidate.sql'
+      - 'supabase/official-scheduled-reports-cron-candidate.sql'
       - 'supabase/tests/official-scheduled-reports*.sql'
       - 'supabase/functions/management-report-delivery/**'
       - 'management-reports.mjs'

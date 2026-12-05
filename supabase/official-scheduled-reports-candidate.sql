@@ -1,6 +1,10 @@
 -- Candidate: unattended delivery of completed-period management reports.
 -- Nothing is sent until an administrator approves a schedule AND the owner enables the global switch.
--- live_send stays false until a delivery channel is approved; the runner then records dry_run outcomes only.
+-- Delivery mode is decided here, never by the runner:
+--   dry_run (default) builds and checksums each report but sends nothing;
+--   test_send delivers every report only to the server-configured test inbox (REPORT_TEST_INBOX), never to recipients;
+--   live_send delivers to recipients over an approved channel. test_send and live_send are mutually exclusive.
+-- Email is the only channel in this release; push payloads cannot carry a report.
 -- Report contents are never stored; deliveries keep only the period, recipient, outcome and payload checksum.
 create schema if not exists branchline_private;
 
@@ -8,8 +12,11 @@ create table if not exists branchline_private.management_report_switch (
   id boolean primary key default true check (id),
   enabled boolean not null default false,
   live_send boolean not null default false,
-  approved_channels text[] not null default '{}' check (approved_channels <@ array['email','push']::text[]),
-  check (not live_send or enabled)
+  test_send boolean not null default false,
+  approved_channels text[] not null default '{}' check (approved_channels <@ array['email']::text[]),
+  check (not live_send or enabled),
+  check (not test_send or enabled),
+  check (not (live_send and test_send))
 );
 insert into branchline_private.management_report_switch (id) values (true) on conflict (id) do nothing;
 
@@ -17,7 +24,7 @@ create table if not exists public.management_report_schedules (
   id uuid primary key default gen_random_uuid(),
   dealer_id uuid not null,
   kind text not null check (kind in ('daily','weekly','monthly')),
-  channel text not null check (channel in ('email','push')),
+  channel text not null check (channel = 'email'),
   send_hour smallint not null check (send_hour between 7 and 20),
   branch_ids uuid[] not null default '{}',
   recipient_ids uuid[] not null check (cardinality(recipient_ids) between 1 and 20),
@@ -40,7 +47,7 @@ create table if not exists public.management_report_deliveries (
   period_to date not null,
   recipient_id uuid not null,
   channel text not null,
-  status text not null default 'queued' check (status in ('queued','sending','retry','sent','dry_run','failed','skipped_access','cancelled')),
+  status text not null default 'queued' check (status in ('queued','sending','retry','sent','test_sent','dry_run','failed','skipped_access','cancelled')),
   attempts integer not null default 0,
   next_attempt_at timestamptz not null default now(),
   lease_token uuid,
@@ -105,8 +112,8 @@ declare
   recipients uuid[] := coalesce((select array_agg(distinct r order by r) from unnest(p_recipient_ids) r where r is not null), '{}');
   sid uuid;
 begin
-  if p_kind not in ('daily','weekly','monthly') or p_channel not in ('email','push') or p_send_hour not between 7 and 20 then
-    raise exception using errcode = '22023', message = 'Choose a daily, weekly or monthly cadence, an email or push channel and a send hour from 07 to 20.';
+  if p_kind not in ('daily','weekly','monthly') or p_channel is distinct from 'email' or p_send_hour not between 7 and 20 then
+    raise exception using errcode = '22023', message = 'Choose a daily, weekly or monthly cadence, the email channel and a send hour from 07 to 20.';
   end if;
   if cardinality(recipients) not between 1 and 20 then
     raise exception using errcode = '22023', message = 'Choose 1 to 20 recipients.';
@@ -224,7 +231,8 @@ begin
       lease_until = p_now + interval '15 minutes' where id = d.id;
     result := result || jsonb_build_array(jsonb_build_object('id', d.id, 'lease', token, 'kind', d.kind, 'from', d.period_from, 'to', d.period_to,
       'dealerId', d.dealer_id, 'recipientId', d.recipient_id, 'channel', d.channel, 'branchIds', to_jsonb(s.branch_ids),
-      'attempt', d.attempts + 1, 'liveSend', sw.live_send and d.channel = any(sw.approved_channels)));
+      'attempt', d.attempts + 1, 'liveSend', sw.live_send and d.channel = any(sw.approved_channels),
+      'mode', case when sw.live_send and d.channel = any(sw.approved_channels) then 'live' when sw.test_send then 'test' else 'dry_run' end));
   end loop;
   return result;
 end $fn$;
@@ -246,7 +254,10 @@ begin
   if p_outcome = 'sent' and not (sw.live_send and d.channel = any(sw.approved_channels)) then
     raise exception using errcode = '42501', message = 'Live report delivery is not enabled for this channel.';
   end if;
-  if p_outcome in ('sent','dry_run') then
+  if p_outcome = 'test_sent' and not sw.test_send then
+    raise exception using errcode = '42501', message = 'Test-inbox delivery is not enabled.';
+  end if;
+  if p_outcome in ('sent','test_sent','dry_run') then
     if p_payload_sha256 is null or p_payload_sha256 !~ '^[0-9a-f]{64}$' then
       raise exception using errcode = '22023', message = 'A report checksum is required.';
     end if;

@@ -296,7 +296,7 @@
 
   async function loadReportDeliveryLog(button){
     const out=button.closest("[data-report-delivery-log]").querySelector("[data-report-delivery-result]");
-    const labels={queued:"Queued",sending:"Sending",retry:"Retry scheduled",sent:"Delivered",dry_run:"Dry run (not sent)",failed:"Failed",skipped_access:"Skipped: recipient access changed",cancelled:"Cancelled"};
+    const labels={queued:"Queued",sending:"Sending",retry:"Retry scheduled",sent:"Delivered",test_sent:"Sent to test inbox only",dry_run:"Dry run (not sent)",failed:"Failed",skipped_access:"Skipped: recipient access changed",cancelled:"Cancelled"};
     const names=new Map((liveData?.profiles||[]).map(p=>[p.id,p.full_name||"Team member"]));
     button.disabled=true;
     try{

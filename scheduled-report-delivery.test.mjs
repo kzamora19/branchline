@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { buildManagementReport } from "./management-reports.mjs";
 import { reportArgsForPeriod, buildDeliveryReport, runDeliveryCycle } from "./supabase/functions/management-report-delivery/delivery.mjs";
+import { createEmailChannel, createTestInboxChannel, renderReportEmail, resendTransport } from "./supabase/functions/management-report-delivery/channels.mjs";
+import { createServer } from "node:http";
 
 const digest = async text => createHash("sha256").update(text).digest("hex");
 const inputs = {
@@ -111,7 +113,8 @@ test("delivery history view escapes values and shows no report contents", async 
     escapeHTML: v => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"), Date,
     client: { rpc: async (name, args) => { calls.push([name, args]); return { data: [
       { kind: "daily", from: "2027-01-04", to: "2027-01-04", recipientId: "r1", channel: "email", status: "dry_run", attempts: 1, lastError: null },
-      { kind: "daily", from: "2027-01-04", to: "2027-01-04", recipientId: "zz", channel: "email", status: "retry", attempts: 2, lastError: "<script>", nextAttemptAt: "2027-01-05T00:17:00Z" }] }; } } };
+      { kind: "daily", from: "2027-01-04", to: "2027-01-04", recipientId: "zz", channel: "email", status: "retry", attempts: 2, lastError: "<script>", nextAttemptAt: "2027-01-05T00:17:00Z" },
+      { kind: "weekly", from: "2027-01-04", to: "2027-01-10", recipientId: "r1", channel: "email", status: "test_sent", attempts: 1, lastError: null }] }; } } };
   vm.runInNewContext(src.slice(start, end) + "\nthis.run = loadReportDeliveryLog;", ctx);
   await ctx.run(button);
   assert.equal(calls[0][0], "branchline_report_delivery_log");
@@ -119,6 +122,85 @@ test("delivery history view escapes values and shows no report contents", async 
   assert.match(out.innerHTML, /&lt;script&gt;/);
   assert.doesNotMatch(out.innerHTML, /<script>|<b>/);
   assert.match(out.innerHTML, /Dry run \(not sent\)/);
+  assert.match(out.innerHTML, /Sent to test inbox only/);
   assert.match(out.innerHTML, /Authorized recipient/);
   assert.equal(button.disabled, false);
+});
+
+test("test mode delivers only through the test inbox channel and records test_sent", async () => {
+  const live = [], inbox = [];
+  const { rpc, calls } = mockRpc({ items: [item({ id: "t1", mode: "test" }), item({ id: "t2", mode: "test", recipientId: "r2" })] });
+  const summary = await runDeliveryCycle({ rpc, loadInputs: async () => inputs, buildManagementReport, digest, now: new Date("2027-01-05T00:10:00Z"),
+    channels: { email: { send: async m => live.push(m) }, test: { send: async m => inbox.push(m) } } });
+  assert.equal(live.length, 0);
+  assert.deepEqual(inbox.map(m => m.deliveryId), ["t1", "t2"]);
+  assert.equal(summary.testSent, 2);
+  assert.deepEqual(calls.filter(c => c[0] === "branchline_report_complete").map(c => c[1].p_outcome), ["test_sent", "test_sent"]);
+  const missing = mockRpc({ items: [item({ id: "t3", mode: "test" })], statusFor: o => o === "failed" ? "retry" : o });
+  await runDeliveryCycle({ rpc: missing.rpc, loadInputs: async () => inputs, buildManagementReport, digest, channels: { email: { send: async m => live.push(m) } } });
+  const done = missing.calls.find(c => c[0] === "branchline_report_complete")[1];
+  assert.equal(done.p_outcome, "failed");
+  assert.match(done.p_error, /Test inbox channel is not configured/);
+  assert.equal(live.length, 0, "a missing test inbox never falls back to live recipients");
+});
+
+test("email channels address the right mailbox, escape report values and never leak addresses into errors", async () => {
+  const mails = [];
+  const transport = async mail => mails.push(mail);
+  const sheets = [{ name: "By brand", rows: [["Brand", "Net sales"], ["<img src=x>", 1234.5]] }];
+  const message = { deliveryId: "d9", recipientId: "r1", kind: "daily", from: "2027-01-04", to: "2027-01-04", sheets, checksum: "ab".repeat(32) };
+  await createEmailChannel({ transport, from: "Branchline Reports <reports@example.test>", resolveAddress: async id => id === "r1" ? "manager@example.test" : "" }).send(message);
+  await createTestInboxChannel({ transport, from: "reports@example.test", inbox: "owner-test@example.test" }).send(message);
+  assert.deepEqual(mails.map(m => m.to), ["manager@example.test", "owner-test@example.test"]);
+  assert.equal(mails[0].subject, "Branchline daily management report · 2027-01-04");
+  assert.match(mails[1].subject, /^\[TEST\] /);
+  assert.match(mails[1].text, /TEST DELIVERY/);
+  assert.equal(mails[0].headers["X-Branchline-Mode"], "live");
+  assert.equal(mails[1].headers["X-Branchline-Mode"], "test");
+  assert.equal(mails[0].idempotencyKey, mails[1].idempotencyKey);
+  assert.match(mails[0].html, /&lt;img src=x&gt;/);
+  assert.doesNotMatch(mails[0].html, /<img/);
+  assert.match(mails[0].text, /1,234\.5/);
+  await assert.rejects(createEmailChannel({ transport, from: "reports@example.test", resolveAddress: async () => "" }).send({ ...message, recipientId: "r2" }), /no deliverable email/);
+  assert.equal(mails.length, 2, "transport is not called without an address");
+  assert.throws(() => createTestInboxChannel({ transport, from: "reports@example.test", inbox: "a@example.test,b@example.test" }), /single valid email/);
+  const long = renderReportEmail({ kind: "monthly", from: "2026-12-01", to: "2026-12-31", sheets: [{ name: "By PS", rows: [["PS", "Net"], ...Array.from({ length: 60 }, (_, i) => ["PS " + i, i])] }] });
+  assert.match(long.text, /10 more row\(s\)/);
+  const { rpc, calls } = mockRpc({ items: [item({ id: "x", mode: "live" })], statusFor: o => o === "failed" ? "retry" : o });
+  await runDeliveryCycle({ rpc, loadInputs: async () => inputs, buildManagementReport, digest,
+    channels: { email: { send: async () => { throw new Error("550 mailbox manager@example.test unavailable"); } } } });
+  assert.equal(calls.find(c => c[0] === "branchline_report_complete")[1].p_error, "550 mailbox [address] unavailable");
+});
+
+test("Resend transport retries with one idempotency key and reports only the HTTP status", async () => {
+  const seen = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", chunk => { body += chunk; });
+    req.on("end", () => {
+      seen.push({ key: req.headers["idempotency-key"], auth: req.headers.authorization, body: JSON.parse(body) });
+      res.writeHead(seen.length === 1 ? 500 : 200, { "Content-Type": "application/json" });
+      res.end(seen.length === 1 ? '{"message":"manager@example.test rejected"}' : '{"id":"local"}');
+    });
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const urls = [];
+  const sink = "http://127.0.0.1:" + server.address().port + "/emails";
+  const transport = resendTransport({ apiKey: "re_local_only", fetch: (url, init) => { urls.push(url); return fetch(sink, init); } });
+  const channel = createEmailChannel({ transport, from: "reports@example.test", resolveAddress: async () => "manager@example.test" });
+  const message = { deliveryId: "d1", recipientId: "r1", kind: "daily", from: "2027-01-04", to: "2027-01-04", sheets: [], checksum: "cd".repeat(32) };
+  try {
+    const first = await channel.send(message).then(() => null, error => error);
+    assert.equal(first.message, "Email provider returned HTTP 500.");
+    await channel.send(message);
+  } finally {
+    server.close();
+  }
+  assert.deepEqual(urls, ["https://api.resend.com/emails", "https://api.resend.com/emails"]);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].key, "branchline-report-d1-" + "cd".repeat(8));
+  assert.equal(seen[1].key, seen[0].key);
+  assert.equal(seen[0].auth, "Bearer re_local_only");
+  assert.deepEqual(seen[1].body.to, ["manager@example.test"]);
+  await assert.rejects(resendTransport({ apiKey: "k", fetch: async () => { throw new Error("getaddrinfo api.resend.com"); } })({}), /could not be reached/);
 });

@@ -1,2 +1,6 @@
 [functions.forecast-climate]
 verify_jwt = false
+
+# Called by pg_cron with x-cron-secret; the function rejects any request without it.
+[functions.management-report-delivery]
+verify_jwt = false

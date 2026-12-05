@@ -77,25 +77,46 @@ Gating:
 
 Files:
 - `supabase/official-scheduled-reports-candidate.sql`
-- `supabase/functions/management-report-delivery/`
+- `supabase/functions/management-report-delivery/` (`index.ts`, `delivery.mjs`, `channels.mjs`)
+- `supabase/official-scheduled-reports-cron-candidate.sql` (unattended pg_cron trigger)
 
 What it does:
 - Approved schedules for completed Manila-calendar periods.
 - Recipient access is re-checked when the report is sent.
 - Idempotent queueing, leased claims, and retry with backoff (5 min doubling, capped at 6 h, failure after 5 attempts).
-- Delivery logs contain checksums and no payloads.
+- Delivery logs contain checksums and no payloads. Error messages redact email addresses.
+- Unattended trigger: pg_cron calls the Edge Function every 5 minutes through `pg_net`, using the `x-cron-secret` header. The URL and the secret are read from Supabase Vault.
+- Email is the only channel in this release. Push is refused at the table, at schedule save, and in `approved_channels`, because push payloads cannot carry a report.
+
+Delivery modes (`management_report_switch`; all off by default):
+- `enabled=false`: nothing is queued.
+- `enabled=true` only: `dry_run`. The report is built and checksummed, and nothing is sent.
+- `test_send=true`: every delivery goes only to the single `REPORT_TEST_INBOX` address, with a `[TEST]` subject, and is logged as `test_sent`. It never falls back to a real recipient. A test delivery uses up that period's delivery for each recipient, so live sending starts from the next completed period.
+- `live_send=true` with `email` in `approved_channels`: sends to the recipient's Auth email and logs `sent`. `live_send` and `test_send` cannot both be on.
+
+Edge Function secrets (set at activation; never commit them):
+- `CRON_SECRET`.
+- `REPORT_EMAIL_FROM`.
+- `REPORT_TEST_INBOX` (optional; turns on the test channel).
+- `REPORT_EMAIL_PROVIDER` is one of:
+  - `resend`, with `RESEND_API_KEY`. Calls carry an `Idempotency-Key` per delivery and checksum.
+  - `gmail`, with `GMAIL_USER` and `GMAIL_APP_PASSWORD`.
+  - `smtp`, with `REPORT_SMTP_HOST`, `REPORT_SMTP_PORT` and `REPORT_SMTP_TLS`, plus optional `REPORT_SMTP_USER` and `REPORT_SMTP_PASSWORD`. `REPORT_SMTP_TLS=false` still upgrades through STARTTLS when the server offers it. A plaintext connection is allowed only for an unauthenticated relay such as a local capture inbox; credentials are never sent without encryption.
+- If no provider is set, runs stay `dry_run`.
+- Vault secrets `management_report_function_url` and `management_report_cron_secret` are needed before the cron script runs.
+- SMTP has no provider-side deduplication. If the function crashes after the server accepts a message but before the result is recorded, the retry can send it again (at-least-once delivery). Resend deduplicates these retries through the idempotency key.
 
 Gating:
-- The `management_report_switch` (`enabled` and `live_send`) is off, and no channel adapters are registered, so runs record `dry_run`.
+- `management_report_switch` is off. `test_send`, `live_send` and `approved_channels` are empty or false.
 - `window.BranchlineScheduledReportsEnabled`.
 
 Owner inputs needed:
 - Recipients.
-- Channel.
 - Cadence.
 - Policy version.
-- Approval of live channels.
-- The pg_cron job, registered at activation.
+- Email provider and its secrets, and the test inbox address.
+- Explicit approval to send live.
+- Running the cron script at activation.
 
 ## Regression evidence (synthetic and local; no production data was written)
 
@@ -104,10 +125,23 @@ Sales Tracker and Workspace:
 - Web-release tests: 12/12.
 - Disposable PostgreSQL 17 chain: `LOCAL_CHAIN_PASS`.
 - Campaign SQL: `CAMPAIGN_ATTRIBUTION_TEST_PASS`, with 2 mutations caught.
-- Scheduled reports SQL: `SCHEDULED_REPORTS_TEST_PASS`, with 3 mutations caught.
-- Delivery runner: 7/7 tests.
+- Scheduled reports SQL: `SCHEDULED_REPORTS_TEST_PASS`, with 3 mutations caught. It now also covers the test-send and live-send modes, the switch constraints, and refusal of push.
+- Delivery runner and email channels: 10/10 tests, including Resend retry with an idempotency key against a local HTTP sink. A mutation that let test mode fall back to a live channel was caught.
 - Edge Function: `deno check` passes.
-- End-to-end dry run of the runner against the real SQL: 0 channel sends, idempotent re-run, and a single claim under concurrency.
+- Unattended delivery end-to-end (synthetic, on a disposable local Supabase stack with a Mailpit capture inbox; deleted afterwards): `REPORT_DELIVERY_E2E_PASS`, 32 checks. The real candidate SQL, the cron script, Vault secrets, pg_cron with pg_net, the Edge Function, GoTrue users and SMTP were all used. It proved:
+  - The cron script is idempotent, and calls without the scheduler secret are rejected (401).
+  - REST and JWT access controls work. Push is refused.
+  - Switch off: nothing is queued. Dry run: zero emails, with a stable checksum.
+  - Test mode: both reports went only to the test inbox, marked `[TEST]`.
+  - Live mode: each recipient received only their own branch-scoped report, with no customer names.
+  - SMTP outage: a retry was scheduled after 4.9 minutes, and the report was delivered on attempt 2 as exactly one email.
+  - Access is re-checked at send time (`skipped_access`).
+  - Three concurrent triggers plus cron produced one email per delivery.
+  - Repeat cycles add nothing.
+  - History is scoped per role.
+  - Edge logs contain no addresses or secrets.
+  - Totals: 15/15 cron runs succeeded, with HTTP 200 each time.
+- No live report was sent to any real person or address.
 
 PTG, Data Desk and MegaPost:
 - `tsc`: clean.
@@ -133,3 +167,8 @@ Rollback:
 2. Owner business rules for items 2, 3, 4 and 5.
 3. Verify at deploy time that the Supabase bundle includes `management-reports.mjs`, which `index.ts` imports via `../../../`.
 4. Apply the migrations through the reviewed migration path only after a fresh verified Backup Vault set.
+5. Scheduled reports activation, in this order:
+   1. Set the Edge Function secrets and the Vault secrets.
+   2. Run `official-scheduled-reports-cron-candidate.sql`.
+   3. Rehearse with `test_send` to the owner's test inbox.
+   4. Turn on `live_send` and approve `email` only after the owner explicitly approves live sending.

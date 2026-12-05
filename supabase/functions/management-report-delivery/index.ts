@@ -1,12 +1,43 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
 import { buildManagementReport } from "../../../management-reports.mjs";
 import { runDeliveryCycle } from "./delivery.mjs";
+import { createEmailChannel, createTestInboxChannel, resendTransport } from "./channels.mjs";
 
 const headers = { "Content-Type": "application/json" };
 const reply = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), { status, headers });
 
 const digest = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))))
   .map(b => b.toString(16).padStart(2, "0")).join("");
+
+type Mail = { from: string; to: string; subject: string; text: string; html: string; headers: Record<string, string>; idempotencyKey: string };
+
+// Server-only secrets choose the transport; nothing is configured by default.
+function emailTransport(): ((mail: Mail) => Promise<void>) | null {
+  const provider = (Deno.env.get("REPORT_EMAIL_PROVIDER") ?? "").toLowerCase();
+  if (provider === "resend") return resendTransport({ apiKey: Deno.env.get("RESEND_API_KEY") });
+  if (provider !== "smtp" && provider !== "gmail") return null;
+  const gmail = provider === "gmail";
+  const hostname = gmail ? "smtp.gmail.com" : Deno.env.get("REPORT_SMTP_HOST") ?? "";
+  const port = gmail ? 465 : Number(Deno.env.get("REPORT_SMTP_PORT") ?? "465");
+  const tls = gmail || Deno.env.get("REPORT_SMTP_TLS") !== "false";
+  const username = gmail ? Deno.env.get("GMAIL_USER") : Deno.env.get("REPORT_SMTP_USER");
+  const raw = (gmail ? Deno.env.get("GMAIL_APP_PASSWORD") : Deno.env.get("REPORT_SMTP_PASSWORD")) ?? "";
+  const password = gmail ? raw.replace(/\s+/g, "") : raw;
+  if (!hostname || !Number.isInteger(port)) throw new Error("SMTP report transport is not fully configured.");
+  // Plaintext is allowed only for an unauthenticated relay such as a local capture inbox; credentials always need TLS or STARTTLS.
+  const allowUnsecure = !tls && !username;
+  return async mail => {
+    const client = new SMTPClient({ connection: { hostname, port, tls, ...(username ? { auth: { username, password } } : {}) }, debug: { allowUnsecure } });
+    try {
+      await client.send({ from: mail.from, to: mail.to, subject: mail.subject, content: mail.text, html: mail.html, headers: mail.headers });
+    } catch {
+      throw new Error("SMTP delivery was not accepted.");
+    } finally {
+      try { await client.close(); } catch { /* connection already closed */ }
+    }
+  };
+}
 
 Deno.serve(async req => {
   if (req.method !== "POST") return reply(405, { error: "POST required." });
@@ -43,9 +74,21 @@ Deno.serve(async req => {
   };
 
   try {
-    // No live channel adapters are registered until the owner approves a delivery channel.
+    const channels: Record<string, unknown> = {};
+    const transport = emailTransport();
+    const sender = Deno.env.get("REPORT_EMAIL_FROM") ?? "";
+    if (transport) {
+      channels.email = createEmailChannel({ transport, from: sender, resolveAddress: async (id: string) => {
+        const { data, error } = await admin.auth.admin.getUserById(id);
+        if (error || !data?.user) throw new Error("Recipient account could not be read.");
+        if (data.user.banned_until && Date.parse(data.user.banned_until) > Date.now()) throw new Error("Recipient account is suspended.");
+        return data.user.email ?? "";
+      } });
+      const inbox = Deno.env.get("REPORT_TEST_INBOX");
+      if (inbox) channels.test = createTestInboxChannel({ transport, from: sender, inbox });
+    }
     const summary = await runDeliveryCycle({ rpc: (name: string, args: Record<string, unknown>) => admin.rpc(name, args), loadInputs,
-      buildManagementReport, channels: {}, digest });
+      buildManagementReport, channels, digest });
     return reply(200, summary);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
