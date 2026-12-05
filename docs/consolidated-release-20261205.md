@@ -43,8 +43,8 @@ What it does:
 Gating:
 - Flags `NEXT_PUBLIC_PTG_ENABLE_DISPLAY_TAG_TRACKING` and `PTG_ENABLE_DISPLAY_TAG_TRACKING`.
 
-Owner rule needed:
-- The overdue threshold. The placeholder is more than 3 days.
+Owner decision (2026-12-05):
+- Keep the candidate's existing overdue rule: more than 3 days.
 
 ### 3. Official composite PS score (`ps-composite-score.js`)
 
@@ -106,13 +106,10 @@ Gating:
 - `management_report_switch` is off. `test_send`, `live_send` and `approved_channels` are empty or false.
 - `window.BranchlineScheduledReportsEnabled`.
 
-Owner inputs needed:
-- Recipients.
-- Cadence.
-- Policy version.
-- Email provider and its secrets, and the test inbox address.
-- Explicit approval to send live.
-- Running the cron script at activation.
+Owner choices (2026-12-05):
+- Daily cadence; `RPT-2026-1`; Gmail provider selected.
+- Email delivery is explicitly to remain off until later. No recipient schedule, Gmail secrets, test inbox, or cron job has been configured.
+- The candidate send time of 07:00 Manila is only a proposed default, not an active schedule.
 
 ## Regression evidence (synthetic and local; no production data was written)
 
@@ -159,12 +156,14 @@ Rollback:
 
 ## Release gates still on HOLD
 
-1. Explicit owner authorization for production deployment.
-2. Owner business rules for items 2, 3, 4 and 5.
-3. Verify at deploy time that the Supabase bundle includes `management-reports.mjs`, which `index.ts` imports via `../../../`.
-4. Apply the migrations through the reviewed migration path only after a fresh verified Backup Vault set.
-5. Scheduled reports activation, in this order:
+1. Owner authorization for production deployment was received on 2026-12-05, but deployment remains on HOLD until the mandatory gates in [rollback-readiness-20261202.md](./rollback-readiness-20261202.md) pass.
+2. Verify current hosted manifests and actual deployed artifacts, including private package bytes/digests and feature switches; resolve stale registry values.
+3. Before deployment, capture and verify a fresh full Backup Vault set and preserve the current private artifacts.
+4. Verify exact old-client compatibility, pending receipt reconciliation, and write safeguards against the current production schema. Keep affected writes paused if compatibility is not proven.
+5. Verify at deploy time that the Supabase bundle includes `management-reports.mjs`, which `index.ts` imports via `../../../`.
+6. Apply migrations through the reviewed path only after the fresh verified Backup Vault set.
+7. Scheduled reports remain disabled by owner choice. If activated later:
    1. Set the Edge Function secrets and the Vault secrets.
    2. Run `official-scheduled-reports-cron-candidate.sql`.
    3. Rehearse with `test_send` to the owner's test inbox.
-   4. Turn on `live_send` and approve `email` only after the owner explicitly approves live sending.
+   4. Configure the approved recipient accounts, then enable `live_send` only after a successful test.
