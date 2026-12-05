@@ -192,7 +192,22 @@
     <script src="backup-center.js"></script>
     <script src="ps-performance.js"></script>
     <script src="ps-composite-score.js"></script>
-    <script>window.BranchlineCampaignAttributionEnabled = true;</script>
+    <script>
+      window.BranchlinePsCompositePolicy = {
+        version: "PS-2026-1",
+        approved: true,
+        approvedBy: "owner",
+        approvedOn: "2026-12-05",
+        metrics: [
+          { key: "targetAchievement", weight: 0.4, cap: 150 },
+          { key: "salesTotal", weight: 0.3 },
+          { key: "transactions", weight: 0.15 },
+          { key: "conversion", weight: 0.15 },
+        ],
+        eligibility: { minTransactions: 1, period: "month" },
+      };
+      window.BranchlineCampaignAttributionEnabled = true;
+    </script>
     <script src="campaign-attribution.js"></script>
     <script src="branchline-applications.js?v=unified-five-apps-20261130"></script>
     <script src="auth-app.js?v=progressive-2026120501"></script>

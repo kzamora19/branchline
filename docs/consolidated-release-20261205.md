@@ -52,12 +52,8 @@ What it does:
 - A scorecard with data verification.
 
 Gating:
-- Official rankings stay disabled while `window.BranchlinePsCompositePolicy` is unset or draft.
-
-Owner rules needed:
-- Approved metrics.
-- Weights.
-- Eligibility.
+- Owner-approved candidate policy `PS-2026-1` (2026-12-05): target achievement 40% capped at 150%, sales 30%, transactions 15%, assisted-client conversion 15%; completed monthly periods; at least one transaction; missing/invalid data makes the specialist ineligible. Scores normalize each metric against the best eligible specialist.
+- Official rankings still require a completed period and verified source data.
 
 ### 4. Cross-app campaign attribution
 
