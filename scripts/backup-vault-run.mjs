@@ -2,8 +2,9 @@
 // NEVER invoke in pull-request CI or with production credentials in a public
 // repository. This program has no restore, delete, overwrite or deploy path.
 import {execFileSync} from "node:child_process";
-import {createPublicKey} from "node:crypto";
-import {readFile,writeFile,mkdir,mkdtemp,rm,open,stat} from "node:fs/promises";
+import {createHash,createPublicKey} from "node:crypto";
+import {createReadStream} from "node:fs";
+import {readFile,writeFile,mkdir,mkdtemp,rm,open,stat,readdir} from "node:fs/promises";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {encryptArchive,hash} from "./backup-vault-crypto.mjs";
@@ -12,9 +13,12 @@ export const SOURCES=Object.freeze({sales:"psoopubvdpwztzkdyifa",ptg:"agknxlowac
 const VAULT="ebzyhdmramgrinmoimna";
 const MAX_VAULT_BYTES=700000000;
 const MAX_OBJECT_BYTES=50*1024*1024;
+const CAPTURE_KINDS=Object.freeze(["full","database"]);
 const assert=(ok,message)=>{if(!ok)throw Error(message);};
-const childEnv=()=>Object.fromEntries(Object.entries(process.env).filter(([name])=>!name.startsWith("BRANCHLINE_BACKUP_")&&!name.startsWith("BRANCHLINE_SOURCE_")&&!/^PG/.test(name)));
-export function checkedDbUrl(value,ref){
+export function childEnvironment(source=process.env){
+ return Object.fromEntries(Object.entries(source).filter(([name])=>!/^(BRANCHLINE_BACKUP_|BRANCHLINE_SOURCE_|PG|SUPABASE_ACCESS_TOKEN$)/i.test(name)));
+}
+export function checkedDbConnection(value,ref){
  let u;try{u=new URL(value);}catch{throw Error("Invalid database connection URL");}
  assert(["postgres:","postgresql:"].includes(u.protocol)&&u.pathname==="/postgres"&&u.port==="5432"&&u.password&&!u.hash,"Use direct or session-pooler PostgreSQL connection on port 5432");
  const user=decodeURIComponent(u.username);
@@ -23,8 +27,10 @@ export function checkedDbUrl(value,ref){
  assert(direct||pooler,"Database connection does not match pinned project");
  const params=[...u.searchParams.entries()];
  assert(params.every(([k,v])=>k==="sslmode"&&["require","verify-ca","verify-full"].includes(v))&&params.length<=1,"Unexpected database connection parameter");
+ let password;try{password=decodeURIComponent(u.password);}catch{throw Error("Invalid database connection URL");}
+ u.password="";
  if(!u.searchParams.has("sslmode"))u.searchParams.set("sslmode","require");
- return u.href;
+ return {url:u.href,password};
 }
 function storageHeaders(key,ref){
  assert(typeof key==="string"&&key.length>30,"Missing storage service credential");
@@ -34,17 +40,27 @@ function storageHeaders(key,ref){
  assert(payload.role==="service_role"&&payload.ref===ref,"Storage credential is not scoped to pinned project");
  return {apikey:key,authorization:"Bearer "+key};
 }
-function command(program,args,{readOnly=false,timeout=20*60*1000}={}){
- const env=childEnv();if(readOnly)env.PGOPTIONS="-c default_transaction_read_only=on";
+export function sourceCredentials(group,env=process.env){
+ assert(Object.hasOwn(SOURCES,group),"Invalid backup source");
+ const ref=SOURCES[group],prefix="BRANCHLINE_SOURCE_"+group.toUpperCase()+"_";
+ const accessToken=env[prefix+"ACCESS_TOKEN"];
+ assert(typeof accessToken==="string"&&accessToken.length>20,"Missing Supabase read token for "+group);
+ const connection=checkedDbConnection(env[prefix+"DB_URL"],ref),storageKey=env[prefix+"STORAGE_KEY"];
+ storageHeaders(storageKey,ref);
+ return {group,ref,...connection,storageKey,accessToken};
+}
+function command(program,args,{readOnly=false,timeout=20*60*1000,extraEnv={}}={}){
+ const env=childEnvironment();if(readOnly)env.PGOPTIONS="-c default_transaction_read_only=on";
+ Object.assign(env,extraEnv);
  try{return execFileSync(program,args,{env,encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:16*1024*1024,timeout});}
  catch{throw Error(program+" failed; inspect only sanitized diagnostics in the private runner");}
 }
-function psql(url,sql,readOnly=true){
- return command("psql",["-X","-qAt","--no-password","--set","ON_ERROR_STOP=1","--dbname",url,"--command",sql],{readOnly}).trim();
+function psql(connection,sql,readOnly=true){
+ return command("psql",["-X","-qAt","--no-password","--set","ON_ERROR_STOP=1","--dbname",connection.url,"--command",sql],{readOnly,extraEnv:{PGPASSWORD:connection.password}}).trim();
 }
-const inventorySQL="select jsonb_build_object('buckets',(select coalesce(jsonb_agg(to_jsonb(b) order by b.id),'[]'::jsonb) from storage.buckets b),'objects',(select coalesce(jsonb_agg(jsonb_build_object('id',id,'bucket',bucket_id,'name',name,'size',metadata->>'size','version',to_jsonb(o)->>'version','updated_at',updated_at) order by bucket_id,name,id),'[]'::jsonb) from storage.objects o))";
-function inventory(url){
- const inv=JSON.parse(psql(url,inventorySQL));
+const inventorySQL="select jsonb_build_object('buckets',(select coalesce(jsonb_agg(to_jsonb(b) order by b.id),'[]'::jsonb) from storage.buckets b),'objects',(select coalesce(jsonb_agg(jsonb_build_object('id',id,'bucket',bucket_id,'name',name,'size',metadata->>'size','version',to_jsonb(o)->>'version','updated_at',updated_at,'mimetype',metadata->>'mimetype') order by bucket_id,name,id),'[]'::jsonb) from storage.objects o))";
+function inventory(connection){
+ const inv=JSON.parse(psql(connection,inventorySQL));
  assert(Array.isArray(inv.buckets)&&Array.isArray(inv.objects),"Invalid source storage inventory");
  for(const o of inv.objects)assert(typeof o.bucket==="string"&&typeof o.name==="string"&&/^[0-9]+$/.test(o.size)&&Number(o.size)<=MAX_OBJECT_BYTES,"Unsupported source storage object; review before backup");
  return inv;
@@ -70,25 +86,113 @@ async function downloadObjects(ref,key,inventoryBefore,destination){
  }
  return result;
 }
-function dump(url,path,extra=[]){
- command("supabase",["db","dump","--db-url",url,"-f",path,...extra],{readOnly:true});
+function dump(connection,path,extra=[]){
+ command("supabase",["db","dump","--remote="+connection.url,"-f",path,...extra],{readOnly:true,extraEnv:{PGPASSWORD:connection.password}});
+}
+function dumpAuthRecords(connection,path){
+ command("pg_dump",["--dbname",connection.url,"--data-only","--schema=auth","--no-owner","--no-privileges","--file",path],{readOnly:true,extraEnv:{PGPASSWORD:connection.password}});
+}
+// Daily database sets may omit a table's data only while a server-side
+// fingerprint proves it identical to the latest verified full set. The
+// fingerprint is order-independent (row count plus two 64-bit sums of row
+// md5s) so it streams without sorting or buffering a table. Managed and
+// separately captured schemas are not part of data.sql and are not fingerprinted.
+export const FINGERPRINT_VERSION=2;
+const UNFINGERPRINTED_SCHEMAS=["information_schema","auth","cron","net","extensions","graphql","graphql_public","realtime","supabase_functions","supabase_migrations","vault","pgsodium","pgsodium_masks","pgbouncer"];
+const ALWAYS_EXCLUDED_DATA=["storage.buckets_vectors","storage.vector_indexes"];
+const tableFingerprintSQL="select coalesce(jsonb_object_agg(t,jsonb_build_object('h',(xpath('/row/h/text()',x))[1]::text,'b',(xpath('/row/b/text()',x))[1]::text::bigint)),'{}'::jsonb) from (select n.nspname||'.'||c.relname as t,query_to_xml(format('select md5(count(*)::text||'':''||coalesce(sum((''x''||substr(h,1,16))::bit(64)::bigint::numeric),0)::text||'':''||coalesce(sum((''x''||substr(h,17,16))::bit(64)::bigint::numeric),0)::text) as h,coalesce(sum(n),0) as b from (select md5(r::text) as h,octet_length(r::text) as n from %I.%I r) s',n.nspname,c.relname),false,true,'') as x from pg_class c join pg_namespace n on n.oid=c.relnamespace where c.relkind='r' and c.relpersistence='p' and not c.relispartition and n.nspname !~ '^pg_' and n.nspname<>all(array["+UNFINGERPRINTED_SCHEMAS.map(s=>"'"+s+"'").join(",")+"]) and has_table_privilege(c.oid,'SELECT')) q";
+function tableFingerprints(connection){
+ const value=JSON.parse(psql(connection,tableFingerprintSQL)||"{}");
+ assert(value&&typeof value==="object"&&Object.values(value).every(v=>/^[a-f0-9]{32}$/.test(v?.h)&&Number.isSafeInteger(v?.b)&&v.b>=0),"Invalid table fingerprints");
+ return {tables:Object.fromEntries(Object.entries(value).map(([t,v])=>[t,v.h])),bytes:Object.fromEntries(Object.entries(value).map(([t,v])=>[t,v.b]))};
+}
+const validBaseline=b=>Boolean(b&&typeof b.tables==="object"&&/^[a-f0-9]{64}$/.test(b.manifestSha256||""));
+export function unchangedTablesToSkip(baseline,current){
+ if(!validBaseline(baseline)||baseline.fingerprintVersion!==FINGERPRINT_VERSION)return [];
+ return Object.keys(current).filter(t=>/^[a-z0-9_]+\.[a-z0-9_]+$/.test(t)&&!ALWAYS_EXCLUDED_DATA.includes(t)&&baseline.tables[t]===current[t]).sort();
+}
+export const objectSignature=o=>[o.id,o.version??"",o.size,o.updated_at??""].join("|");
+// Storage objects that are new or changed since the baseline full set. Without
+// a baseline nothing is downloaded and the set stays inventory-only.
+export function changedStorageObjects(baseline,objects){
+ if(!validBaseline(baseline)||typeof baseline.objects!=="object"||baseline.objects===null)return null;
+ return objects.filter(o=>baseline.objects[o.bucket+"/"+o.name]!==objectSignature(o));
+}
+async function readCaptureBaseline(work,group){
+ try{return JSON.parse((await readFile(join(work,"capture-baseline-"+group+".json"),"utf8")).replace(/^\uFEFF/,""));}
+ catch(error){if(error.code==="ENOENT")return null;throw Error("Invalid capture baseline");}
+}
+async function hashFile(path){
+ const digest=createHash("sha256");
+ for await(const chunk of createReadStream(path))digest.update(chunk);
+ return digest.digest("hex");
+}
+async function fileManifest(root,directory=root,files=[]){
+ const entries=await readdir(directory,{withFileTypes:true});
+ entries.sort((a,b)=>a.name.localeCompare(b.name));
+ for(const entry of entries){
+  const path=join(directory,entry.name);
+  assert(!entry.isSymbolicLink(),"Unexpected symbolic link in captured project configuration");
+  if(entry.isDirectory())await fileManifest(root,path,files);
+  else{
+   assert(entry.isFile(),"Unexpected non-file in captured project configuration");
+   const info=await stat(path);
+   files.push({path:path.slice(root.length+1).replaceAll("\\","/"),bytes:info.size,sha256:await hashFile(path)});
+  }
+ }
+ return files;
+}
+export async function captureProjectAdmin({ref,workspace,accessToken,execute=command}){
+ assert(/^[a-z0-9]{20}$/.test(ref),"Invalid project ref for configuration capture");
+ assert(typeof accessToken==="string"&&accessToken.length>20,"Missing Supabase read token");
+ const supabaseDir=join(workspace,"supabase"),functionsDir=join(supabaseDir,"functions");
+ await mkdir(functionsDir,{recursive:true,mode:0o700});
+ await writeFile(join(supabaseDir,"config.toml"),"project_id = \""+ref+"\"\n",{mode:0o600,flag:"wx"});
+ const extraEnv={SUPABASE_ACCESS_TOKEN:accessToken};
+ await execute("supabase",["config","pull","--remote="+ref,"--workdir="+workspace,"--yes"],{extraEnv});
+ const deployedFunctions=await execute("supabase",["functions","list","--remote="+ref,"--output-format=json"],{extraEnv});
+ assert(deployedFunctions.trim().length>0,"Supabase returned no deployed-function inventory");
+ await writeFile(join(functionsDir,"deployed-functions.json"),deployedFunctions,{mode:0o600,flag:"wx"});
+ await execute("supabase",["functions","download","--remote="+ref,"--workdir="+workspace,"--use-api"],{extraEnv});
+ await rm(join(supabaseDir,".temp"),{recursive:true,force:true});
+ const config=await stat(join(supabaseDir,"config.toml"));
+ assert(config.size>0,"Remote Supabase configuration was not captured");
+ return fileManifest(workspace);
 }
 const sqlString=x=>"'"+String(x).replaceAll("'","''")+"'";
-function vaultRemaining(url){
- const q=JSON.parse(psql(url,"select jsonb_build_object('bucket_private',coalesce((select not public from storage.buckets where id='branchline-recovery'),false),'size',coalesce(sum(case when metadata->>'size' ~ '^[0-9]+$' then (metadata->>'size')::bigint else 0 end),0),'unknown',count(*) filter(where metadata->>'size' is null or metadata->>'size' !~ '^[0-9]+$')) from storage.objects"));
+function vaultUsedBytes(connection){
+ const q=JSON.parse(psql(connection,"select jsonb_build_object('bucket_private',coalesce((select not public from storage.buckets where id='branchline-recovery'),false),'size',coalesce(sum(case when metadata->>'size' ~ '^[0-9]+$' then (metadata->>'size')::bigint else 0 end),0),'unknown',count(*) filter(where metadata->>'size' is null or metadata->>'size' !~ '^[0-9]+$')) from storage.objects"));
  assert(q.bucket_private&&Number(q.unknown)===0,"Vault storage security or capacity cannot be verified");
- const remaining=MAX_VAULT_BYTES-Number(q.size);
- assert(Number.isSafeInteger(remaining)&&remaining>0,"Vault capacity guard reached; preserve last verified copies and review retention");
+ const used=Number(q.size);
+ assert(Number.isSafeInteger(used)&&used>=0,"Vault storage security or capacity cannot be verified");
+ return used;
+}
+function vaultRemaining(connection){
+ const remaining=MAX_VAULT_BYTES-vaultUsedBytes(connection);
+ assert(remaining>0,"Vault capacity guard reached; preserve last verified copies and review retention");
  return remaining;
 }
-function record(url,result,started,finished,objectCount){
- const sql="insert into backup_vault.recovery_sets(source_group,capture_started_at,capture_finished_at,manifest_object,manifest_sha256,ciphertext_bytes,chunk_count,storage_objects,verification,verified_at) values("+[sqlString(result.source),sqlString(started),sqlString(finished),sqlString(result.manifestObject),sqlString(result.manifestSha256),result.ciphertextBytes,result.chunkCount,objectCount,"'checksum_verified'","now()"].join(",")+") returning id";
- const id=psql(url,sql,false);assert(/^[0-9a-f-]{36}$/.test(id),"Vault register did not return backup identity");
+function registryHasColumn(connection,column){
+ return psql(connection,"select exists(select 1 from information_schema.columns where table_schema='backup_vault' and table_name='recovery_sets' and column_name="+sqlString(column)+")")==="t";
+}
+export function registrySql(result,started,finished,objectCount,captureKind,kindColumn,{recipientKeySha256,protectDays}={}){
+ const columns=["source_group","capture_started_at","capture_finished_at","manifest_object","manifest_sha256","ciphertext_bytes","chunk_count","storage_objects","verification","verified_at"];
+ const values=[sqlString(result.source),sqlString(started),sqlString(finished),sqlString(result.manifestObject),sqlString(result.manifestSha256),result.ciphertextBytes,result.chunkCount,objectCount,"'checksum_verified'","now()"];
+ assert(kindColumn||captureKind==="full","Vault registry cannot distinguish database-only sets; apply scripts/backup-vault-registry-kinds.sql first");
+ if(kindColumn){columns.push("capture_kind");values.push(sqlString(validateCaptureKind(captureKind)));}
+ if(recipientKeySha256!==undefined){assert(/^[a-f0-9]{64}$/.test(recipientKeySha256),"Invalid recipient key fingerprint");columns.push("recipient_key_sha256");values.push(sqlString(recipientKeySha256));}
+ if(protectDays!==undefined){assert(Number.isInteger(protectDays)&&protectDays>=1&&protectDays<=90,"Invalid protection period");columns.push("protected_until");values.push(sqlString(finished)+"::timestamptz+interval '"+protectDays+" days'");}
+ return "insert into backup_vault.recovery_sets("+columns.join(",")+") values("+values.join(",")+") returning id";
+}
+function record(connection,result,started,finished,objectCount,captureKind,kindColumn,options){
+ const sql=registrySql(result,started,finished,objectCount,captureKind,kindColumn,options);
+ const id=psql(connection,sql,false);assert(/^[0-9a-f-]{36}$/.test(id),"Vault register did not return backup identity");
  return id;
 }
 export function validateScope(scope){assert(scope==="all"||Object.hasOwn(SOURCES,scope),"Choose all, sales, ptg, megaframe or flyer");return scope==="all"?Object.keys(SOURCES):[scope];}
-export async function run(scope){
- const groups=validateScope(scope),env=process.env;
+export function validateCaptureKind(kind="full"){assert(CAPTURE_KINDS.includes(kind),"Choose capture kind full or database");return kind;}
+export async function run(scope,captureKind="full"){
+ const groups=validateScope(scope),kind=validateCaptureKind(captureKind),env=process.env;
  assert(env.BRANCHLINE_BACKUP_ENABLE==="OWNER_APPROVED_PRIVATE_RUNNER","Backup disabled; requires approved private runner");
  assert(env.BRANCHLINE_BACKUP_WORK_DIR&&env.BRANCHLINE_BACKUP_OUTPUT_DIR&&env.BRANCHLINE_BACKUP_PUBLIC_KEY_FILE,"Missing private local paths");
  const work=resolve(env.BRANCHLINE_BACKUP_WORK_DIR),output=resolve(env.BRANCHLINE_BACKUP_OUTPUT_DIR);
@@ -96,13 +200,9 @@ export async function run(scope){
  const key=await readFile(env.BRANCHLINE_BACKUP_PUBLIC_KEY_FILE,"utf8");
  const fingerprint=hash(createPublicKey(key).export({type:"spki",format:"der"}));
  assert(fingerprint===env.BRANCHLINE_BACKUP_PUBLIC_KEY_SHA256,"Unapproved recovery public key");
- const vaultUrl=checkedDbUrl(env.BRANCHLINE_BACKUP_VAULT_DB_URL,VAULT),vaultKey=env.BRANCHLINE_BACKUP_VAULT_STORAGE_KEY;
+ const vaultConnection=checkedDbConnection(env.BRANCHLINE_BACKUP_VAULT_DB_URL,VAULT),vaultKey=env.BRANCHLINE_BACKUP_VAULT_STORAGE_KEY;
  storageHeaders(vaultKey,VAULT);
- const sources=groups.map(group=>{
-  const prefix="BRANCHLINE_SOURCE_"+group.toUpperCase()+"_",ref=SOURCES[group];
-  const url=checkedDbUrl(env[prefix+"DB_URL"],ref),storageKey=env[prefix+"STORAGE_KEY"];
-  storageHeaders(storageKey,ref);return {group,ref,url,storageKey};
- });
+ const sources=groups.map(group=>sourceCredentials(group,env));
  await mkdir(work,{recursive:true,mode:0o700});await mkdir(output,{recursive:true,mode:0o700});
  // One writer on the approved runner; do not operate multiple independent
  // writers or count the conservative per-vault limit as an organization quota.
@@ -110,32 +210,75 @@ export async function run(scope){
  const results=[];
  try{
   command("supabase",["--version"]);command("supabase",["db","dump","--help"]);command("psql",["--version"]);command("pg_dump",["--version"]);command("tar",["--version"]);
-  for(const {group,ref,url,storageKey} of sources){
-   vaultRemaining(vaultUrl);
+    const kindColumn=registryHasColumn(vaultConnection,"capture_kind");
+    const retentionColumns=registryHasColumn(vaultConnection,"recipient_key_sha256");
+    const protectDays=env.BRANCHLINE_BACKUP_PROTECT_DAYS?Number(env.BRANCHLINE_BACKUP_PROTECT_DAYS):undefined;
+    assert(protectDays===undefined||(retentionColumns&&kind==="full"),"Protected pre-release sets need a full capture and scripts/backup-vault-retention.sql");
+    const registryOptions=retentionColumns?{recipientKeySha256:fingerprint,protectDays}:{};
+    // A database-only set must never be registered where it could pass for a
+    // complete recovery set with Storage files.
+    assert(kind==="full"||kindColumn,"Vault registry cannot distinguish database-only sets; apply scripts/backup-vault-registry-kinds.sql first");
+  for(const {group,ref,url,password,storageKey,accessToken} of sources){
+   vaultRemaining(vaultConnection);
    const temp=await mkdtemp(join(work,"capture-")),payload=join(temp,"payload"),archive=join(temp,"backup.tar.gz");
    try{
-    await mkdir(payload,{mode:0o700});const started=new Date().toISOString(),before=inventory(url);
-    dump(url,join(payload,"roles.sql"),["--role-only"]);
-    dump(url,join(payload,"schema.sql"));
-    dump(url,join(payload,"data.sql"),["--data-only","--use-copy","-x","storage.buckets_vectors","-x","storage.vector_indexes"]);
-    // Reference only: managed-schema custom policies and triggers require
-    // a reviewed diff, not wholesale re-creation during a hosted restore.
-    command("pg_dump",["--dbname",url,"--schema-only","--schema=auth","--schema=storage","--file",join(payload,"managed-schema-reference.sql")],{readOnly:true});
-    if(psql(url,"select coalesce(to_regclass('supabase_migrations.schema_migrations')::text,'')")){
-     dump(url,join(payload,"migration-history-schema.sql"),["--schema","supabase_migrations"]);
-     dump(url,join(payload,"migration-history-data.sql"),["--schema","supabase_migrations","--data-only","--use-copy"]);
+    await mkdir(payload,{mode:0o700});const connection={url,password},started=new Date().toISOString(),before=inventory(connection);
+    const fingerprintsBefore=tableFingerprints(connection);
+    const stored=kind==="database"?await readCaptureBaseline(work,group):null;
+    // A baseline is only usable while its full set is encrypted to the current key.
+    const baseline=stored&&stored.recipientKeySha256===fingerprint?stored:null;
+    const skipped=kind==="database"?unchangedTablesToSkip(baseline,fingerprintsBefore.tables):[];
+    const changed=kind==="database"?changedStorageObjects(baseline,before.objects):null;
+    dump(connection,join(payload,"roles.sql"),["--role-only"]);
+    dump(connection,join(payload,"schema.sql"));
+    dump(connection,join(payload,"data.sql"),["--data-only","--use-copy",...ALWAYS_EXCLUDED_DATA.flatMap(t=>["-x",t]),...skipped.flatMap(t=>["-x",t])]);
+    dumpAuthRecords(connection,join(payload,"auth-data.sql"));
+    // Managed-schema definitions remain reference-only; auth records are
+    // captured separately for a compatible isolated restore.
+    command("pg_dump",["--dbname",url,"--schema-only","--schema=auth","--schema=storage","--file",join(payload,"managed-schema-reference.sql")],{readOnly:true,extraEnv:{PGPASSWORD:password}});
+    if(psql(connection,"select coalesce(to_regclass('supabase_migrations.schema_migrations')::text,'')")){
+     dump(connection,join(payload,"migration-history-schema.sql"),["--schema","supabase_migrations"]);
+     dump(connection,join(payload,"migration-history-data.sql"),["--schema","supabase_migrations","--data-only","--use-copy"]);
     }
-    const objects=await downloadObjects(ref,storageKey,before,join(payload,"storage"));
-    const after=inventory(url);
+    const adminFiles=await captureProjectAdmin({ref,workspace:join(payload,"project-admin"),accessToken});
+    const objects=kind==="full"?await downloadObjects(ref,storageKey,before,join(payload,"storage")):changed?await downloadObjects(ref,storageKey,{objects:changed},join(payload,"storage")):[];
+    const after=inventory(connection);
     assert(JSON.stringify(after)===JSON.stringify(before),"Storage inventory changed during capture; no complete backup published");
-    const finished=new Date().toISOString();
-    await writeFile(join(payload,"capture.json"),JSON.stringify({version:1,group,ref,started,finished,buckets:before.buckets,objects,consistency:"database data dump snapshot; storage metadata compared before and after; cross-service atomicity not claimed",restorePolicy:"isolated restore only; managed schema reference is not an executable migration",externalRecoveryRequirements:["Edge Function deployed code and configuration","Auth settings and credentials","Vault encryption root if used","Browser-only unsynced projects"]}),{mode:0o600,flag:"wx"});
-    for(const name of ["roles.sql","schema.sql","data.sql","managed-schema-reference.sql"])assert((await stat(join(payload,name))).size>0,"Expected export missing or empty");
+    const fingerprintsAfter=tableFingerprints(connection);
+    assert(skipped.every(t=>fingerprintsAfter.tables[t]===fingerprintsBefore.tables[t]),"A skipped unchanged table changed during capture; no backup published");
+    const excludedTableData=skipped.map(table=>({table,md5:fingerprintsBefore.tables[table],baseManifestSha256:baseline.manifestSha256,baseRegistryId:baseline.registryId}));
+    const skippedTableBytes=skipped.reduce((t,table)=>t+fingerprintsBefore.bytes[table],0);
+    const requiredDatabaseFiles=["roles.sql","schema.sql","data.sql","auth-data.sql","managed-schema-reference.sql"];
+    for(const name of requiredDatabaseFiles)assert((await stat(join(payload,name))).size>0,"Expected export missing or empty");
+    const databaseFiles=[];
+    for(const name of (await readdir(payload)).filter(name=>name.endsWith(".sql")).sort()){
+     const info=await stat(join(payload,name));
+     databaseFiles.push({path:name,bytes:info.size,sha256:await hashFile(join(payload,name))});
+    }
+    const sourceStorageBytes=before.objects.reduce((sum,o)=>sum+Number(o.size),0);
+    assert(Number.isSafeInteger(sourceStorageBytes),"Source Storage size exceeds safe measurement range");
+    const databaseExportBytes=databaseFiles.reduce((total,file)=>total+file.bytes,0);
+    const storageDownloadBytes=objects.reduce((sum,o)=>sum+Number(o.size),0);
+    const storageCapture=kind==="full"?"object bytes":changed?"objects new or changed since base full set "+baseline.manifestSha256+"; restore the rest from that set":"inventory only; restore Storage files from the latest verified full set";
+    const payloadCompletedAt=new Date().toISOString();
+    await writeFile(join(payload,"capture.json"),JSON.stringify({version:1,captureKind:kind,group,ref,started,payloadCompletedAt,databaseFiles,databaseExportBytes,excludedTableData,tableFingerprints:fingerprintsBefore.tables,fingerprintVersion:FINGERPRINT_VERSION,baseManifestSha256:baseline?.manifestSha256,adminFiles,buckets:before.buckets,objects,storageInventory:kind==="full"?undefined:before.objects,storageCapture,consistency:"database data and auth dumps; storage metadata compared before and after; config and deployed function source pulled from the pinned project; cross-service atomicity not claimed",restorePolicy:"isolated restore only; managed schema reference is not an executable migration",externalRecoveryRequirements:["masked Auth provider and Edge Function secret values from their authorized source","Vault encryption root if used","browser-only unsynced projects"]}),{mode:0o600,flag:"wx"});
     command("tar",["-czf",archive,"-C",payload,"."]);
+    const archiveBytes=(await stat(archive)).size;
+    const availableBytes=vaultRemaining(vaultConnection);
+    const conservativeCipherBytes=archiveBytes+Math.ceil(archiveBytes/(32*1024*1024))*16+1024*1024;
+    assert(conservativeCipherBytes<=availableBytes,"Compressed recovery set exceeds remaining vault capacity; do not delete prior verified sets");
     const encrypted=await encryptArchive({source:group,archive,output,recipientPublicKey:key});
-    const receipt=await uploadVerifiedSet({directory:encrypted.dir,serviceKey:vaultKey,expectedManifestSha256:encrypted.manifestSha256,maxAdditionalBytes:vaultRemaining(vaultUrl)});
-    const registryId=record(vaultUrl,receipt,started,finished,objects.length);
-    const result={group,registryId,manifestSha256:receipt.manifestSha256,ciphertextBytes:receipt.ciphertextBytes,storageObjects:objects.length,verification:"checksum_verified"};
+    const receipt=await uploadVerifiedSet({directory:encrypted.dir,serviceKey:vaultKey,expectedManifestSha256:encrypted.manifestSha256,maxAdditionalBytes:availableBytes});
+    const manifestBytes=(await stat(join(encrypted.dir,"manifest.bin"))).size;
+    const finished=new Date().toISOString();
+    const registryId=record(vaultConnection,receipt,started,finished,objects.length,kind,kindColumn,registryOptions);
+    const vaultUsed=vaultUsedBytes(vaultConnection);
+        const result={group,captureKind:kind,registryId,started,finished,durationMs:Date.parse(finished)-Date.parse(started),archiveBytes,ciphertextBytes:receipt.ciphertextBytes,vaultBytes:receipt.ciphertextBytes+manifestBytes,sourceStorageBytes,sourceStorageObjects:before.objects.length,        storageObjects:objects.length,storageDownloadBytes,databaseExportBytes,excludedStaticTables:skipped.length,skippedTableBytes,baseAgeMs:baseline&&kind==="database"?Date.parse(finished)-Date.parse(baseline.finished):undefined,vaultUsedBytes:vaultUsed,vaultLimitBytes:MAX_VAULT_BYTES,manifestSha256:receipt.manifestSha256,verification:"checksum_verified"};
+    if(kind==="full"){
+     const stable=Object.fromEntries(Object.entries(fingerprintsBefore.tables).filter(([table,md5])=>fingerprintsAfter.tables[table]===md5));
+             const signatures=Object.fromEntries(before.objects.map(o=>[o.bucket+"/"+o.name,objectSignature(o)]));
+             await writeFile(join(work,"capture-baseline-"+group+".json"),JSON.stringify({manifestSha256:receipt.manifestSha256,registryId,finished,recipientKeySha256:fingerprint,fingerprintVersion:FINGERPRINT_VERSION,tables:stable,objects:signatures}),{mode:0o600});
+    }
     results.push(result);console.log(JSON.stringify(result));
    }finally{await rm(temp,{recursive:true,force:true});}
   }
@@ -143,5 +286,5 @@ export async function run(scope){
  return results;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try{await run(process.argv[2]);}catch(e){console.error(e instanceof Error?e.message:"Backup failed");process.exitCode=1;}
+ try{await run(process.argv[2],process.argv[3]);}catch(e){console.error(e instanceof Error?e.message:"Backup failed");process.exitCode=1;}
 }

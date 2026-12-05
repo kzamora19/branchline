@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {generateKeyPairSync,randomBytes} from "node:crypto";
-import {mkdtemp,writeFile,readFile,rm,stat} from "node:fs/promises";
+import {mkdtemp,mkdir,writeFile,readFile,rm,stat} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {encryptArchive,decryptArchive,validateManifest} from "../scripts/backup-vault-crypto.mjs";
@@ -68,21 +68,230 @@ test("failed remote readback never publishes a verified manifest",async()=>{
 });
 
 test("capture runner rejects wrong project, unsafe endpoint, unsafe port and arbitrary parameters",async()=>{
- const {checkedDbUrl,validateScope,SOURCES}=await import("../scripts/backup-vault-run.mjs");
+ const {checkedDbConnection,validateScope,SOURCES}=await import("../scripts/backup-vault-run.mjs");
  const ref=SOURCES.sales;
- const direct="postgresql://postgres:synthetic-password@db."+ref+".supabase.co:5432/postgres";
- assert.match(checkedDbUrl(direct,ref),/sslmode=require$/);
+ const direct="postgresql://postgres:synthetic%40password%3Avalue@db."+ref+".supabase.co:5432/postgres";
+ const directConnection=checkedDbConnection(direct,ref);
+ assert.match(directConnection.url,/sslmode=require$/);
+ assert.equal(new URL(directConnection.url).password,"");
+ assert.equal(directConnection.password,"synthetic@password:value");
  const pooled="postgresql://postgres."+ref+":synthetic-password@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=verify-full";
- assert.equal(checkedDbUrl(pooled,ref),pooled);
- for(const wrong of [direct.replace(ref,SOURCES.ptg),direct.replace("5432","6543"),direct+"?sslmode=disable",direct+"?host=wrong.invalid",direct.replace("supabase.co","supabase.co.invalid"),direct.replace("/postgres","/other")])assert.throws(()=>checkedDbUrl(wrong,ref));
+ const pooledConnection=checkedDbConnection(pooled,ref);
+ assert.equal(pooledConnection.url,pooled.replace(":synthetic-password@", "@"));
+ assert.equal(pooledConnection.password,"synthetic-password");
+ assert.equal(new URL(pooledConnection.url).password,"");
+ for(const wrong of [direct.replace(ref,SOURCES.ptg),direct.replace("5432","6543"),direct+"?sslmode=disable",direct+"?host=wrong.invalid",direct.replace("supabase.co","supabase.co.invalid"),direct.replace("/postgres","/other")])assert.throws(()=>checkedDbConnection(wrong,ref));
  assert.deepEqual(validateScope("all"),["sales","ptg","megaframe","flyer"]);
  assert.deepEqual(validateScope("ptg"),["ptg"]);assert.throws(()=>validateScope("unknown"));
+});
+test("config and functions commands receive only the scoped token for their source",async()=>{
+ const {sourceCredentials,SOURCES,childEnvironment,captureProjectAdmin}=await import("../scripts/backup-vault-run.mjs");
+ const groups=["sales","ptg","megaframe","flyer"],env={PATH:"safe",PGPASSWORD:"db-secret",SUPABASE_ACCESS_TOKEN:"synthetic-legacy-account-token",branchline_source_sales_extra:"private"};
+ const tokens=groups.map(group=>"synthetic-read-token-"+group);
+ for(const [index,group] of groups.entries()){
+  const prefix="BRANCHLINE_SOURCE_"+group.toUpperCase()+"_";
+  env[prefix+"DB_URL"]="postgresql://postgres:synthetic-password@db."+SOURCES[group]+".supabase.co:5432/postgres";
+  env[prefix+"STORAGE_KEY"]=mockKey;
+  env[prefix+"ACCESS_TOKEN"]=tokens[index];
+ }
+ assert.deepEqual(childEnvironment(env),{PATH:"safe"});
+ assert.throws(()=>sourceCredentials("flyer",{...env,BRANCHLINE_SOURCE_FLYER_ACCESS_TOKEN:undefined}),/Missing Supabase read token for flyer/);
+ const root=await mkdtemp(join(tmpdir(),"vault-admin-fixture-"));
+ try{
+  for(const [index,group] of groups.entries()){
+   const workspace=join(root,group),calls=[];
+   const execute=async(program,args,options)=>{
+    assert.equal(program,"supabase");
+    assert.ok(args.includes("--remote="+SOURCES[group]));
+    assert.ok(tokens.every(token=>!args.join(" ").includes(token)));
+    assert.deepEqual(options.extraEnv,{SUPABASE_ACCESS_TOKEN:tokens[index]});
+    calls.push(args[0]+":"+args[1]);
+    if(args[0]==="functions"&&args[1]==="list")return "[]";
+    if(args[0]==="config"&&args[1]==="pull")await writeFile(join(workspace,"supabase","config.toml"),"project_id = \""+SOURCES[group]+"\"\n[auth]\nenabled = true\n");
+    if(args[0]==="functions"&&args[1]==="download"){
+     const sample=join(workspace,"supabase","functions","sample");
+     await mkdir(sample);await writeFile(join(sample,"index.ts"),"Deno.serve(() => new Response('synthetic'));\n");
+    }
+    return "";
+   };
+   const {ref,accessToken}=sourceCredentials(group,env);
+   const files=await captureProjectAdmin({ref,workspace,accessToken,execute});
+   assert.deepEqual(calls,["config:pull","functions:list","functions:download"]);
+   assert.ok(files.some(x=>x.path==="supabase/functions/sample/index.ts"&&/^[a-f0-9]{64}$/.test(x.sha256)));
+   assert.ok(files.some(x=>x.path==="supabase/functions/deployed-functions.json"));
+  }
+ }finally{await rm(root,{recursive:true,force:true});}
 });
 test("capture runner stays disabled without explicit approved private runner flag",async()=>{
  const {run}=await import("../scripts/backup-vault-run.mjs");
  const old=process.env.BRANCHLINE_BACKUP_ENABLE;
  try{delete process.env.BRANCHLINE_BACKUP_ENABLE;await assert.rejects(()=>run("all"),/Backup disabled/);}
  finally{if(old===undefined)delete process.env.BRANCHLINE_BACKUP_ENABLE;else process.env.BRANCHLINE_BACKUP_ENABLE=old;}
+});
+test("database-only capture is labelled and refused by a registry that cannot distinguish it",async()=>{
+ const {registrySql,validateCaptureKind,run}=await import("../scripts/backup-vault-run.mjs");
+ const receipt={source:"sales",manifestObject:"sales/x/manifest.bin",manifestSha256:"a".repeat(64),ciphertextBytes:10,chunkCount:1};
+ assert.throws(()=>registrySql(receipt,"s","f",0,"database",false),/cannot distinguish database-only/);
+ assert.match(registrySql(receipt,"s","f",0,"database",true),/,capture_kind\) values\(.*,'database'\) returning id$/);
+ assert.doesNotMatch(registrySql(receipt,"s","f",3,"full",false),/capture_kind/);
+ const keyed=registrySql(receipt,"s","2026-12-05T17:00:00Z",3,"full",true,{recipientKeySha256:"b".repeat(64),protectDays:30});
+ assert.match(keyed,/,recipient_key_sha256,protected_until\) values\(.*,'b{64}','2026-12-05T17:00:00Z'::timestamptz\+interval '30 days'\) returning id$/);
+ assert.throws(()=>registrySql(receipt,"s","f",3,"full",true,{recipientKeySha256:"x'; drop"}),/recipient key/);
+ assert.throws(()=>registrySql(receipt,"s","f",3,"full",true,{recipientKeySha256:"b".repeat(64),protectDays:365}),/protection period/);
+ assert.equal(validateCaptureKind(),"full");
+ for(const kind of ["incremental","FULL",""])assert.throws(()=>validateCaptureKind(kind),/full or database/);
+ await assert.rejects(()=>run("sales","partial"),/full or database/);
+});
+test("Management Center report is metadata only, classified and disabled by default",async()=>{
+ const {buildCenterReport,failureCode,claimRequest,parseCenterReport}=await import("../scripts/backup-vault-center.mjs");
+ const runId="3f1c2a8e-4b5d-4e6f-8a9b-0c1d2e3f4a5b";
+ const result={group:"sales",captureKind:"database",registryId:"x",started:"2026-12-02T17:00:00Z",finished:"2026-12-02T17:03:00Z",durationMs:180400,archiveBytes:9,ciphertextBytes:100,vaultBytes:120,manifestSha256:"a".repeat(64),verification:"checksum_verified"};
+ const report=buildCenterReport({runId,kind:"daily_database",trigger:"scheduled",startedAt:"2026-12-02T17:00:00Z",finishedAt:"2026-12-02T17:05:00Z",outcome:"succeeded",groups:["sales","sales"],results:[result],vaultUsedBytes:500,vaultLimitBytes:700000000,retention:{daily_days:7,protected_latest:2},schedule:[{kind:"daily_database",next_run_at:"2026-12-03T17:00:00Z"}]});
+ assert.deepEqual(parseCenterReport(String.fromCharCode(0xfeff)+JSON.stringify(report)),report);
+ assert.deepEqual(report.run,{id:runId,kind:"daily_database",trigger:"scheduled",started_at:"2026-12-02T17:00:00.000Z",outcome:"succeeded",sources:["sales"],attempt:1,finished_at:"2026-12-02T17:05:00.000Z",duration_seconds:300,ciphertext_bytes:120});
+ assert.deepEqual(report.sources,[{source_group:"sales",last_verified_capture_at:"2026-12-02T17:03:00.000Z",last_ciphertext_bytes:120,last_duration_seconds:180}]);
+ const fullReport=buildCenterReport({runId,kind:"weekly_full",trigger:"scheduled",startedAt:"2026-12-02T17:00:00Z",finishedAt:"2026-12-02T17:05:00Z",outcome:"succeeded",groups:["sales"],results:[{...result,captureKind:"full"}]});
+ assert.equal(fullReport.sources[0].last_full_capture_at,"2026-12-02T17:03:00.000Z");
+ assert.ok(!JSON.stringify(report).includes("aaaa")&&!JSON.stringify(report).includes("registryId"));
+ const failed=buildCenterReport({runId,kind:"manual",trigger:"backup_now",startedAt:"2026-12-02T17:00:00Z",outcome:"failed",groups:["ptg"],failure:"Storage inventory changed during capture; postgres://user:pw@host",requestId:runId,attempt:3});
+ assert.equal(failed.run.failure_code,"STORAGE_CHANGED_DURING_CAPTURE");
+ assert.equal(failed.request_id,runId);
+ assert.ok(!JSON.stringify(failed).includes("postgres://"));
+ assert.equal(failureCode("Vault capacity guard reached"),"VAULT_CAPACITY_GUARD");
+ assert.equal(failureCode("something new"),"CAPTURE_FAILED");
+ assert.throws(()=>buildCenterReport({runId:"bad",kind:"manual",trigger:"operator",startedAt:0,outcome:"running",groups:["sales"]}),/run id/);
+ assert.throws(()=>buildCenterReport({runId,kind:"manual",trigger:"operator",startedAt:0,outcome:"running",groups:["staging"]}),/source groups/);
+ assert.throws(()=>buildCenterReport({runId,kind:"manual",trigger:"operator",startedAt:0,outcome:"running",groups:["sales"],retention:{forever:1}}),/retention/);
+ const old=process.env.BRANCHLINE_CENTER_ENABLE;
+ try{delete process.env.BRANCHLINE_CENTER_ENABLE;assert.throws(()=>claimRequest(),/reporting is disabled/);}
+ finally{if(old!==undefined)process.env.BRANCHLINE_CENTER_ENABLE=old;}
+});
+test("schedule planner uses measured sizes, protects verified copies and refuses plans beyond the free plan",async()=>{
+ const {planSchedule,nextManilaRun,parseMeasurements}=await import("../scripts/backup-vault-schedule-plan.mjs");
+ const MiB=1048576,groups=["sales","ptg","megaframe","flyer"];
+ const rows=(kind,vault,storage,ms=60000,exportBytes=vault*2)=>groups.map(group=>({group,captureKind:kind,verification:"checksum_verified",finished:"2026-12-03T17:00:00Z",vaultBytes:vault,archiveBytes:vault,durationMs:ms,sourceStorageBytes:storage,databaseExportBytes:exportBytes,...(kind==="database"?{baseAgeMs:86400000}:{})}));
+ const now=new Date("2026-12-03T10:00:00Z");
+ const small=planSchedule([...rows("full",5*MiB,4*MiB),...rows("database",MiB,4*MiB)],{now});
+ assert.equal(small.ok,true);
+ assert.deepEqual(small.retention,{daily_days:7,weekly_weeks:4,monthly_months:3,protected_latest:2});
+ assert.equal(small.schedule[0].next_run_at,"2026-12-03T17:00:00.000Z");
+ assert.equal(small.schedule[1].next_run_at,"2026-12-05T17:00:00.000Z");
+ const medium=planSchedule([...rows("full",20*MiB,10*MiB),...rows("database",2*MiB,10*MiB)],{now});
+ assert.equal(medium.ok,true);
+ assert.ok(medium.retention.monthly_months<3&&medium.retention.protected_latest===2&&medium.projectedVaultBytes<=medium.capacityBudgetBytes);
+ const tooBig=planSchedule([...rows("full",80*MiB,60*MiB),...rows("database",5*MiB,60*MiB)],{now});
+ assert.equal(tooBig.ok,false);
+ assert.ok(tooBig.reasons.some(r=>/egress/.test(r)));
+ // Uncompressed exports leave production even when the archive compresses well.
+ const bulkyExports=planSchedule([...rows("full",5*MiB,4*MiB),...rows("database",MiB,0,60000,40*MiB)],{now});
+ assert.equal(bulkyExports.ok,false);
+ assert.ok(bulkyExports.reasons.some(r=>/production egress/.test(r))&&!bulkyExports.reasons.some(r=>/vault egress/.test(r)));
+ const legacy=rows("database",MiB,MiB).map(({databaseExportBytes,...r})=>r);
+ assert.throws(()=>planSchedule([...rows("full",MiB,MiB),...legacy]),/Missing measurement databaseExportBytes/);
+ assert.throws(()=>planSchedule(rows("full",MiB,MiB)),/verified database capture is required/);
+ assert.throws(()=>planSchedule([...rows("full",MiB,MiB).slice(1),...rows("database",MiB,MiB)]),/verified full capture/);
+ const bom=String.fromCharCode(0xfeff);
+ const windowsMeasurements=[...rows("full",5*MiB,4*MiB),...rows("database",MiB,4*MiB)].map(row=>bom+JSON.stringify(row)).join("\r\n");
+ assert.equal(parseMeasurements(windowsMeasurements).length,8);
+ assert.equal(planSchedule(parseMeasurements(windowsMeasurements),{now}).ok,true);
+ assert.equal(nextManilaRun(new Date("2026-12-03T17:00:00Z"),1).toISOString(),"2026-12-04T17:00:00.000Z");
+ const saturdayEvening=planSchedule([...rows("full",5*MiB,4*MiB),...rows("database",MiB,4*MiB)],{now:new Date("2026-12-05T10:30:00Z")});
+ assert.deepEqual(saturdayEvening.schedule.map(s=>s.next_run_at),["2026-12-06T17:00:00.000Z","2026-12-05T17:00:00.000Z","2027-01-01T02:00:00.000Z"]);
+ // A daily set minutes after its full set is not a day of change: skipped
+ // tables count as exported and an over-budget projection is only provisional.
+ const fresh=rows("database",MiB,0,60000,2*MiB).map(r=>({...r,baseAgeMs:600000,skippedTableBytes:38*MiB,finished:"2026-12-04T17:00:00Z"}));
+ const provisional=planSchedule([...rows("full",5*MiB,4*MiB),...fresh],{now});
+ assert.equal(provisional.ok,true);assert.equal(provisional.provisional,true);
+ assert.equal(provisional.measured.dailyDatabaseExportBytes,4*40*MiB);
+ assert.ok(provisional.warnings.some(w=>/egress guard/.test(w))&&!provisional.reasons.length);
+ // An older representative daily set wins over a newer fresh one.
+ const measuredDay=planSchedule([...rows("full",5*MiB,4*MiB),...rows("database",MiB,0,60000,40*MiB),...fresh],{now});
+ assert.equal(measuredDay.provisional,false);assert.equal(measuredDay.ok,false);
+ assert.equal(planSchedule([...rows("full",5*MiB,4*MiB),...rows("database",MiB,4*MiB),...fresh],{now}).provisional,false);
+});
+
+test("egress guard caps trailing 30-day production egress including the next run",async()=>{
+ const {egressGuard}=await import("../scripts/backup-vault-schedule-plan.mjs");
+ const MiB=1048576,now=new Date("2026-12-31T00:00:00Z");
+ const m=(group,captureKind,day,databaseExportBytes,extra={})=>({group,captureKind,verification:"checksum_verified",finished:"2026-12-"+String(day).padStart(2,"0")+"T17:00:00Z",archiveBytes:MiB,sourceStorageBytes:10*MiB,storageDownloadBytes:captureKind==="full"?10*MiB:0,databaseExportBytes,...extra});
+ const light=[m("sales","full",20,100*MiB),m("sales","database",21,20*MiB,{skippedTableBytes:5*MiB})];
+ const ok=egressGuard(light,{now,captureKind:"database",groups:["sales"]});
+ assert.equal(ok.allowed,true);
+ assert.equal(ok.usedBytes,130*MiB);
+ assert.equal(ok.nextBytes,100*MiB+MiB,"a database set is bounded by the latest complete export");
+ const grown=egressGuard([...light,m("sales","database",22,90*MiB,{skippedTableBytes:30*MiB})],{now,captureKind:"database",groups:["sales"]});
+ assert.equal(grown.nextBytes,120*MiB+MiB);
+ const heavy=Array.from({length:25},(_,i)=>m("sales","full",i+5,120*MiB));
+ const refused=egressGuard(heavy,{now,captureKind:"full",groups:["sales"]});
+ assert.equal(refused.allowed,false);assert.ok(refused.usedBytes+refused.nextBytes>refused.budgetBytes);
+ // Measurements older than 30 days and failed runs do not count.
+ const old=heavy.map(r=>({...r,finished:r.finished.replace("2026-12","2026-10")}));
+ assert.equal(egressGuard([...old,{...light[0],verification:"failed"}],{now,captureKind:"full",groups:["sales"]}).usedBytes,0);
+ // Legacy rows without an export size use the project's latest known export.
+ const legacy=m("sales","database",29,undefined);delete legacy.databaseExportBytes;
+ assert.equal(egressGuard([...light,legacy],{now,captureKind:"database",groups:["sales"]}).usedBytes,130*MiB+20*MiB);
+ assert.throws(()=>egressGuard(light,{now,captureKind:"full",groups:["other"]}),/Invalid backup groups/);
+});
+
+test("retention keeps protected, windowed, restore-verified and base sets; drops retired-key sets only after a current-key restore",async()=>{
+ const {selectRetention}=await import("../scripts/backup-vault-retention.mjs");
+ const key="c".repeat(64),old="d".repeat(64),policy={daily_days:7,weekly_weeks:2,monthly_months:0,protected_latest:2};
+ const now=new Date("2026-12-31T00:00:00Z");
+ let n=0;const set=(group,kind,day,extra={})=>({id:"00000000-0000-4000-8000-"+String(++n).padStart(12,"0"),source_group:group,capture_kind:kind,capture_finished_at:"2026-12-"+String(day).padStart(2,"0")+"T17:30:00Z",verification:"checksum_verified",recipient_key_sha256:key,...extra});
+ const sets=[];
+ for(const g of ["sales","ptg","megaframe","flyer"]){
+  sets.push(set(g,"full",3,{recipient_key_sha256:old}),set(g,"database",3,{recipient_key_sha256:old}));
+  sets.push(set(g,"full",5,{verification:"restore_verified"}));
+  for(const day of [6,13,20,27])sets.push(set(g,"full",day));
+  for(const day of [10,21,22,28,29,30])sets.push(set(g,"database",day));
+ }
+ sets.push(set("sales","full",8,{protected_until:"2027-01-05T00:00:00Z"}),set("sales","full",9,{recipient_key_sha256:null}));
+ const {keep,prune}=selectRetention(sets,policy,{now,currentKey:key});
+ const kept=new Set(keep.map(k=>k.id)),find=(g,kind,day)=>sets.find(s=>s.source_group===g&&s.capture_kind===kind&&s.capture_finished_at.startsWith("2026-12-"+String(day).padStart(2,"0")));
+ for(const g of ["sales","ptg","megaframe","flyer"]){
+  for(const day of [27,20])assert.ok(kept.has(find(g,"full",day).id),g+" latest/weekly full "+day);
+  assert.ok(kept.has(find(g,"full",5).id),g+" restore-verified full");
+  for(const day of [28,29,30])assert.ok(kept.has(find(g,"database",day).id),g+" daily "+day);
+  for(const day of [6,13])assert.ok(!kept.has(find(g,"full",day).id),g+" expired full "+day);
+  assert.ok(!kept.has(find(g,"database",10).id));
+  assert.ok(prune.some(p=>p.id===find(g,"full",3).id&&p.reason==="retired_recovery_key"));
+ }
+ assert.ok(kept.has(find("sales","full",8).id)&&kept.has(find("sales","full",9).id),"pre-release protection and unknown key are kept");
+ assert.ok(prune.every(p=>!kept.has(p.id)));
+ // Daily sets of 21-22 Dec rely on the 20 Dec full, which is kept with them.
+ const narrow=selectRetention(sets,{...policy,daily_days:10,weekly_weeks:1},{now,currentKey:key});
+ assert.ok(narrow.keep.find(k=>k.id===find("ptg","full",20).id).reasons.includes("base of retained database set"));
+ // Without a current-key restore, retired-key sets stay.
+ const unproven=sets.map(s=>s.verification==="restore_verified"?{...s,verification:"checksum_verified"}:s);
+ assert.ok(!selectRetention(unproven,policy,{now,currentKey:key}).prune.some(p=>p.reason==="retired_recovery_key"));
+ // A project without any usable full set is never pruned.
+ const onlyOld=sets.filter(s=>s.source_group==="flyer"&&s.recipient_key_sha256===old);
+ assert.equal(selectRetention(onlyOld,policy,{now,currentKey:key}).prune.length,0);
+ assert.throws(()=>selectRetention(sets,{...policy,protected_latest:0},{now,currentKey:key}),/retention policy/);
+});
+test("daily sets skip tables proven unchanged and download only changed Storage objects",async()=>{
+ const {unchangedTablesToSkip,changedStorageObjects,objectSignature,FINGERPRINT_VERSION}=await import("../scripts/backup-vault-run.mjs");
+ const base={manifestSha256:"e".repeat(64),fingerprintVersion:FINGERPRINT_VERSION,tables:{"public.a":"1".repeat(32),"public.b":"2".repeat(32),"storage.buckets_vectors":"5".repeat(32)}};
+ assert.deepEqual(unchangedTablesToSkip(base,{"public.a":"1".repeat(32),"public.b":"3".repeat(32),"public.new":"4".repeat(32),"storage.buckets_vectors":"5".repeat(32)}),["public.a"]);
+ assert.deepEqual(unchangedTablesToSkip(null,{"public.a":"1".repeat(32)}),[]);
+ assert.deepEqual(unchangedTablesToSkip({...base,manifestSha256:"bad"},{"public.a":"1".repeat(32)}),[]);
+ // Baselines from the earlier fingerprint algorithm are never trusted.
+ assert.deepEqual(unchangedTablesToSkip({...base,fingerprintVersion:undefined},{"public.a":"1".repeat(32)}),[]);
+ const same={id:"1",bucket:"b",name:"x.png",size:"5",version:"v1",updated_at:"t1"},edited={id:"2",bucket:"b",name:"y.png",size:"6",version:"v2",updated_at:"t2"},added={id:"3",bucket:"b",name:"z.png",size:"7",version:"v1",updated_at:"t3"};
+ const withObjects={...base,objects:{"b/x.png":objectSignature(same),"b/y.png":objectSignature({...edited,version:"v1"})}};
+ assert.deepEqual(changedStorageObjects(withObjects,[same,edited,added]).map(o=>o.name),["y.png","z.png"]);
+ assert.equal(changedStorageObjects(base,[same]),null);
+});
+test("retention deletion removes the manifest first and only objects of the pinned set",async()=>{
+ const {deleteRecoverySet}=await import("../scripts/backup-vault-transport.mjs");
+ const calls=[];const request=async(url,init)=>{calls.push({url,method:init.method,body:JSON.parse(init.body)});return new Response("[]",{status:200});};
+ const serviceKey="sb_secret_"+"x".repeat(40),id="20261204T082100Z-96771f56d71f3562";
+ const out=await deleteRecoverySet({source:"sales",id,names:["000001.bin","manifest.bin","000000.bin"],serviceKey,request});
+ assert.equal(out.deletedObjects,3);
+ assert.deepEqual(calls.map(c=>c.body.prefixes),[["sales/"+id+"/manifest.bin"],["sales/"+id+"/000000.bin","sales/"+id+"/000001.bin"]]);
+ assert.ok(calls.every(c=>c.method==="DELETE"&&c.url.endsWith("/storage/v1/object/branchline-recovery")));
+ for(const names of [["manifest.bin","../other/manifest.bin"],["000000.bin"],["manifest.bin","x.bin"]])await assert.rejects(()=>deleteRecoverySet({source:"sales",id,names,serviceKey,request}),/object name/);
+ await assert.rejects(()=>deleteRecoverySet({source:"sales",id:"../x",names:["manifest.bin"],serviceKey,request}),/recovery identity/);
 });
 
 test("verified recovery download round-trips ciphertext; rejects tampered remote chunk and cleans partial files",async()=>{

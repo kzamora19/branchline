@@ -11,5 +11,6 @@ end $$;
 \ir official-sale-write-receipts.sql
 \ir official-inventory-write-receipts.sql
 \ir official-import-recovery-plans.sql
+\ir official-legacy-write-pause.sql
 \ir official-recovery-verify.sql
 commit;

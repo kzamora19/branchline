@@ -1,0 +1,96 @@
+-- Disposable test for the Backup Management Center. Synthetic metadata only.
+\set ON_ERROR_STOP on
+do $$begin
+ if current_database() <> 'central_test' then raise exception 'Disposable fixture required';end if;
+end $$;
+begin;
+do $$begin
+ if has_table_privilege('authenticated','branchline_private.backup_center_runs','select')
+ or has_table_privilege('authenticated','branchline_private.backup_center_requests','insert')
+ or has_function_privilege('authenticated','branchline_private.backup_runner_report(jsonb)','execute')
+ or has_function_privilege('authenticated','branchline_private.backup_runner_claim()','execute')
+ or has_function_privilege('anon','public.branchline_backup_center()','execute')
+ or has_function_privilege('anon','public.branchline_request_backup_now(text,text)','execute') then
+  raise exception 'Backup center exposed beyond authorized RPCs';end if;
+end $$;
+-- Non-administrator and non-operator administrator are refused server-side.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000022',false);
+set local role authenticated;
+do $qa$declare denied int := 0;begin
+ begin perform public.branchline_backup_center(); exception when insufficient_privilege then denied := denied + 1; end;
+ begin perform public.branchline_request_backup_now('manual','Synthetic request'); exception when insufficient_privilege then denied := denied + 1; end;
+ if denied <> 2 then raise exception 'Non-administrator reached backup center';end if;
+end $qa$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000024',false);
+set local role authenticated;
+do $qa$declare denied boolean := false;begin
+ begin perform public.branchline_backup_center(); exception when insufficient_privilege then denied := true; end;
+ if not denied then raise exception 'Administrator without operator grant reached backup center';end if;
+end $qa$;
+reset role;
+insert into branchline_private.backup_center_operators(user_id) values ('00000000-0000-0000-0000-000000000024');
+
+set local role authenticated;
+do $qa$declare v jsonb; r jsonb; bad boolean := false;begin
+ v := public.branchline_backup_center();
+ if jsonb_array_length(v->'sources') <> 4 or exists(select 1 from jsonb_array_elements(v->'sources') s where s->>'status' <> 'NO_BACKUP')
+  or jsonb_array_length(v->'runs') <> 0 then raise exception 'Unexpected empty center: %', v;end if;
+ r := public.branchline_request_backup_now('manual','Synthetic Backup Now check');
+ if not (r->>'queued')::boolean then raise exception 'Backup Now not queued';end if;
+ r := public.branchline_request_backup_now('pre_release','Synthetic duplicate request');
+ if (r->>'queued')::boolean then raise exception 'Overlapping Backup Now accepted';end if;
+ begin perform public.branchline_request_backup_now('restore_everything','Synthetic invalid kind'); exception when sqlstate '22023' then bad := true; end;
+ if not bad then raise exception 'Invalid request kind accepted';end if;
+end $qa$;
+reset role;
+
+do $qa$declare c jsonb; bad int := 0; run_id uuid := '00000000-0000-0000-0000-0000000000b1';begin
+ c := branchline_private.backup_runner_claim();
+ if c is null or c->>'kind' <> 'manual' then raise exception 'Runner did not claim request';end if;
+ if branchline_private.backup_runner_claim() is not null then raise exception 'Request claimed twice';end if;
+ perform branchline_private.backup_runner_report(jsonb_build_object('request_id',c->>'id','run',jsonb_build_object(
+  'id',run_id,'kind','manual','trigger','backup_now','started_at',now(),'outcome','running','sources',jsonb_build_array('sales','ptg','megaframe','flyer'))));
+ begin perform branchline_private.backup_runner_report(jsonb_build_object('run',jsonb_build_object('id',gen_random_uuid(),'kind','manual','trigger','operator',
+  'started_at',now(),'outcome','succeeded','sources',jsonb_build_array('sales'),'manifest_object','backups/secret-path')));
+ exception when sqlstate '22023' then bad := bad + 1; end;
+ begin perform branchline_private.backup_runner_report(jsonb_build_object('run',jsonb_build_object('id',gen_random_uuid(),'kind','manual','trigger','operator',
+  'started_at',now(),'outcome','failed','sources',jsonb_build_array('sales'),'failure_code','password=hunter2')));
+ exception when check_violation then bad := bad + 1; end;
+ begin perform branchline_private.backup_runner_report(jsonb_build_object('run',jsonb_build_object('id',gen_random_uuid(),'kind','daily_database','trigger','scheduled',
+  'started_at',now(),'outcome','succeeded','sources',jsonb_build_array('sales')),'retention',jsonb_build_object('storage_key','x')));
+ exception when sqlstate '22023' then bad := bad + 1; end;
+ if bad <> 3 then raise exception 'Unsafe report accepted (% rejected)', bad;end if;
+ perform branchline_private.backup_runner_report(jsonb_build_object('request_id',c->>'id',
+  'run',jsonb_build_object('id',run_id,'kind','manual','trigger','backup_now','started_at',now(),'finished_at',now(),'outcome','succeeded',
+   'sources',jsonb_build_array('sales','ptg','megaframe','flyer'),'ciphertext_bytes',123456,'duration_seconds',42),
+  'sources',jsonb_build_array(jsonb_build_object('source_group','sales','last_verified_capture_at',now(),'last_full_capture_at',now(),'last_ciphertext_bytes',1000,'last_duration_seconds',10),
+   jsonb_build_object('source_group','ptg','last_verified_capture_at',now(),'last_full_capture_at',now()-interval '2 days','last_restore_verified_at',now()),
+   jsonb_build_object('source_group','megaframe','last_verified_capture_at',now(),'last_restore_verified_at',now())),
+  'capacity',jsonb_build_object('used_bytes',123456,'limit_bytes',1073741824),
+  'retention',jsonb_build_object('daily_days',7,'weekly_weeks',4,'monthly_months',3,'protected_latest',2),
+  'schedule',jsonb_build_array(jsonb_build_object('kind','daily_database','next_run_at',now()+interval '1 day'))));
+ -- A finished run cannot be rewritten by a late or replayed report.
+ perform branchline_private.backup_runner_report(jsonb_build_object('run',jsonb_build_object('id',run_id,'kind','manual','trigger','backup_now',
+  'started_at',now(),'outcome','failed','sources',jsonb_build_array('sales'),'failure_code','LATE_REPLAY')));
+ if (select outcome from branchline_private.backup_center_runs where id=run_id) <> 'succeeded' then raise exception 'Finished run rewritten';end if;
+end $qa$;
+
+set local role authenticated;
+do $qa$declare v jsonb; blocked boolean := false;begin
+ v := public.branchline_backup_center();
+ if (select s->>'status' from jsonb_array_elements(v->'sources') s where s->>'source_group'='sales') <> 'RESTORE_NOT_VERIFIED'
+  or (select s->>'status' from jsonb_array_elements(v->'sources') s where s->>'source_group'='ptg') <> 'VERIFIED_WITHIN_POLICY'
+  or (select s->>'status' from jsonb_array_elements(v->'sources') s where s->>'source_group'='flyer') <> 'NO_BACKUP'
+  -- A fresh database-only set never stands in for a complete set with Storage files.
+  or (select s->>'status' from jsonb_array_elements(v->'sources') s where s->>'source_group'='megaframe') <> 'NO_FULL_BACKUP'
+  or v->'request'->>'state' <> 'succeeded' or jsonb_array_length(v->'runs') <> 1
+  or (v->'capacity'->>'limit_bytes')::bigint <> 1073741824 or (v->'retention'->>'daily_days')::int <> 7 then
+  raise exception 'Unexpected center state: %', v;end if;
+ if v::text ~* '(manifest|sha256|digest|password|secret|storage_key|object_path|backups/)' then raise exception 'Backup center leaked restricted fields';end if;
+ begin perform public.branchline_request_backup_now('manual','Synthetic rapid repeat'); exception when sqlstate '55P03' then blocked := true; end;
+ if not blocked then raise exception 'Rapid repeated Backup Now accepted';end if;
+end $qa$;
+reset role;
+rollback;
+select 'PASS: backup center admin-operator authorization, metadata-only reporting, overlap and replay protection' as evidence;

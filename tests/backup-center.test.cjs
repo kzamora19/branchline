@@ -1,0 +1,53 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { summarizeBackupCenter } = require("../backup-center.js");
+
+const iso = date => new Date(date).toISOString();
+const verified = group => ({ source_group: group, status: "VERIFIED_WITHIN_POLICY", last_verified_capture_at: iso("2026-12-02T17:00:00Z"), last_restore_verified_at: iso("2026-11-20T00:00:00Z"), last_ciphertext_bytes: 5 * 1048576, last_duration_seconds: 125 });
+const format = date => date.toISOString();
+
+test("healthy only when every project is verified within policy and the latest run did not fail", () => {
+  const healthy = summarizeBackupCenter({ sources: ["sales", "ptg", "megaframe", "flyer"].map(verified), runs: [{ kind: "daily_database", outcome: "succeeded", started_at: iso("2026-12-02T17:00:00Z") }, { kind: "daily_database", outcome: "failed", failure_code: "VAULT_UPLOAD_FAILED", started_at: iso("2026-12-01T17:00:00Z") }] }, format);
+  assert.equal(healthy.healthSignal, "verified");
+  assert.equal(healthy.sources[0].size, "5.0 MiB");
+  assert.equal(healthy.sources[0].duration, "2 min");
+  assert.equal(healthy.failures.length, 1);
+  const latestFailed = summarizeBackupCenter({ sources: ["sales", "ptg", "megaframe", "flyer"].map(verified), runs: [{ kind: "daily_database", outcome: "failed", failure_code: "BITLOCKER_NOT_READY" }] }, format);
+  assert.equal(latestFailed.healthSignal, "partial");
+  const restoreMissing = summarizeBackupCenter({ sources: [{ ...verified("sales"), status: "RESTORE_NOT_VERIFIED" }, { source_group: "ptg", status: "NO_BACKUP" }] }, format);
+  assert.equal(restoreMissing.healthSignal, "partial");
+  assert.equal(restoreMissing.sources[1].lastCapture, "Never");
+  const databaseOnly = summarizeBackupCenter({ sources: [{ ...verified("sales"), status: "NO_FULL_BACKUP", last_full_capture_at: null }] }, format);
+  assert.equal(databaseOnly.healthSignal, "partial");
+  assert.equal(databaseOnly.sources[0].lastFullCapture, "Never");
+  assert.match(databaseOnly.sources[0].status, /no complete set/);
+  assert.equal(summarizeBackupCenter({ sources: [{ source_group: "sales", status: "NO_BACKUP" }] }, format).healthSignal, "unavailable");
+  assert.equal(summarizeBackupCenter(null, format).healthSignal, "unavailable");
+});
+
+test("unexpected fields and free-text failures never reach the interface", () => {
+  const summary = summarizeBackupCenter({
+    sources: [{ ...verified("sales"), manifest_object: "backups/sales/secret.manifest", manifest_sha256: "a".repeat(64) }],
+    runs: [{ kind: "manual", outcome: "failed", failure_code: "password=hunter2 at postgres://x" }, { kind: "manual", outcome: "failed", failure_code: "PG_DUMP_FAILED" }],
+    request: { state: "claimed", reason: "private reason" },
+  }, format);
+  const text = JSON.stringify(summary);
+  for (const secret of ["backups/sales", "aaaaaaaa", "hunter2", "postgres://", "private reason"]) assert.ok(!text.includes(secret), secret);
+  assert.deepEqual(summary.runs.map(run => run.failure), ["", "PG_DUMP_FAILED"]);
+  assert.equal(summary.activeRequest, "Backup Now is running");
+});
+
+test("capacity, retention and next run come from reported metadata", () => {
+  const summary = summarizeBackupCenter({
+    capacity: { used_bytes: 850 * 1048576, limit_bytes: 1024 * 1048576 },
+    retention: { daily_days: 7, weekly_weeks: 4, monthly_months: 3, protected_latest: 2 },
+    schedule: [{ kind: "weekly_full", next_run_at: iso("2026-12-06T17:00:00Z") }, { kind: "daily_database", next_run_at: iso("2026-12-02T17:00:00Z") }, { kind: "unknown", next_run_at: iso("2026-12-01T00:00:00Z") }],
+    request: { state: "succeeded" },
+  }, format);
+  assert.equal(summary.capacity, "850 MiB of 1.0 GiB (83%)");
+  assert.equal(summary.capacityWarning, true);
+  assert.equal(summary.retention, "7 daily, 4 weekly, 3 monthly, latest 2 verified sets protected");
+  assert.equal(summary.nextRun, "Daily database · 2026-12-02T17:00:00.000Z");
+  assert.equal(summary.activeRequest, "");
+  assert.equal(summarizeBackupCenter({}, format).capacity, "Not measured");
+});

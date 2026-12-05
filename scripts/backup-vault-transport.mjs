@@ -54,6 +54,22 @@ export async function uploadVerifiedSet({directory,serviceKey,expectedManifestSh
  return {source:m.source,id:m.id,manifestObject:prefix+"manifest.bin",manifestSha256:expectedManifestSha256,ciphertextBytes:m.ciphertextBytes,chunkCount:m.chunks.length,verification:"checksum_verified"};
 }
 
+// Retention only: remove one registered set. The manifest goes first so a
+// partly deleted set can never look complete; every name is pinned to the set.
+export async function deleteRecoverySet({source,id,names,serviceKey,request=fetch}){
+ check(["sales","ptg","megaframe","flyer"].includes(source)&&/^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{16}$/.test(id),"Invalid recovery identity");
+ check(Array.isArray(names)&&names.includes("manifest.bin")&&names.every(n=>n==="manifest.bin"||/^[0-9]{6}\.bin$/.test(n)),"Unexpected recovery object name");
+ const api=client(serviceKey,request);
+ const prefix=source+"/"+id+"/";
+ const chunks=names.filter(n=>n!=="manifest.bin").sort();
+ const batches=[["manifest.bin"]];
+ for(let i=0;i<chunks.length;i+=100)batches.push(chunks.slice(i,i+100));
+ for(const batch of batches){
+  await api("object/"+BUCKET,{method:"DELETE",headers:{"content-type":"application/json"},body:JSON.stringify({prefixes:batch.map(n=>prefix+n)})});
+ }
+ return {source,id,deletedObjects:chunks.length+1};
+}
+
 // Recover ciphertext only, using an independently retained manifest checksum.
 // The caller must use a new directory on a restricted volume.
 export async function downloadVerifiedSet({source,id,destination,serviceKey,expectedManifestSha256,request=fetch}){

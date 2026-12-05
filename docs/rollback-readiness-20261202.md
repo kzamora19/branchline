@@ -23,10 +23,11 @@ Four production Supabase projects returned ACTIVE_HEALTHY. PTG ptg-products v40,
 
 - [x] Verify production source SHAs and preserve all four source refs.
 - [ ] Freeze/verify actual hosted manifests, deployed artifacts and their release sources; resolve stale registry values.
-- [ ] Obtain secure, recoverable database backups of all four production projects, separately preserve Storage objects (including old protected editor packages), configuration and function source; record timestamps/checksums and prove restore in isolated environment. No customer data, private packages, credentials or database exports in public GitHub, workflow logs or public artifacts. On a plan without downloadable backups use authorized Supabase CLI logical export to encrypted restricted storage.
+- [x] Capture a full encrypted set for each of the four production projects; verify Vault read-back checksums and register the sets. Storage object bytes were included where present.
+- [x] Restore each set in an isolated environment using the offline recovery key; compare database/Auth data, Storage objects, configuration and functions. Keep all customer data, private packages, credentials and database exports out of public GitHub, workflow logs and public artifacts. (December 4: all four production sets passed `DATABASE_AUTH_STORAGE_MATCH` in disposable local stacks; see `docs/backup-vault-setup.md`.)
 - [ ] Capture existing private package pointer, full digest and feature switches securely; verify private package and backend version rollback.
 - [ ] Verify old clients against exact additive candidate schema, including writes performed by new clients, and reconcile pending receipts before any rollback. Prior disposable database tests are useful evidence, not this exact compatibility/production backup verification.
-- [ ] Implement and rehearse guarded rollback preparation, with per-module or full release selection, explicit expected current heads, monotonically increasing sequence, candidate-only restore commits and no production push in rehearsal. Review/test generated rollback trees. Production publish remains a separate explicit authorization.
+- [x] Implement and rehearse guarded rollback preparation, with per-module or full release selection, explicit expected current heads, monotonically increasing sequence, candidate-only restore commits and no production push in rehearsal. Review/test generated rollback trees. Production publish remains a separate explicit authorization. (December 5: rehearsed on the actual candidate release trees; see below.)
 - [ ] Authorize coordinated deployment only after all pre-release gates pass.
 
 ## Recovery procedure (not executed)
@@ -40,7 +41,11 @@ Four production Supabase projects returned ACTIVE_HEALTHY. PTG ptg-products v40,
 
 ## Current disposition
 
-HOLD. No production deployment, database modification, private upload, switch change or destructive operation performed. Backup export/restore, protected artifact verification and one-click production rollback automation are not available as verified completed actions in this session. P&L remains deferred. Do not represent this runbook or source refs as full rollback readiness.
+HOLD. No production deployment, source database modification, switch change or destructive operation has been performed. Four full and four database-only encrypted backup sets have since been exported read-only, verified and registered in the private Vault. On December 4, Sales production ciphertext passed offline preflight and local database/Auth apply after fixing overlapping managed-schema imports and recreating the disposable target. All 123 imported COPY tables and 306,653 rows, including 24 Auth users, match the captured SQL by counts and sorted-row SHA-256 in `scripts/backup-vault-restore-verify.mjs` (`DATABASE_AUTH_STORAGE_MATCH`). Both sequences and every declared policy, trigger, function, constraint, index and RLS flag are present; all 23 triggers are enabled. This capture has no Storage buckets/objects. Original SQL hashes were reverified before retry. After a recovery-key rotation the same day, all four projects were re-captured, and all four isolated restores passed `DATABASE_AUTH_STORAGE_MATCH`. Sales: 306,664 rows. PTG: 52,869 rows and 51 Storage files. MegaFrame: 33 rows and 4 editor-release files. Flyer: 76 rows and 45 files. Every Storage file was read back with a matching SHA-256; see `docs/backup-vault-setup.md`. The business-cutover comparisons in step 3 below and the configuration and function checks remain open. On December 5 the unattended schedule was registered and an actual unattended run verified all four database sets; retention pruned the retired-key sets (see `docs/backup-vault-setup.md`). The Backup Management Center passes its tests but is not deployed. The forward-rollback rehearsal on actual candidate trees passed (below). P&L remains deferred. Do not represent this runbook or source refs as full rollback readiness.
+
+## December 3 — full and database-only encrypted backup capture
+
+The private runner captured all four production sources during the coordinated quiet window, first as full sets and again as database-only sets. Each encrypted set was uploaded, read back and checksum-verified before registry insertion. A separate read-only Vault query confirmed eight verified registry records and two matching objects per set (ciphertext chunk plus manifest). Actual Storage object bytes were included in the full sets for the source inventories that contained objects. This verifies capture and transport, not decryption, restoration, application compatibility or rollback readiness. No production deployment or staging change occurred.
 
 ## Post-release data preservation — additional mandatory gate, December 2
 
@@ -78,3 +83,73 @@ Rollback means a **forward application release with the prior compatible interfa
 ### Concrete remaining owner-side access dependency
 
 Use an owner-authorized local terminal or secure Work computer with the Supabase CLI/PostgreSQL tools, database connection credentials entered only in that environment, and a private encrypted backup destination. For each of the four production projects: export roles, schema and data using the current Supabase backup guide; separately export Storage object bytes and preserve Edge Function versions/configuration and Auth settings; verify file checksums, restore into an isolated compatible environment, compare scoped transaction and project evidence. Never commit backup contents or credentials into GitHub, chat or public artifacts. No in-place production restore. No paid service needed merely to export to local storage. The backup proof and real compatibility builds must be recorded before cutover. Do not confuse the tested forward-commit preparation with an executable live one-click deployment mechanism. HOLD.
+
+## December 2 � enforced legacy write pause (candidate, not deployed)
+
+`supabase/official-legacy-write-pause.sql` (included in `official-recovery-install-candidate.sql`) adds a server-side pause for legacy direct writers. Installing it changes nothing: both scopes start unpaused. When an operator pauses a scope, `authenticated`/`anon` writes to `public.sales` and `public.sale_lines` (scope `sales`) or `public.inventory_snapshots` (scope `inventory`) are rejected with SQLSTATE 55P03 if they come from a listed legacy writer RPC or raw table DML. Writes inside the receipt-protected paths (`branchline_save_sale_once`, `branchline_import_inventory_once`, `branchline_import_plan_step`), unrelated RPCs such as returns, and owner/service_role maintenance continue. Every change is audited in `branchline_private.legacy_write_pause_audit`.
+
+Cutback procedure for a client that cannot keep the receipt-protected path:
+
+1. Before publishing the compatibility release, as the database owner: `select branchline_private.set_legacy_write_pause('sales', true, '<release id and reason>');` (and `'inventory'` if inventory imports are affected).
+2. Publish the higher-sequence compatibility release. Affected users see a paused-save error; no record is changed or deleted.
+3. Reconcile in-flight receipts and import plans. Resume with `set_legacy_write_pause(<scope>, false, '<verified compatible build id>')` only after a compatible build that keeps the receipt path is verified.
+
+Local evidence (portable PostgreSQL 17.12, disposable `central_test`, full CI SQL chain): `supabase/tests/official-legacy-write-pause.test.sql` passed, including repeated install and a `pg_dump`/`pg_restore` round trip. Mutation checks confirmed the test fails when the triggers are removed or the receipt-path exemption is broken. CI runs it in `official-transaction-recovery.yml`. This is synthetic evidence; nothing has been installed on a hosted project. HOLD.
+## December 5 — forward-rollback rehearsal on actual candidate release trees
+
+Isolated scratch clones only; no push, no ref change, no hosted service. Each scratch clone simulates the post-release state: production branch = candidate head (`official-improvements-candidate-20261202`, sequence 2026120202 in all four groups).
+
+Compatibility tree rule for 2026120203: interface source changed since the baseline reverts to the baseline. These stay on the candidate:
+- protected write and recovery paths, `supabase/`, tests, docs, CI, shared `widgets/` and the update channel;
+- coupled modules that the protected writers depend on. Sales `analytics.js` and `management-reports.mjs`: with them reverted, the candidate's signed-return and report tests failed. PTG `app/studios/megapost/editor.tsx`: with it reverted, the protected `page.tsx` failed to typecheck (`Design.photoSharpness`).
+
+Release stamps move to 2026120203: manifest, `data-sequence` and label, every `?v=` cache-buster and the service-worker cache name. Reusing an old cache-buster would let a browser serve its cached legacy `auth-app.js` without the duplicate-write guard. The central registry `updates/index.json` also moves.
+
+Reverted files per group:
+
+| Group | Reverted files |
+|---|---|
+| Sales | `index.html`, `apps/index.html`, `apps/persistent/index.html`, `apps/persistent/shell.js` |
+| PTG | `memo-import-history.tsx`, `product-search.tsx` |
+| MegaFrame | `editor.js`, `studio/index.html` |
+| MegaFlyer | `site/index.html`, `site/studio/index.html` |
+
+Coherence results (compatibility tree compared with the untouched candidate):
+
+| Group | Result |
+|---|---|
+| Sales | 59/68 Node test files pass, identical to the candidate. The other 9 need a database or browser in both trees. `r6-write-safety`, `official-import-recovery`, `unified-import` and the promotion import tests pass. |
+| PTG | `tsc --noEmit` clean. The six deploy-gate test files pass (31 tests). `next build` succeeds, and every exported page and `release.json` carries 2026120203. Lint has 51 errors against 57 on the candidate, all pre-existing. |
+| MegaFrame | 2/2 test files pass. |
+| MegaFlyer | 18/18 test files pass. |
+
+`scripts/prepare-forward-rollback.mjs` now enforces central-registry coherence: selected modules map to the new sequence and all others stay at their current sequence. A non-Sales rollback requires a separately reviewed Sales registry-only commit that changes only `updates/index.json`. Without it, hosted verification (`qa/verify-hosted-updates.mjs`) fails and the update panel reports "module release differs". The fixture test covers sales-only, flyer with registry, a missing registry commit and a registry commit that changes more than the registry.
+
+Actual-tree preparation produced `PREPARED_REVIEW_ONLY` for seven scopes. Each scope's checks covered parent = current head, unchanged protected files and `supabase/`, the registry mapping and, for Sales, the retained `branchline_save_sale_once` client. All 135 checks passed and no refs moved.
+
+| Scope | Commits prepared |
+|---|---|
+| Sales (Workspace and Sales Tracker) | Sales |
+| PTG (PTG, Data Desk, MegaPost) | Sales registry and PTG |
+| MegaFrame | Sales registry and MegaFrame |
+| MegaFlyer | Sales registry and MegaFlyer |
+| MegaFrame + MegaFlyer | Sales registry, MegaFrame and MegaFlyer |
+| Sales + PTG | Sales and PTG |
+| All four (full workspace) | Sales, PTG, MegaFrame and MegaFlyer |
+
+Applications that share a repository cannot roll back separately: Workspace with Sales Tracker, and PTG with Data Desk and MegaPost.
+
+Data and write safety (synthetic, portable PostgreSQL 17.12, full CI SQL chain): the run printed `LOCAL_CHAIN_PASS`. Its checks covered:
+- sale, promotion, inventory and import receipt replay with conflict rejection;
+- client cutback preserving candidate data;
+- the legacy write pause rejecting old writers and raw DML while receipt paths and existing records survive.
+
+The rollback publishes no database change. Live sales, returns, inventory movements, customers and saved projects stay in place because only interface files change.
+
+Not verified:
+- hosted artifact identity;
+- rendering of candidate-created projects in the baseline MegaPost editor;
+- applying the candidate SQL to a copy of the actual production data;
+- a live browser cutover.
+
+A cached baseline client that bypasses the receipt RPCs needs the legacy write pause until the compatibility build is verified live. Production publish and the write pause remain unauthorized. HOLD.

@@ -222,7 +222,7 @@
   }
 
   function setWorkspaceMode(mode) {
-    if(mode!=="connected"){setHealthSignal("auth","signed_out");document.documentElement.removeAttribute("data-bl-health-data");document.documentElement.removeAttribute("data-bl-health-inventory");}
+    if(mode!=="connected"){setHealthSignal("auth","signed_out");for(const key of ["data","inventory","backup"]){document.documentElement.removeAttribute("data-bl-health-"+key);document.documentElement.removeAttribute("data-bl-health-"+key+"-at");}}
     authScreen.hidden = true;
     connectedShell.hidden = mode !== "connected";
     demoApp.hidden = mode !== "demo";
@@ -292,6 +292,52 @@
     connectedShell.hidden = true;
     authScreen.hidden = false;
     setAuthMessage(message, true);
+  }
+
+  async function loadReportDeliveryLog(button){
+    const out=button.closest("[data-report-delivery-log]").querySelector("[data-report-delivery-result]");
+    const labels={queued:"Queued",sending:"Sending",retry:"Retry scheduled",sent:"Delivered",dry_run:"Dry run (not sent)",failed:"Failed",skipped_access:"Skipped: recipient access changed",cancelled:"Cancelled"};
+    const names=new Map((liveData?.profiles||[]).map(p=>[p.id,p.full_name||"Team member"]));
+    button.disabled=true;
+    try{
+      const rows=checkResult(await client.rpc("branchline_report_delivery_log",{p_limit:50}),"Report delivery history")||[];
+      if(!rows.length){out.textContent="No scheduled deliveries recorded yet.";return;}
+      const cell=v=>`<td>${escapeHTML(v??"")}</td>`;
+      out.innerHTML=`<div class="connected-table-wrap"><table class="connected-table"><thead><tr>${["Report","Period","Recipient","Channel","Status","Attempts","Last error","Next attempt"].map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>`
+        +rows.map(r=>`<tr>${[r.kind,r.from+" to "+r.to,names.get(r.recipientId)||"Authorized recipient",r.channel,labels[r.status]||r.status,String(r.attempts),r.lastError||"",r.nextAttemptAt?new Date(r.nextAttemptAt).toLocaleString():""].map(cell).join("")}</tr>`).join("")+"</tbody></table></div>";
+    }catch(error){out.textContent=error?.message||"Report delivery history is unavailable.";}
+    finally{button.disabled=false;}
+  }
+
+  async function runCampaignAttributionAction(button){
+    const C=window.BranchlineCampaignAttribution,root=button.closest("details"),box=root.querySelector("[data-campaign-attribution]"),out=box.querySelector("[data-campaign-attribution-result]");
+    const campaignId=root.querySelector("[data-campaign-evidence]")?.value;
+    if(!campaignId){out.textContent="Select a campaign first.";return;}
+    const table=(headers,rows)=>`<div class="connected-table-wrap"><table class="connected-table"><thead><tr>${headers.map(h=>`<th>${escapeHTML(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${escapeHTML(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    button.disabled=true;
+    try{
+      if(button.matches("[data-campaign-link-products]")){
+        const barcodes=C.parseBarcodes(box.querySelector("[data-campaign-link-barcodes]").value);
+        if(!barcodes.length)throw new Error("Enter at least one barcode.");
+        const r=checkResult(await client.rpc("branchline_campaign_link_products",{p_campaign:campaignId,p_barcodes:barcodes}),"Campaign product link");
+        out.textContent=`${r.added} product link(s) added; ${r.linkedProducts} linked in total.`;return;
+      }
+      if(button.matches("[data-campaign-link-asset]")){
+        const entry=liveData.calendar?.events?.find(row=>row.id===campaignId),ids=scopeBranchIds();
+        const branchIds=liveData.branches.filter(b=>ids.has(b.id)&&(!entry?.branch_ids?.length||entry.branch_ids.includes(b.id))).map(b=>b.id);
+        const req=C.assetLinkRequest({campaignId,app:box.querySelector("[data-campaign-asset-app]").value,assetRef:box.querySelector("[data-campaign-asset-ref]").value,
+          sha256:box.querySelector("[data-campaign-asset-sha]").value,branchIds,barcodes:box.querySelector("[data-campaign-asset-barcodes]").value});
+        const r=checkResult(await client.rpc("branchline_campaign_link_asset",req),"Campaign asset link");
+        out.textContent=r.created?"Asset linked.":"Asset link already recorded.";return;
+      }
+      const names=Object.fromEntries(liveData.branches.map(b=>[b.id,b.name]));
+      const s=C.summarize(checkResult(await client.rpc("branchline_campaign_attribution",{p_campaign:campaignId}),"Campaign attribution"),names);
+      out.innerHTML=(s.available?table(["Branch","Barcode","Invoices","Attributed promotion sales"],s.rows.map(r=>[r.branch,r.barcode,String(r.invoices),formatMoney(r.amount)]))
+        +`<p>${s.provisional?"Provisional ? ":""}${s.invoices} invoice(s), ${escapeHTML(formatMoney(s.total))} supported by reviewed promotion records.</p>`:"<p>No sales can be attributed from source records yet.</p>")
+        +`<p>${s.products} linked product(s); ${s.assets.length} linked asset(s).</p>`
+        +(s.gaps.length?table(["Review flag","Barcode","Asset","Invoices"],s.gaps.map(g=>[g.message,g.barcode,g.asset,g.invoices?String(g.invoices):""])):"<p>No attribution gaps flagged.</p>");
+    }catch(error){out.textContent=error?.message||"Campaign attribution request failed.";}
+    finally{button.disabled=false;}
   }
 
   function checkResult(result, description) {
@@ -766,6 +812,7 @@
       liveData.inventoryPending = true;
       workspaceDataPending = false;
       setHealthSignal("data",isDemoLoad?"demo":liveData.exportWarnings?.length?"partial":"verified");
+      if (!isDemoLoad && profile.role === "admin") loadBackupCenter().catch(() => {});
       renderConnected();
       try {
         const inventory = await inventoryRequest;
@@ -1149,7 +1196,7 @@
 
 
   // Award totals exclude demo records, test profiles, zero sales and prior-branch transactions.
-  function psAwardRankingRows(scope, certificateWindow = null) {
+  function psAwardRankingRows(scope, certificateWindow = null, limit = 10) {
     const ids = scope || scopeBranchIds();
     // A certificate has its own independent reporting window. Never relabel
     // a monthly dashboard ranking as annual (or the reverse).
@@ -1253,7 +1300,7 @@
         targetShare: goal, progress: goal ? (actualPriceTotals.get(id) || 0) / goal * 100 : null,
       };
     }).sort((a, b) => b.total - a.total || natural(a.name, b.name) || natural(a.id, b.id))
-      .slice(0, 10).map((row, index) => ({ ...row, rank: index + 1 }));
+      .slice(0, limit).map((row, index) => ({ ...row, rank: index + 1 }));
   }
 
   function psAwardScopeLabel(ids) {
@@ -1585,7 +1632,7 @@
         + '<button type="button" class="button button-outline" data-management-report="ytd">YTD report</button>'
         + '</div><h3>Completed-period reports</h3><p>Automatically selects the last elapsed day, Monday–Sunday week or calendar month, or the current year through yesterday. Review source completeness before sharing.</p><div class="management-report-center">'
         + [ ["daily","Yesterday"],["weekly","Previous completed week"],["monthly","Previous completed month"],["ytd","YTD through yesterday"] ].map(([kind,label])=>'<button type="button" class="button button-outline" data-management-report="' + kind + '" data-completed-report="true">' + label + '</button>').join("") + '</div>'
-        + '<p class="ps-award-note">Choose a report, then Excel or PDF. The selected day anchors daily/weekly reports; otherwise they end at the selected month’s latest available date. The weekly range may cross month boundaries. No automatic email delivery is scheduled.</p>',
+        + '<p class="ps-award-note">Choose a report, then Excel or PDF. The selected day anchors daily/weekly reports; otherwise they end at the selected month’s latest available date. The weekly range may cross month boundaries. ' + (window.BranchlineScheduledReportsEnabled === true ? 'Scheduled delivery runs only for administrator-approved recipients, channel and cadence.</p><div data-report-delivery-log><button type="button" class="button button-outline" data-report-delivery-load>View scheduled delivery history</button><div data-report-delivery-result role="status"></div></div>' : 'No automatic email delivery is scheduled.</p>'),
     );
   }
 
@@ -1653,6 +1700,32 @@
       table,
       awardButton,
     );
+  }
+
+  // Composite scorecard: unranked admin preview until an approved policy is loaded.
+  function psCompositePanel() {
+    const C = window.BranchlinePsComposite;
+    if (!C || isSalesStaff(currentProfile.role) || demoStore) return "";
+    const policy = window.BranchlinePsCompositePolicy || C.draftPolicy;
+    const periodComplete = ui.period === "month" && /^\d{4}-\d{2}$/.test(ui.month || "") && ui.month < localISODate().slice(0, 7);
+    const card = C.computeScorecard(psAwardRankingRows(scopeBranchIds(), null, Infinity), policy, { periodComplete });
+    if (!card.official && currentProfile.role !== "admin") return "";
+    const keys = card.policyErrors.length ? [] : policy.metrics.map(m => m.key);
+    const table = tableBlock(
+      "pscomposite",
+      [card.official ? "Rank" : "Preview", "Product Specialist", "Branch", ...keys.map(k => C.METRICS[k].label), "Score", "Eligibility"],
+      card.rows,
+      row => "<tr><td>" + (row.rank ? "<strong>#" + row.rank + "</strong>" : "—") + "</td><td>" + escapeHTML(row.name || "Staff member")
+        + "</td><td>" + escapeHTML(row.branch || "—") + "</td>"
+        + keys.map(k => "<td>" + (row.components ? Math.round(row.components[k]) : "—") + "</td>").join("")
+        + "<td>" + (row.eligible ? row.score.toFixed(2) : "—") + "</td><td>" + escapeHTML(row.eligible ? "Eligible" : row.reasons.join(" ")) + "</td></tr>",
+      "No Product Specialists match this selection.",
+    );
+    const note = card.official
+      ? "Official composite ranking under policy " + escapeHTML(card.policyVersion) + "."
+      : escapeHTML(card.reason) + " Preview is alphabetical and must not be used for awards.";
+    const issues = card.issues.length ? '<p role="alert">' + card.issues.length + " data verification issue(s) found.</p>" : "";
+    return panel("Composite PS score", periodLabel() + " · " + note, issues + table, "");
   }
 
 
@@ -2668,6 +2741,49 @@
       onSubmit: async () => {
         checkResult(await client.rpc("revoke_forecast_adjustment", { p_id: id }), "Unable to revoke adjustment");
         await refreshClimateContext();
+      },
+    });
+  }
+
+  async function loadBackupCenter() {
+    const result = await client.rpc("branchline_backup_center");
+    if (result.error) {
+      const restricted = result.error.code === "42501", missing = result.error.code === "PGRST202";
+      if (!missing) setHealthSignal("backup", restricted ? "restricted" : "unavailable");
+      throw new Error(restricted ? "Backup Management Center requires an authorized administrator." : missing ? "Backup Management Center is not installed on this project yet." : "Backup status could not be loaded. Try again later.");
+    }
+    const summary = window.BranchlineBackupCenter.summarizeBackupCenter(result.data);
+    setHealthSignal("backup", summary.healthSignal);
+    return summary;
+  }
+
+  async function openBackupCenter() {
+    if (currentProfile.role !== "admin" || demoStore) return;
+    let summary;
+    try { summary = await loadBackupCenter(); }
+    catch (error) { alert(error.message); return; }
+    const cells = values => values.map(value => `<td>${escapeHTML(value)}</td>`).join("");
+    const sources = summary.sources.map(row => `<tr>${cells([row.source, row.status, row.lastCapture, row.lastFullCapture, row.lastRestore, row.size, row.duration])}</tr>`).join("");
+    const runs = summary.runs.slice(0, 15).map(row => `<tr>${cells([row.kind, row.started, row.outcome, row.size, row.duration, row.failure])}</tr>`).join("")
+      || '<tr><td colspan="6">No runs reported yet.</td></tr>';
+    openModal({ title: "Backup Management Center", wide: true, submitLabel: "Back Up Now",
+      intro: "Status from the private backup runner. Backup contents, storage locations, keys and credentials are never shown here.",
+      body: `<div class="table-wrap"><table><thead><tr><th>Project</th><th>Status</th><th>Last verified backup</th><th>Last complete set (with files)</th><th>Last verified restore</th><th>Size</th><th>Duration</th></tr></thead><tbody>${sources}</tbody></table></div>
+      <p><strong>Next run:</strong> ${escapeHTML(summary.nextRun)}</p>
+      <p><strong>Vault capacity:</strong> ${escapeHTML(summary.capacity)}${summary.capacityWarning ? " — over 80% used; review retention before the next complete set." : ""}</p>
+      <p><strong>Retention:</strong> ${escapeHTML(summary.retention)}</p>
+      ${summary.failures.length ? `<p role="alert">${summary.failures.length} failed run(s) in recent history. Review the runner's Windows event log on the backup computer.</p>` : ""}
+      <h3>Recent runs</h3>
+      <div class="table-wrap"><table><thead><tr><th>Type</th><th>Started</th><th>Result</th><th>Size</th><th>Duration</th><th>Failure code</th></tr></thead><tbody>${runs}</tbody></table></div>
+      <h3>Back Up Now</h3>
+      ${summary.activeRequest ? `<p role="status">${escapeHTML(summary.activeRequest)}.</p>` : ""}
+      <p>Queues one encrypted backup of all four projects for the private runner. It runs when the backup computer next checks in, never in this browser.</p>
+      <label class="field"><span>Type</span>${selectHTML("kind", [["manual", "Backup Now"], ["pre_release", "Pre-release backup"]], "manual", "required")}</label>
+      <label class="field"><span>Reason</span><input name="reason" minlength="8" maxlength="200" required></label>`,
+      onSubmit: async form => {
+        const result = await client.rpc("branchline_request_backup_now", { p_kind: form.elements.kind.value, p_reason: form.elements.reason.value });
+        if (result.error) throw new Error(result.error.code === "55P03" ? result.error.message : result.error.code === "42501" ? "Backup Management Center requires an authorized administrator." : "Backup Now could not be queued. Try again later.");
+        alert(result.data?.message || "Backup queued.");
       },
     });
   }
@@ -4130,7 +4246,7 @@
       ${campaignComparisons.length ? `<label class="field"><span>Campaign sales evidence</span><select data-campaign-evidence>
         <option value="">Select a campaign</option>
         ${campaignComparisons.filter(row => row.id).map(row => `<option value="${esc(row.id)}">${esc(row.title)} · ${esc(row.from)} to ${esc(row.to)}</option>`).join("")}
-      </select></label><div class="management-report-center"><button class="button button-outline" type="button" data-campaign-evidence-open="before">View invoices before campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="during">View invoices during campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="after">View invoices after campaign</button></div><button class="button button-outline" type="button" data-campaign-reference-download>Download campaign reference packet</button><p data-campaign-evidence-status role="status"></p>` : ""}
+      </select></label><div class="management-report-center"><button class="button button-outline" type="button" data-campaign-evidence-open="before">View invoices before campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="during">View invoices during campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="after">View invoices after campaign</button></div><button class="button button-outline" type="button" data-campaign-reference-download>Download campaign reference packet</button><p data-campaign-evidence-status role="status"></p>${window.BranchlineCampaignAttributionEnabled===true&&window.BranchlineCampaignAttribution?`<section data-campaign-attribution><h3>Record-backed campaign attribution</h3><div class="management-report-center"><button class="button button-outline" type="button" data-campaign-attribution-load>Load attribution and gaps</button></div><label class="field"><span>Promoted product barcodes</span><textarea data-campaign-link-barcodes rows="2" maxlength="4000"></textarea></label><button class="button button-outline" type="button" data-campaign-link-products>Link products</button><fieldset><legend>Link campaign asset</legend><label class="field"><span>App</span><select data-campaign-asset-app><option value="megaframe">MegaFrame</option><option value="flyer">Flyer</option><option value="megapost">MegaPost</option></select></label><label class="field"><span>Asset reference</span><input data-campaign-asset-ref maxlength="300"></label><label class="field"><span>SHA-256 checksum</span><input data-campaign-asset-sha maxlength="64" spellcheck="false"></label><label class="field"><span>Asset barcodes</span><input data-campaign-asset-barcodes maxlength="2000"></label><button class="button button-outline" type="button" data-campaign-link-asset>Link asset to campaign branches</button></fieldset><div data-campaign-attribution-result role="status"></div></section>`:""}` : ""}
       <p class="an-note">Compares equal-length calendar periods within the authorized campaign branches. Calendar overlap alone does not prove that an invoice or artwork belongs to a campaign. Gross profit and cross-app asset attribution remain unavailable without verified links.</p></details>`;
     const stockRows=liveData.inventoryPending||liveData.inventoryError?[]:A.executiveInventory({products:A.inventorySummary({catalog:liveData.inventoryCatalog||[],stock:liveData.inventoryStock||[],serials:liveData.inventorySerials||[],facts:[],branchIds:ids,today,from:today,to:today}).products,facts,coverageFacts:reconciled,rulesByBranch,branchIds:[...ids],today});
     const actions=A.executiveReviewActions({metrics:m,coverage:currentCoverage,quality,inventory:stockRows,coaching});
@@ -4212,7 +4328,7 @@
           </div>
           <div class="connected-charts">${charts.join("")}</div>
           ${overviewPaymentPanels("pies")}
-          ${liveData.inventoryPending ? panel("Manager attention", "", '<p role="status">Loading inventory data…</p>') : managementAttentionPanel(rows, brands)}${psRankingPanel()}${psIndividualTargetPanel()}${managementReportPanel()}`;
+          ${liveData.inventoryPending ? panel("Manager attention", "", '<p role="status">Loading inventory data…</p>') : managementAttentionPanel(rows, brands)}${psRankingPanel()}${psCompositePanel()}${psIndividualTargetPanel()}${managementReportPanel()}`;
       },
     );
   }
@@ -7159,6 +7275,7 @@
           '<button class="button button-outline" type="button" data-open="district">+ District</button>',
           '<button class="button button-outline" type="button" data-open="branch">+ Branch</button>',
           `<button class="button button-outline" type="button" data-disabled-accounts>${ui.peopleDisabled ? "Active accounts" : `Disabled accounts (${liveData.profiles.filter(person => !person.active).length})`}</button>`,
+          currentProfile.role === "admin" && !demoStore ? '<button class="button button-outline" type="button" data-open="backup-center">Backups</button>' : "",
         ].join(""),
       }),
       () => {
@@ -10263,6 +10380,7 @@
     if (open === "climate-location") { openClimateLocation(); return; }
     if (open === "climate-review") { openClimateReview(); return; }
     if (open === "climate-check") { openClimateCheck(); return; }
+    if (open === "backup-center") { void openBackupCenter(); return; }
     if (open === "import-center" || open === "inventory-import") openImportCenter();
     else if (open === "inventory-transfer") openInventoryTransfer();
     else if (open === "product") openProductModal();
@@ -10384,6 +10502,13 @@
       const packet={schema:"branchline-campaign-reference-v1",campaignId:entry.id,title:entry.title,startsOn:entry.starts_on,endsOn:entry.ends_on,branches:branches.map(b=>({code:b.code||"",name:b.name})),memoLinks:(entry.memo_links||[]).filter(l=>validCalendarMemoURL(l.url)).map(l=>({label:l.label,url:l.url})),generatedOn:localISODate(),notice:"Calendar reference only. Does not approve offers or establish invoice/artwork attribution."};
       downloadFile("branchline-campaign-"+String(entry.id).replace(/[^a-zA-Z0-9-]/g,"")+".json",new Blob([JSON.stringify(packet,null,2)],{type:"application/json"}));
       status.textContent="Campaign reference packet requested. Use the exact campaign ID in the creative/import review.";
+      return;
+    }
+    const reportLog=event.target.closest("[data-report-delivery-load]");
+    if(reportLog&&window.BranchlineScheduledReportsEnabled===true&&["manager","district_manager","admin"].includes(currentProfile?.role)){loadReportDeliveryLog(reportLog);return;}
+    const campaignAttr=event.target.closest("[data-campaign-attribution-load],[data-campaign-link-products],[data-campaign-link-asset]");
+    if(campaignAttr&&window.BranchlineCampaignAttributionEnabled===true&&["manager","district_manager","admin"].includes(currentProfile?.role)){
+      runCampaignAttributionAction(campaignAttr);
       return;
     }
     const campaignEvidence = event.target.closest("[data-campaign-evidence-open]");

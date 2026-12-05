@@ -1,0 +1,88 @@
+(function (root) {
+  "use strict";
+// Formats Backup Management Center metadata for administrators. The server returns
+// only status metadata; this module never handles backup contents or credentials.
+const SOURCE_LABELS = Object.freeze({ sales: "Sales Tracker", ptg: "First Megasaver PTG, Data Desk and MegaPost", megaframe: "MegaFrame Studio", flyer: "Flyer Studio" });
+const STATUS_LABELS = Object.freeze({
+  VERIFIED_WITHIN_POLICY: "Verified within policy",
+  RESTORE_REHEARSAL_DUE: "Restore check due",
+  RESTORE_NOT_VERIFIED: "Backup verified; restore not yet verified",
+  STALE: "Last verified backup is over 48 hours old",
+  NO_FULL_BACKUP: "Database backed up; no complete set with Storage files yet",
+  FULL_SET_STALE: "Last complete set with Storage files is over 8 days old",
+  NO_BACKUP: "No verified backup",
+});
+const KIND_LABELS = Object.freeze({ daily_database: "Daily database", weekly_full: "Weekly complete set", pre_release: "Pre-release", manual: "Backup Now", restore_verification: "Restore verification" });
+const OUTCOME_LABELS = Object.freeze({ running: "Running", succeeded: "Succeeded", failed: "Failed", skipped_overlap: "Skipped (another run active)" });
+
+function bytes(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return "Not measured";
+  if (n < 1024) return n + " B";
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let size = n / 1024, unit = 0;
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
+  return size.toFixed(size >= 10 ? 0 : 1) + " " + units[unit];
+}
+function when(value, format) {
+  if (!value) return "Never";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Unknown" : format(date);
+}
+function duration(seconds) {
+  const n = Number(seconds);
+  if (!Number.isFinite(n) || n < 0) return "Not measured";
+  return n < 90 ? Math.round(n) + " s" : Math.round(n / 60) + " min";
+}
+
+function summarizeBackupCenter(payload, format = date => date.toLocaleString("en-PH", { timeZone: "Asia/Manila" })) {
+  const sources = (Array.isArray(payload?.sources) ? payload.sources : []).map(row => ({
+    source: SOURCE_LABELS[row.source_group] || "Unknown source",
+    status: STATUS_LABELS[row.status] || "Unknown",
+    healthy: row.status === "VERIFIED_WITHIN_POLICY",
+    lastCapture: when(row.last_verified_capture_at, format),
+    lastFullCapture: when(row.last_full_capture_at, format),
+    lastRestore: when(row.last_restore_verified_at, format),
+    size: bytes(row.last_ciphertext_bytes),
+    duration: duration(row.last_duration_seconds),
+  }));
+  const runs = (Array.isArray(payload?.runs) ? payload.runs : []).map(run => ({
+    kind: KIND_LABELS[run.kind] || "Unknown",
+    started: when(run.started_at, format),
+    outcome: OUTCOME_LABELS[run.outcome] || "Unknown",
+    size: bytes(run.ciphertext_bytes),
+    duration: duration(run.duration_seconds),
+    failure: run.outcome === "failed" && /^[A-Z][A-Z0-9_]{2,63}$/.test(run.failure_code || "") ? run.failure_code : "",
+  }));
+  const capacity = payload?.capacity || {};
+  const used = Number(capacity.used_bytes), limit = Number(capacity.limit_bytes);
+  const retention = payload?.retention || {};
+  const retentionParts = [
+    Number.isFinite(retention.daily_days) && retention.daily_days + " daily",
+    Number.isFinite(retention.weekly_weeks) && retention.weekly_weeks + " weekly",
+    Number.isFinite(retention.monthly_months) && retention.monthly_months + " monthly",
+    Number.isFinite(retention.protected_latest) && "latest " + retention.protected_latest + " verified sets protected",
+  ].filter(Boolean);
+  const schedule = (Array.isArray(payload?.schedule) ? payload.schedule : [])
+    .filter(item => KIND_LABELS[item.kind] && item.next_run_at)
+    .map(item => ({ kind: KIND_LABELS[item.kind], next: when(item.next_run_at, format), at: new Date(item.next_run_at).getTime() }))
+    .sort((a, b) => a.at - b.at);
+  const failures = runs.filter(run => run.outcome === OUTCOME_LABELS.failed);
+  const request = payload?.request && ["pending", "claimed"].includes(payload.request.state) ? payload.request : null;
+  const allHealthy = sources.length > 0 && sources.every(row => row.healthy);
+  const anyCapture = sources.some(row => row.lastCapture !== "Never");
+  return {
+    sources, runs, schedule, failures,
+    capacity: Number.isFinite(used) && Number.isFinite(limit) && limit > 0
+      ? bytes(used) + " of " + bytes(limit) + " (" + Math.round(used / limit * 100) + "%)" : "Not measured",
+    capacityWarning: Number.isFinite(used) && Number.isFinite(limit) && limit > 0 && used / limit >= 0.8,
+    retention: retentionParts.length ? retentionParts.join(", ") : "Not configured",
+    nextRun: schedule[0] ? schedule[0].kind + " · " + schedule[0].next : "Not scheduled",
+    activeRequest: request ? (request.state === "claimed" ? "Backup Now is running" : "Backup Now is queued for the private runner") : "",
+    healthSignal: allHealthy && runs[0]?.outcome !== OUTCOME_LABELS.failed ? "verified" : anyCapture ? "partial" : "unavailable",
+  };
+}
+
+  root.BranchlineBackupCenter = { summarizeBackupCenter };
+  if (typeof module !== "undefined" && module.exports) module.exports = { summarizeBackupCenter };
+})(typeof window !== "undefined" ? window : globalThis);

@@ -107,3 +107,14 @@ jobs:
       - name: Verify post-upgrade records survive legacy client cutback (DISPOSABLE ONLY)
         run: |
           psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 -f supabase/tests/official-client-cutback-preserves-data.test.sql
+      - name: Verify paused legacy writers keep receipt safeguards and records (DISPOSABLE ONLY)
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/official-legacy-write-pause.sql \
+            -f supabase/tests/official-legacy-write-pause.test.sql
+      - name: Verify Backup Management Center authorization and metadata-only reporting (DISPOSABLE ONLY)
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/backup-management-center.sql \
+            -f supabase/backup-management-center.sql \
+            -f supabase/tests/backup-management-center.test.sql

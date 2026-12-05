@@ -32,7 +32,7 @@
     const doc=frame&&knownDocument(frame);
     if(!doc)return [];
     const values=[];
-    for(const [key,label] of [["auth","Authentication"],["data","Application data"],["inventory","Inventory"],["editor","Protected editor"]]){
+    for(const [key,label] of [["auth","Authentication"],["data","Application data"],["inventory","Inventory"],["editor","Protected editor"],["backup","Backups"]]){
       const state=doc.documentElement.getAttribute("data-bl-health-"+key);
       const at=Number(doc.documentElement.getAttribute("data-bl-health-"+key+"-at"));
       if(safeSignals.has(state)&&Number.isFinite(at)&&at>0&&at<=Date.now()+5000){

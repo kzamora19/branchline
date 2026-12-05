@@ -2,7 +2,7 @@ name: Backup vault disposable PostgreSQL recovery (NO PRODUCTION)
 on:
   push:
     branches: [official-improvements-candidate-20261202]
-    paths: ['scripts/backup-vault-*.mjs','tests/backup-vault*.test.mjs','.github/workflows/backup-vault-restore-validation.yml']
+    paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-*.sql','tests/backup-vault*.test.mjs','tests/backup-vault-registry-kinds.test.sql','.github/workflows/backup-vault-restore-validation.yml']
   pull_request:
     branches: [official-improvements-candidate-20261202]
     paths: ['.github/workflows/backup-vault-restore-validation.yml']
@@ -32,4 +32,15 @@ jobs:
       - name: Run encrypted vault and real disposable database restore tests
         env:
           BRANCHLINE_QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: node --test tests/backup-vault.test.mjs tests/backup-vault-postgres.test.mjs
+        run: node --test tests/backup-vault.test.mjs tests/backup-vault-postgres.test.mjs tests/backup-vault-restore-preflight.test.mjs tests/backup-vault-restore-local.test.mjs
+      - name: Registry capture kinds and health view on disposable PostgreSQL
+        env:
+          QA_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$QA_CONTAINER" mkdir -p /qa/scripts /qa/tests
+          docker cp scripts/backup-vault-registry-kinds.sql "$QA_CONTAINER":/qa/scripts/
+          docker cp tests/backup-vault-registry-kinds.test.sql "$QA_CONTAINER":/qa/tests/
+          docker exec "$QA_CONTAINER" createdb -U postgres registry_kinds_test
+          out=$(docker exec "$QA_CONTAINER" psql -U postgres -X -v ON_ERROR_STOP=1 -At -d registry_kinds_test -f /qa/tests/backup-vault-registry-kinds.test.sql)
+          echo "$out"
+          grep -qx BACKUP_VAULT_REGISTRY_KINDS_PASS <<<"$out"

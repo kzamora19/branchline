@@ -1,0 +1,148 @@
+// Free-plan schedule and retention planner. Input is the measured full and
+// database captures; output is a plan, never an activation.
+import {readFile} from "node:fs/promises";
+import {pathToFileURL} from "node:url";
+import {SOURCES} from "./backup-vault-run.mjs";
+
+const assert=(ok,message)=>{if(!ok)throw Error(message);};
+export const FREE_PLAN=Object.freeze({vaultLimitBytes:700000000,monthlyEgressBytes:5*1024**3,egressBudgetShare:0.6,capacityBudgetShare:0.8});
+// Ordered from most to least protective; the first option that fits is used.
+export const RETENTION_OPTIONS=Object.freeze([
+ {daily_days:7,weekly_weeks:4,monthly_months:3,protected_latest:2},
+ {daily_days:7,weekly_weeks:4,monthly_months:0,protected_latest:2},
+ {daily_days:7,weekly_weeks:2,monthly_months:0,protected_latest:2},
+ {daily_days:3,weekly_weeks:2,monthly_months:0,protected_latest:2},
+]);
+const DAYS_PER_MONTH=31,WEEKS_PER_MONTH=5;
+
+export function parseMeasurements(text){
+ return text.split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line.replace(/^\uFEFF/,"")));
+}
+
+function measured(results,kind){
+ const rows=results.filter(r=>r.captureKind===kind&&r.verification==="checksum_verified");
+ const groups=Object.keys(SOURCES);
+ assert(groups.every(g=>rows.some(r=>r.group===g)),"A verified "+kind+" capture is required for every project before scheduling");
+ const newest=list=>list.sort((a,b)=>Date.parse(b.finished)-Date.parse(a.finished))[0];
+ const latest=groups.map(g=>{
+  const own=rows.filter(r=>r.group===g);
+  if(kind!=="database")return newest(own);
+  // A daily set taken soon after its full set skips almost every table; only a
+  // set at least a day after its base shows a day of change.
+  const representative=newest(own.filter(r=>Number.isSafeInteger(r.baseAgeMs)&&r.baseAgeMs>=REPRESENTATIVE_BASE_AGE_MS));
+  if(representative)return {...representative,representative:true};
+  const r=newest(own);
+  return {...r,representative:false,databaseExportBytes:Number.isSafeInteger(r.databaseExportBytes)?r.databaseExportBytes+(r.skippedTableBytes??0):r.databaseExportBytes};
+ });
+ for(const r of latest)for(const k of ["vaultBytes","archiveBytes","durationMs","sourceStorageBytes","databaseExportBytes"])assert(Number.isSafeInteger(r[k])&&r[k]>=0,"Missing measurement "+k+" for "+r.group+" "+kind+"; run one capture with the current runner");
+ return latest;
+}
+const REPRESENTATIVE_BASE_AGE_MS=20*3600000;
+const sum=(rows,key)=>rows.reduce((t,r)=>t+(r[key]??0),0);
+// Daily Storage change allowance: the larger of the measured delta and 10% of
+// the project's Storage, so a quiet measurement day does not understate egress.
+const DAILY_STORAGE_CHANGE_SHARE=0.1;
+
+// Next local run at hour:00 Asia/Manila (UTC+08:00, no daylight saving).
+export function nextManilaRun(now,hour,weekday){
+ const manila=new Date(now.getTime()+8*3600000);
+ const candidate=new Date(Date.UTC(manila.getUTCFullYear(),manila.getUTCMonth(),manila.getUTCDate(),hour)-8*3600000);
+ let next=candidate<=now?new Date(candidate.getTime()+86400000):candidate;
+ if(weekday!==undefined)while(new Date(next.getTime()+8*3600000).getUTCDay()!==weekday)next=new Date(next.getTime()+86400000);
+ return next;
+}
+export function nextDailyExceptSunday(now){
+ const next=nextManilaRun(now,1);
+ return new Date(next.getTime()+8*3600000).getUTCDay()===0?new Date(next.getTime()+86400000):next;
+}
+export function nextMonthlyManila(now,day,hour){
+ const manila=new Date(now.getTime()+8*3600000);
+ let next=new Date(Date.UTC(manila.getUTCFullYear(),manila.getUTCMonth(),day,hour)-8*3600000);
+ if(next<=now)next=new Date(Date.UTC(manila.getUTCFullYear(),manila.getUTCMonth()+1,day,hour)-8*3600000);
+ return next;
+}
+
+export function planSchedule(results,{now=new Date(),growth=1.5}={}){
+ assert(Array.isArray(results),"Measurements must be a list of capture results");
+ const full=measured(results,"full"),database=measured(results,"database");
+ const fullSet=sum(full,"vaultBytes")*growth,databaseSet=sum(database,"vaultBytes")*growth;
+ // Two egress pools. Source exports and Storage downloads leave the production
+ // projects (conservatively treated as one shared free-plan organization);
+ // upload read-back and restore downloads leave the Back Up Account vault.
+ const dailyStorage=database.reduce((t,r)=>t+Math.max(r.storageDownloadBytes??0,Math.ceil(r.sourceStorageBytes*DAILY_STORAGE_CHANGE_SHARE)),0);
+ const fullSource=(sum(full,"sourceStorageBytes")+sum(full,"databaseExportBytes"))*growth;
+ const databaseSource=(sum(database,"databaseExportBytes")+dailyStorage)*growth;
+ const dailyRuns=DAYS_PER_MONTH-WEEKS_PER_MONTH,fullRuns=WEEKS_PER_MONTH+1; // +1 pre-release set
+ const monthlySourceEgress=Math.ceil(dailyRuns*databaseSource+fullRuns*fullSource);
+ const monthlyVaultEgress=Math.ceil(dailyRuns*databaseSet+fullRuns*fullSet+fullSet); // +1 monthly restore verification
+ const reasons=[],warnings=[];
+ const egressBudget=FREE_PLAN.monthlyEgressBytes*FREE_PLAN.egressBudgetShare;
+ const provisional=database.some(r=>!r.representative);
+ if(monthlySourceEgress>egressBudget){
+  // Without a day-old daily set the projection assumes every table changes
+  // daily. The run-time egress guard still caps actual use at the budget.
+  if(provisional)warnings.push("Projected production egress exceeds the budget while daily change is not yet measured; the 30-day egress guard caps actual use and the plan is recomputed after every run");
+  else reasons.push("Projected production egress exceeds the free-plan budget; reduce frequency or captured data");
+ }
+ if(monthlyVaultEgress>egressBudget)reasons.push("Projected vault egress exceeds the free-plan budget; reduce verification downloads");
+ const capacityBudget=FREE_PLAN.vaultLimitBytes*FREE_PLAN.capacityBudgetShare;
+ let retention=null,projectedVaultBytes=null;
+ for(const option of RETENTION_OPTIONS){
+  // Retained full sets, one in-flight new set, and one protected pre-release set.
+  const fullSets=Math.max(option.weekly_weeks+option.monthly_months,option.protected_latest)+2;
+  const bytes=Math.ceil(fullSets*fullSet+(option.daily_days+1)*databaseSet);
+  if(bytes<=capacityBudget){retention=option;projectedVaultBytes=bytes;break;}
+ }
+ if(!retention)reasons.push("Even the minimum retention does not fit the vault capacity budget");
+ const longest=Math.max(...full.map(r=>r.durationMs));
+ if(longest*4*3>6*3600000)reasons.push("Measured capture time does not fit the six-hour run limit with retries");
+ return {
+  ok:reasons.length===0,provisional,reasons,warnings,retention,projectedVaultBytes,capacityBudgetBytes:capacityBudget,
+  projectedMonthlySourceEgressBytes:monthlySourceEgress,projectedMonthlyVaultEgressBytes:monthlyVaultEgress,egressBudgetBytes:egressBudget,
+  measured:{fullSetBytes:sum(full,"vaultBytes"),databaseSetBytes:sum(database,"vaultBytes"),sourceStorageBytes:sum(full,"sourceStorageBytes"),fullDatabaseExportBytes:sum(full,"databaseExportBytes"),dailyDatabaseExportBytes:sum(database,"databaseExportBytes"),dailyStorageAllowanceBytes:dailyStorage,longestFullCaptureMs:longest},
+  schedule:[
+   {kind:"daily_database",time:"01:00 Asia/Manila",days:"Monday-Saturday",next_run_at:nextDailyExceptSunday(now).toISOString()},
+   {kind:"weekly_full",time:"01:00 Asia/Manila",days:"Sunday",next_run_at:nextManilaRun(now,1,0).toISOString()},
+   {kind:"restore_verification",time:"10:00 Asia/Manila",days:"1st of month, owner-attended (offline key)",next_run_at:nextMonthlyManila(now,1,10).toISOString()},
+  ],
+ };
+}
+
+export const EGRESS_WINDOW_MS=30*86400000;
+const sourceEgress=r=>(r.databaseExportBytes??0)+(r.storageDownloadBytes??(r.captureKind==="full"?r.sourceStorageBytes??0:0));
+// Hard cap on production egress: the trailing 30 days of measured exports and
+// Storage downloads plus the expected size of the next run must stay within
+// the budget. Older measurements without an export size count as the
+// project's latest known export of the same kind.
+export function egressGuard(results,{now=new Date(),captureKind,groups}){
+ assert(["full","database"].includes(captureKind),"Choose capture kind full or database");
+ assert(Array.isArray(groups)&&groups.length>0&&groups.every(g=>Object.hasOwn(SOURCES,g)),"Invalid backup groups");
+ const verified=results.filter(r=>r&&r.verification==="checksum_verified"&&Object.hasOwn(SOURCES,r.group)&&Number.isFinite(Date.parse(r.finished)));
+ const known=(g,kind)=>verified.filter(r=>r.group===g&&r.captureKind===kind&&Number.isSafeInteger(r.databaseExportBytes)).sort((a,b)=>Date.parse(b.finished)-Date.parse(a.finished))[0];
+ const estimate=r=>Number.isSafeInteger(r.databaseExportBytes)?sourceEgress(r):sourceEgress({...r,databaseExportBytes:known(r.group,r.captureKind)?.databaseExportBytes??r.archiveBytes*8});
+ const usedBytes=verified.filter(r=>now-Date.parse(r.finished)<EGRESS_WINDOW_MS&&Date.parse(r.finished)<=now.getTime()).reduce((t,r)=>t+estimate(r),0);
+ const nextBytes=groups.reduce((t,g)=>{
+  const last=known(g,captureKind)??known(g,"full");
+  if(!last)return t;
+  const storage=captureKind==="full"?last.sourceStorageBytes??0:Math.max(last.storageDownloadBytes??0,Math.ceil((last.sourceStorageBytes??0)*DAILY_STORAGE_CHANGE_SHARE));
+  // A database set re-exports every skipped table that changed, so the latest
+  // complete export bounds it even when older rows lack skippedTableBytes.
+  const database=captureKind==="full"?last.databaseExportBytes:Math.max(last.databaseExportBytes+(last.skippedTableBytes??0),known(g,"full")?.databaseExportBytes??0);
+  return t+database+storage;
+ },0);
+ const budgetBytes=FREE_PLAN.monthlyEgressBytes*FREE_PLAN.egressBudgetShare;
+ return {allowed:usedBytes+nextBytes<=budgetBytes,usedBytes,nextBytes,budgetBytes};
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ try{
+  if(process.argv[2]==="guard"){
+   const guard=egressGuard(parseMeasurements(await readFile(process.argv[3],"utf8")),{captureKind:process.argv[4],groups:String(process.argv[5]||"").split(",")});
+   console.log(JSON.stringify(guard));
+   if(!guard.allowed)process.exitCode=4;
+  }else{
+   const lines=parseMeasurements(await readFile(process.argv[2],"utf8"));
+   console.log(JSON.stringify(planSchedule(lines),null,1));
+  }
+ }catch(e){console.error(e instanceof Error?e.message:"Planning failed");process.exitCode=1;}
+}
