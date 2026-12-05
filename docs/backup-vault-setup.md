@@ -58,6 +58,7 @@ The runner has a conservative 700,000,000-byte vault cap and 32 MiB plaintext ch
   - retries transient failures after 5 and 15 minutes without repeating projects that already succeeded.
 
   Key, credential, BitLocker, capacity and egress-guard failures are not retried. Results go to `logs\last-run.json` and `logs\measurements.jsonl` (metadata only).
+- The runner requires the local Docker engine. Rancher Desktop is now configured with `autoStart=true` and `startInBackground=true`; Docker API version 29.9.2 responded after configuration. The scheduled task remains signed-in-only: a missed run while signed out starts at the next sign-in.
 - **Failure alerts.** Events go to the Windows Application log (source `BranchlineBackupVault`):
 
   | Events | Meaning |
@@ -91,6 +92,7 @@ Synthetic evidence (no credentials, no production):
 - The run then recomputed the plan and applied retention: it removed the eight 3 December sets under the retired key, and vault use fell from 262,098,400 to 199,275,022 bytes. A read-only Vault check confirmed that their objects are gone, their registry rows are retired, 20 current-key sets remain, and all four projects are `VERIFIED_WITHIN_POLICY`.
 - Holding the runner mutex made a real `-Mode Scheduled` run exit 3 (event 1200).
 - A non-elevated run was blocked by the BitLocker gate (event 1103, exit 2) before any credential or production access, and opened the alert dialog.
+- A later pre-release invocation initially stopped before capture because Rancher Desktop was closed. Docker was started, its background auto-start was enabled, and the retry then completed successfully.
 
 Measured unattended database sets:
 
