@@ -111,7 +111,7 @@ Owner choices (2026-12-05):
 - Email delivery is explicitly to remain off until later. No recipient schedule, Gmail secrets, test inbox, or cron job has been configured.
 - The candidate send time of 07:00 Manila is only a proposed default, not an active schedule.
 
-## Regression evidence (synthetic and local; no production data was written)
+## Regression evidence (synthetic and local; no production source application data was modified)
 
 Sales Tracker and Workspace:
 - Full Node suite: 458 tests. Every failure reproduces at the HEAD baseline: 20 failed and 4 cancelled, in browser, pdfmake and export tests that depend on the environment. There are 0 new failures.
@@ -158,12 +158,13 @@ Rollback:
 
 1. Owner authorization for production deployment was received on 2026-12-05, but deployment remains on HOLD until the mandatory gates in [rollback-readiness-20261202.md](./rollback-readiness-20261202.md) pass.
 2. Verify current hosted manifests and actual deployed artifacts, including private package bytes/digests and feature switches; resolve stale registry values.
-3. Before deployment, capture and verify a fresh full Backup Vault set and preserve the current private artifacts.
+3. Fresh pre-release full sets were captured for all four projects on 2026-12-05 and passed checksum read-back verification; they are protected for 30 days. This new set has not itself been restore-verified. The earlier current-key sets passed all four isolated restores on 2026-12-04.
 4. Verify exact old-client compatibility, pending receipt reconciliation, and write safeguards against the current production schema. Keep affected writes paused if compatibility is not proven.
 5. Verify at deploy time that the Supabase bundle includes `management-reports.mjs`, which `index.ts` imports via `../../../`.
-6. Apply migrations through the reviewed path only after the fresh verified Backup Vault set.
+6. Apply migrations through the reviewed path only after the fresh verified Backup Vault set and private-artifact preservation checks.
 7. Scheduled reports remain disabled by owner choice. If activated later:
    1. Set the Edge Function secrets and the Vault secrets.
    2. Run `official-scheduled-reports-cron-candidate.sql`.
    3. Rehearse with `test_send` to the owner's test inbox.
    4. Configure the approved recipient accounts, then enable `live_send` only after a successful test.
+8. The free-plan schedule remains provisional: the current monthly source-egress projection is 7,230,460,386 bytes versus a 3,221,225,472-byte guard budget. The guard prevents exceeding the budget but may skip scheduled runs; reassess after the representative daily set on 2026-12-07 01:00 Philippine time.
