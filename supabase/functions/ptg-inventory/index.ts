@@ -103,7 +103,7 @@ Deno.serve(async request => {
     }
     const { mode, barcode: input, branch_code: branchCode } = await request.json();
     const isStockLookup = mode === "stock";
-    const codes = (isStockLookup || (mode !== "serials" && account.role === "SYSTEM_ADMIN")) ? linkedBranches
+    const codes = (isStockLookup || account.role === "SYSTEM_ADMIN") ? linkedBranches
       : linkedBranches.filter(code => code === account.branchCode);
     if (!codes.length) return reply(404, { message: "Sales Tracker inventory is unavailable for this branch." });
     const { data: branches, error: branchError } = await sales.from("branches")
@@ -140,37 +140,32 @@ Deno.serve(async request => {
         const { data: quantities, error: quantityError } = await sales.from("ptg_location_quantities")
           .select("location_name,quantity,reported_at").eq("dealer_id", dealerId).eq("barcode", canonical);
         if (quantityError) throw quantityError;
-        const branchLocations: Record<string, string> = {
-          CAU: "MEGASAVER CAUAYAN", ILA: "MEGASAVER ILAGAN (D.ALPHA)",
-          STG: "MEGASAVER SANTIAGO", TUG: "MEGASAVER TUGUEGARAO",
-        };
-        const current = quantities.find(item => item.location_name === branchLocations[account.branchCode]);
-        let assignedSerialized = false;
-        if (current?.quantity > 0) {
-          const assigned = branches.find(branch => branch.code === account.branchCode);
-          if (assigned) {
-            const { data, error } = await sales.from("inventory_stock").select("serialized")
-              .eq("branch_id", assigned.id).eq("barcode", canonical).maybeSingle();
-            if (error) throw error;
-            assignedSerialized = data?.serialized === true;
+        const serialBranches = branches.filter(branch => account.role === "SYSTEM_ADMIN" || branch.code === account.branchCode);
+        const serializedCodes = new Set<string>();
+        if (serialBranches.length) {
+          const { data, error } = await sales.from("inventory_stock").select("branch_id")
+            .in("branch_id", serialBranches.map(branch => branch.id)).eq("barcode", canonical).eq("serialized", true);
+          if (error) throw error;
+          for (const branch of serialBranches) {
+            if (data.some(row => row.branch_id === branch.id)) serializedCodes.add(branch.code);
           }
         }
         const stock = reports.map(report => {
           const row = quantities.find(item => item.location_name === report.location_name);
           const locationCode = macsbeLocationCodes.get(report.location_name) ?? null;
-          const canViewSerials = locationCode !== null && locationCode === account.branchCode && linkedBranches.includes(locationCode);
+          const canViewSerials = locationCode !== null && (account.role === "SYSTEM_ADMIN" || locationCode === account.branchCode) && linkedBranches.includes(locationCode);
           return {
             code: locationCode ?? report.location_name,
             locationCode,
             name: report.location_name,
             quantity: row?.quantity ?? (report.complete ? 0 : null),
             reportedAt: row?.reported_at ?? (report.complete ? report.reported_at : null),
-            serialized: canViewSerials && assignedSerialized,
+            serialized: locationCode !== null && serializedCodes.has(locationCode),
             canViewSerials,
           };
         }).sort((a, b) => a.name.localeCompare(b.name));
         return reply(200, { ok: true, scope: "MACSBE quantity snapshots", branches: stock,
-          quantity: stock.reduce((sum, item) => sum + (item.quantity ?? 0), 0), serialized: assignedSerialized });
+          quantity: stock.reduce((sum, item) => sum + (item.quantity ?? 0), 0), serialized: serializedCodes.size > 0 });
       }
     }
     const { data: stock, error: stockError } = await sales.from("inventory_stock")
@@ -243,7 +238,7 @@ Deno.serve(async request => {
     }
     const branchStock = branches.map(branch => {
       const row = stock.find(item => item.branch_id === branch.id);
-      return { code: branch.code, locationCode: branch.code, name: branch.name, quantity: row?.quantity ?? null, serialized: row?.serialized ?? false, canViewSerials: branch.code === account.branchCode };
+      return { code: branch.code, locationCode: branch.code, name: branch.name, quantity: row?.quantity ?? null, serialized: row?.serialized ?? false, canViewSerials: account.role === "SYSTEM_ADMIN" || branch.code === account.branchCode };
     }).sort((a, b) => a.name.localeCompare(b.name));
     if (mode === "stock") return reply(200, { ok: true, quantity, serialized, scope, branches: branchStock });
     const selectedBranch = branches.find(branch => branch.code === branchCode);
@@ -258,7 +253,7 @@ Deno.serve(async request => {
     for (let first = 0; ; first += 1000) {
       const { data, error } = await sales.from("inventory_serials").select("branch_id,serial,received_on")
         .in("branch_id", serializedIds).eq("barcode", canonical).eq("status", "available")
-        .order("branch_id").order("serial").range(first, first + 999);
+        .order("received_on", { ascending: true, nullsFirst: false }).order("branch_id").order("serial").range(first, first + 999);
       if (error) throw error;
       serials.push(...data.map(row => ({ serial: row.serial, receivedOn: row.received_on,
         branch: branches.find(branch => branch.id === row.branch_id)?.name })));
