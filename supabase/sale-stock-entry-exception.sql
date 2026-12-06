@@ -163,6 +163,14 @@ begin
         where ss.sale_id=p_sale_id and ss.barcode=l.barcode),'[]'))),'[]')
       into v_before from (select barcode,sum(quantity) qty from public.sale_lines where sale_id=p_sale_id group by barcode) l;
   end if;
+  if p_sale_id is null and exists(
+    select 1 from jsonb_array_elements(p_lines) l where l ? 'received_and_sold_before_stock_entry'
+  ) and exists (
+    select 1 from public.sales s where s.branch_id=v_branch
+      and lower(btrim(s.invoice_number))=lower(btrim(p_invoice_number))
+  ) then raise exception 'This invoice already exists. Verify the existing sale before retrying.'
+    using errcode='23505';
+  end if;
   v_id:=public.save_ps_sale(p_customer_name,p_invoice_number,p_sold_on,p_lines,p_sale_id,p_payment_mode);
   perform public.save_sale_extras(v_id,p_city,p_barangay,p_serials);
   -- The existing writer has authorized the actor and saved the invoice in this transaction.
