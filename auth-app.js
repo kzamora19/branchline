@@ -5398,7 +5398,7 @@
     }
     return out;
   }
-  const productLabel = product => `${product.brand} · ${product.model_description} · ${product.barcode}`;
+  const productLabel = product => `${product.barcode} · ${product.brand} · ${product.model_description}`;
 
   const isIndoorSplit = product => /split/i.test(`${product.sub_category || ""} ${product.model_description || ""}`)
     && !/outdoor/i.test(product.model_description || "");
