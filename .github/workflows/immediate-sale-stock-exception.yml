@@ -1,0 +1,85 @@
+name: Immediate sale stock exception
+on:
+  pull_request:
+    paths:
+      - 'supabase/sale-stock-entry-exception.sql'
+      - '.github/workflows/immediate-sale-stock-exception.yml'
+permissions:
+  contents: read
+jobs:
+  exception:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: central_test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: disposable_ci_only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify zero-stock sale with real allocator on disposable PostgreSQL
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/tests/central-promotion-fixture.sql \
+            -f supabase/sale-stock-entry-exception.sql
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 <<'SQL'
+          begin;
+          update public.inventory_stock set quantity=0 where barcode='00000529';
+          select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000022',true);
+          set local role authenticated;
+          do $test$
+          declare
+            lines jsonb := '[{"barcode":"00000529","srp":59.95,"selling_price":49.95,"quantity":1}]';
+            flagged jsonb := jsonb_set(lines,'{0,received_and_sold_before_stock_entry}','true');
+            invoice uuid;
+          begin
+            begin
+              perform public.save_sale_with_delivery('Fixture customer','QA-STOCK-EXCEPTION',current_date,lines,
+                p_payment_mode=>'CASH',p_city=>'City',p_barangay=>'Barangay',p_fulfillment_method=>'pickup');
+              raise exception 'Normal zero-stock sale was accepted';
+            exception when raise_exception then
+              if sqlerrm not like 'Insufficient available quantity%' then raise; end if;
+            end;
+            invoice := public.save_sale_with_delivery('Fixture customer','QA-STOCK-EXCEPTION',current_date,flagged,
+              p_payment_mode=>'CASH',p_city=>'City',p_barangay=>'Barangay',p_fulfillment_method=>'pickup');
+            begin
+              perform public.save_sale_with_delivery('Fixture customer','QA-STOCK-EXCEPTION',current_date,flagged,
+                p_payment_mode=>'CASH',p_city=>'City',p_barangay=>'Barangay',p_fulfillment_method=>'pickup');
+              raise exception 'Duplicate invoice was accepted';
+            exception when unique_violation then null;
+            end;
+            begin
+              perform public.save_sale_with_delivery('Fixture customer','QA-STOCK-EXCEPTION',current_date,
+                jsonb_set(lines,'{0,quantity}','2'),p_sale_id=>invoice,p_payment_mode=>'CASH',
+                p_city=>'City',p_barangay=>'Barangay',p_fulfillment_method=>'pickup');
+              raise exception 'Changing the exception quantity was accepted';
+            exception when raise_exception then
+              if sqlerrm not like 'The quantity and serials%' then raise; end if;
+            end;
+          end $test$;
+          reset role;
+          do $test$
+          declare invoice uuid;
+          begin
+            select id into strict invoice from public.sales where invoice_number='QA-STOCK-EXCEPTION';
+            if not exists(select 1 from public.sale_stock_entry_exceptions where sale_id=invoice and quantity=1
+              and confirmed_by='00000000-0000-0000-0000-000000000022') then
+              raise exception 'Missing audit record';
+            end if;
+            if exists(select 1 from public.inventory_sale_allocations where sale_id=invoice) or
+              (select quantity from public.inventory_stock where barcode='00000529') is distinct from 0 then
+              raise exception 'The exception changed the original stock balance';
+            end if;
+            if has_table_privilege('authenticated','public.sale_stock_entry_exceptions','INSERT') then
+              raise exception 'Audit table allows direct writes';
+            end if;
+          end $test$;
+          rollback;
+          SQL
