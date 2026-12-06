@@ -34,8 +34,8 @@ Deno.serve(async request => {
       return reply(403, { message: "This PTG account cannot view stock." });
     }
     const { mode, barcode: input, branch_code: branchCode } = await request.json();
-    const isStockLookup = mode === "stock" || mode === "serials";
-    const codes = (isStockLookup || account.role === "SYSTEM_ADMIN") ? linkedBranches
+    const isStockLookup = mode === "stock";
+    const codes = (isStockLookup || (mode !== "serials" && account.role === "SYSTEM_ADMIN")) ? linkedBranches
       : linkedBranches.filter(code => code === account.branchCode);
     if (!codes.length) return reply(404, { message: "Sales Tracker inventory is unavailable for this branch." });
     const { data: branches, error: branchError } = await sales.from("branches")
@@ -131,7 +131,7 @@ Deno.serve(async request => {
     }
     const branchStock = branches.map(branch => {
       const row = stock.find(item => item.branch_id === branch.id);
-      return { code: branch.code, name: branch.name, quantity: row?.quantity ?? null, serialized: row?.serialized ?? false };
+      return { code: branch.code, name: branch.name, quantity: row?.quantity ?? null, serialized: row?.serialized ?? false, canViewSerials: branch.code === account.branchCode };
     }).sort((a, b) => a.name.localeCompare(b.name));
     if (mode === "stock") return reply(200, { ok: true, quantity, serialized, scope, branches: branchStock });
     const selectedBranch = branches.find(branch => branch.code === branchCode);
