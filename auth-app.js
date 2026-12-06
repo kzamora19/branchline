@@ -5780,6 +5780,9 @@
         }
         const serialOptions = (barcode, selected) => `<option value="">Select serial for this sale...</option>${inventorySaleUnitsFor(saleBranch, barcode, sale?.id)
           .map(item => `<option value="${escapeHTML(item.serial)}" ${item.serial === selected ? "selected" : ""}>${escapeHTML(item.serial)} · ${escapeHTML(item.received_on || "date unknown")}${item.status === "absent" ? " · Not in latest inventory" : ""}</option>`).join("")}`;
+        const eligibleStockEntryException = (stock, row) =>
+          !sale && !promotion && !promotionGroups.size && !row.dataset.promotionGroup &&
+          form.elements.show_unavailable.checked && stock?.serialized === false && stock.quantity === 0;
         const showSerialFields = () => {
           const groups = new Map(saleGroups().map(group => [group.barcode, group]));
           form.querySelectorAll(".sale-row").forEach(row => {
@@ -5796,7 +5799,8 @@
             }
             const selected = serials.get(product?.barcode) || [];
             const manual = manualModes.has(product?.barcode);
-            const key = `${product?.barcode}:${qty}:${manual}:${selected.join("|")}`;
+            const eligible = eligibleStockEntryException(stock, row) && !manual;
+            const key = `${product?.barcode}:${qty}:${manual}:${eligible}:${selected.join("|")}`;
             if (host.dataset.key === key) return;
             host.dataset.key = key;
             host.innerHTML = manual ? `<div class="manual-sale-serials">${Array.from({ length: Number.isInteger(qty) && qty > 0 ? Math.min(qty, 1000) : 0 }, (_, index) =>
@@ -5808,6 +5812,7 @@
               ? `<label class="field"><span>Available serial number</span><select data-sale-serial="${escapeHTML(product.barcode)}" required>${serialOptions(product.barcode, selected[0])}</select></label>`
               : `<button class="button button-outline button-small" type="button" data-select-serials="${escapeHTML(product.barcode)}">Choose ${qty} serial numbers (${selected.slice(0, qty).filter(Boolean).length} selected)</button>`) + `<small class="sale-stock-quantity">Available: ${stock.quantity} · current inventory${inventorySaleUnitsFor(saleBranch, product.barcode, sale?.id).some(item => item.status === "absent") ? " · retained serials are for late sales only" : ""}</small>`
               : `<small>${product ? stock ? `Available: ${stock.quantity} · no serial required` : "Inventory not initialized for this product" : ""}</small>`;
+            if (eligible) host.insertAdjacentHTML("beforeend", '<label class="check-row"><input type="checkbox" data-stock-entry-exception> Received and sold before inventory update</label>');
             if (product) host.insertAdjacentHTML("beforeend", `<label class="check-row manual-sale-toggle"><input type="checkbox" data-manual-mode="${escapeHTML(product.barcode)}" ${manual ? "checked" : ""}> Enter a missing serial manually</label>`);
           });
         };
@@ -5821,6 +5826,8 @@
           if (!product) { delete row.dataset.stockNotice; return; }
           const quantity = saleGroups().find(group => group.barcode === product.barcode)?.qty;
           if (!Number.isInteger(quantity) || quantity < 1) return;
+          if (eligibleStockEntryException(inventoryStockFor(saleBranch, product.barcode), row) &&
+              (!force || row.querySelector("[data-stock-entry-exception]")?.checked)) return;
           const state = stockState(product, quantity);
           const notice = `${product.barcode}:${quantity}:${state.warning}`;
           if (!force && row.dataset.stockNotice === notice) return;
@@ -5840,7 +5847,9 @@
           pop.querySelector("button").focus();
         };
         form.addEventListener("submit", event => {
-          const blocked = saleGroups().find(group => stockState(group.product, group.qty).blocked);
+          const blocked = saleGroups().find(group => stockState(group.product, group.qty).blocked &&
+            !(eligibleStockEntryException(inventoryStockFor(saleBranch, group.barcode), group.row) &&
+              group.row.querySelector("[data-stock-entry-exception]")?.checked));
           if (!blocked) return;
           event.preventDefault();
           event.stopImmediatePropagation();
@@ -6144,6 +6153,7 @@
             srp,
             selling_price: parseCurrency(row.querySelector('[name="price"]').value),
             quantity: Number(row.querySelector('[name="quantity"]').value),
+            ...(row.querySelector("[data-stock-entry-exception]")?.checked ? { received_and_sold_before_stock_entry: true } : {}),
             promotion_component: Boolean(row.dataset.promotionGroup),
           };
         });
@@ -6158,6 +6168,11 @@
         for (const { barcode, qty } of groups) {
           const stock = inventoryStockFor(saleBranch, barcode);
           const manual = form.manualModes.has(barcode);
+          if (regularLines.some(line => line.barcode === barcode && line.received_and_sold_before_stock_entry)) {
+            if (sale || promotion || promotionGroups.size || stock?.serialized !== false || stock.quantity !== 0 || manual)
+              throw new Error("The received-and-sold option requires a new regular sale for a zero-stock item without a serial.");
+            continue;
+          }
           if (manual || stock?.serialized) {
             const selected = serialPayload.filter(unit => unit.barcode === barcode);
             if (selected.length !== qty || new Set(selected.map(unit => unit.serial.toLowerCase())).size !== qty) {
