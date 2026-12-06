@@ -21,6 +21,23 @@ The owner authorized immediate deployment. The sections below describe the candi
 - Backup exception approved by the owner: the pre-deploy export stalled on slow Supabase pooler throughput, so deployment relied on the verified full sets from 2026-12-06 09:07 PHT plus the restore-verified December 5 sets. Sales writes after 09:07 are captured by the next successful backup run.
 - Still open: authenticated live checks of the MegaFrame/Flyer editor delivery and Sales workflows, and a post-deploy full backup.
 
+## UI follow-up release (2026-12-06)
+
+The follow-up web releases were deployed after the candidate regression workflows passed. The central registry and all four hosted module manifests were then verified successfully.
+
+| App | Commit | Web sequence |
+|---|---|---|
+| Branchline / Sales Tracker | 09e98ef | 2026120601 |
+| PTG | b11085b | 2026120607 |
+
+- PTG adds a **Daily Price Changes** button beside **Refresh Logos** to show or hide the price center. The pinned three-column stock summary and positive-stock location filter were already live from the earlier PTG release.
+- Sales inventory health is collapsible and includes sales-history coverage and an explanation of why positions are unclassified. Classification requires complete recorded sales history for every selling day in the 90-day window; the note identifies current branch coverage gaps without hardcoding them.
+- The People page adds active staff headcount by branch and position. Managers serving multiple branches count in each branch, while profiles without a branch are grouped separately.
+- Change password is available from the Workspace account dropdown and delegates to the app's own password action. Settings is labeled **Device notifications**.
+- No production database migration was included in this follow-up. Scheduled management reports remain off; the PTG catalog pilot and display-tag tracking remain off; staging remains untouched.
+- PTG build and targeted regression checks passed; the four Sales candidate workflows passed; hosted verification passed for all four apps. The live authenticated user flows were not independently checked in the browser because the available browser session was signed out.
+- The post-deploy scheduled full backup later failed for Sales after three attempts while the other three projects passed checksum verification. A full retry is running after the owner confirmed BitLocker is 100% encrypted with Protection On; its outcome and restore verification are pending.
+
 Scope exclusions:
 - P&L and profitability.
 - The separate R6 workspace and the Windows installer.
