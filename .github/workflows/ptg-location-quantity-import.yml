@@ -1,0 +1,65 @@
+name: PTG location quantity import
+on:
+  pull_request:
+    paths:
+      - 'supabase/ptg-location-quantity-import.sql'
+      - '.github/workflows/ptg-location-quantity-import.yml'
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: central_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: disposable_ci_only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify partial updates, complete replacements, and permissions
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/tests/central-promotion-fixture.sql -f supabase/ptg-location-quantity-import.sql
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 <<'SQL'
+          alter table public.profiles add column if not exists active boolean;
+          update public.profiles set role='admin' where id='00000000-0000-0000-0000-000000000021';
+          select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000022',false);
+          set role authenticated;
+          do $$ begin
+            begin
+              perform public.import_ptg_location_quantities(now(), '[{"name":"STG","complete":false,"items":[]}]');
+              raise exception 'Unauthorized import succeeded';
+            exception when raise_exception then
+              if sqlerrm not like 'An active Sales Tracker administrator%' then raise; end if;
+            end;
+          end $$;
+          select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000021',false);
+          select public.import_ptg_location_quantities(now()-interval '3 hours',
+            '[{"name":"STG","complete":true,"items":[{"barcode":"00000528","quantity":2},{"barcode":"00000529","quantity":3}]},
+              {"name":"CAU","complete":true,"items":[{"barcode":"00000528","quantity":5}]}]');
+          select public.import_ptg_location_quantities(now()-interval '2 hours',
+            '[{"name":"STG","complete":false,"items":[{"barcode":"00000528","quantity":0}]}]');
+          reset role;
+          do $$ begin
+            if (select quantity from public.ptg_location_quantities where location_name='STG' and barcode='00000528') is distinct from 0
+              or (select quantity from public.ptg_location_quantities where location_name='STG' and barcode='00000529') is distinct from 3
+              or (select quantity from public.ptg_location_quantities where location_name='CAU') is distinct from 5 then
+              raise exception 'Partial update did not preserve untouched quantities';
+            end if;
+          end $$;
+          set role authenticated;
+          select public.import_ptg_location_quantities(now()-interval '1 hour',
+            '[{"name":"STG","complete":true,"items":[{"barcode":"00000528","quantity":1}]}]');
+          reset role;
+          do $$ begin
+            if exists(select 1 from public.ptg_location_quantities where location_name='STG' and barcode='00000529')
+              or (select quantity from public.inventory_stock where barcode='00000529') is distinct from 2 then
+              raise exception 'Complete snapshot replacement or live-stock isolation failed';
+            end if;
+          end $$;
+          SQL

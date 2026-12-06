@@ -3,6 +3,74 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const ptgAuthUrl = "https://agknxlowackphvwyvxge.supabase.co/functions/v1/ptg-auth";
 const ptgOrigin = "https://kzamora19.github.io";
 const linkedBranches = ["CAU", "ILA", "STG", "TUG"];
+const macsbeLocationCodes = new Map<string, string>([
+  ["AGUSO WAREHOUSE", "AGUSO"],
+  ["BULAON WAREHOUSE", "BULAO"],
+  ["CARAVAN_CAB", "CARCB"],
+  ["CARAVAN_DAU", "CARDA"],
+  ["CARAVAN_DEL", "CARDE"],
+  ["CARAVAN_GMB", "CARGM"],
+  ["CARAVAN_MGL", "CARMG"],
+  ["CARAVAN_MNL", "CARML"],
+  ["CARAVAN_SMB", "CARSM"],
+  ["CARAVAN_SNF", "CARSF"],
+  ["CARAVAN_UR2", "CARU2"],
+  ["CAUAYAN WAREHOUSE", "CAUWH"],
+  ["CENTRAL WAREHOUSE", "CENTR"],
+  ["CORPORATE", "CORP"],
+  ["DAU WAREHOUSE", "DAUWH"],
+  ["DISPLAY/TARLAC MAIN", "DISPL"],
+  ["FOR FIXED ASSETS", "FORFA"],
+  ["FURNITURE SERVICE", "FURSE"],
+  ["KPEPE NE WAREHOUSE", "KAPTN"],
+  ["MEGASAVER ANGELES 2", "AC2"],
+  ["MEGASAVER ANGELES HENSON", "AC3"],
+  ["MEGASAVER ANGELES -SUPER 8", "SUP8"],
+  ["MEGASAVER BAGUIO", "BAG"],
+  ["MEGASAVER BALANGA", "BLN"],
+  ["MEGASAVER BALIUAG HIGHWAY", "BHW"],
+  ["MEGASAVER BAYAMBANG", "BAY"],
+  ["MEGASAVER CABANATUAN CITY", "CABCT"],
+  ["MEGASAVER CAMILING", "SMCA"],
+  ["MEGASAVER CAPAS", "SMCAP"],
+  ["MEGASAVER CAUAYAN", "CAU"],
+  ["MEGASAVER CONCEPCION", "SMC"],
+  ["MEGASAVER DAU", "DAU"],
+  ["MEGASAVER F. TAÑEDO", "TND"],
+  ["MEGASAVER GAPAN", "SMG"],
+  ["MEGASAVER GUAGUA", "GUA"],
+  ["MEGASAVER GUIMBA", "GMB"],
+  ["MEGASAVER ILAGAN (D.ALPHA)", "ILA"],
+  ["MEGASAVER LA UNION", "LAU"],
+  ["MEGASAVER LUISITA", "LUI"],
+  ["MEGASAVER MAGALANG", "MGL"],
+  ["MEGASAVER MANILA", "MNL"],
+  ["MEGASAVER OLONGAPO CITY", "OLO"],
+  ["MEGASAVER PANIQUI APPLIANCE", "SMPA"],
+  ["MEGASAVER PANIQUI PRIME", "PPR"],
+  ["MEGASAVER SAN JOSE CITY", "SMJ"],
+  ["MEGASAVER SAN JOSE DEL MONTE", "DEL"],
+  ["MEGASAVER SAN MIGUEL BULACAN", "SMB"],
+  ["MEGASAVER SAN PABLO", "SNP"],
+  ["MEGASAVER SANTIAGO", "STG"],
+  ["MEGASAVER SINDALAN", "SIN"],
+  ["MEGASAVER SN FERNANDO DOWNTOWN", "SND"],
+  ["MEGASAVER SN. FERNANDO", "SNFDO"],
+  ["MEGASAVER STA. MARIA", "STB"],
+  ["MEGASAVER TALAVERA", "SMTAL"],
+  ["MEGASAVER TUGUEGARAO", "TUG"],
+  ["MEGASAVER URDANETA", "URD"],
+  ["MEGASAVER URDANETA 2", "UR2"],
+  ["MEGASAVER VALENZUELA", "VALEN"],
+  ["MEGASAVER VIGAN", "VIG"],
+  ["OLONGAPO WAREHOUSE", "OLOWH"],
+  ["PASIG WAREHOUSE", "PASWH"],
+  ["RESORTS_MANILA", "RWMNL"],
+  ["SERVICE", "SERV"],
+  ["TECHZONE SERVICE", "CS"],
+  ["TUGUEGARAO WAREHOUSE", "TUGWH"],
+  ["VILLA GLORIA WAREHOUSE", "VILLA"],
+]);
 const sales = createClient(Deno.env.get("SUPABASE_URL")!,
   (Deno.env.get("SUPABASE_SECRET_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"))!,
   { auth: { persistSession: false, autoRefreshToken: false } });
@@ -33,17 +101,18 @@ Deno.serve(async request => {
       !["SYSTEM_ADMIN", "BRANCH_ADMIN", "BRANCH_USER"].includes(account.role)) {
       return reply(403, { message: "This PTG account cannot view stock." });
     }
-    const codes = account.role === "SYSTEM_ADMIN" ? linkedBranches
+    const { mode, barcode: input, branch_code: branchCode } = await request.json();
+    const isStockLookup = mode === "stock";
+    const codes = (isStockLookup || (mode !== "serials" && account.role === "SYSTEM_ADMIN")) ? linkedBranches
       : linkedBranches.filter(code => code === account.branchCode);
     if (!codes.length) return reply(404, { message: "Sales Tracker inventory is unavailable for this branch." });
     const { data: branches, error: branchError } = await sales.from("branches")
-      .select("id,code,name").in("code", codes);
+      .select("id,code,name,dealer_id").in("code", codes);
     if (branchError || !branches?.length || new Set(branches.map(branch => branch.code)).size !== branches.length) {
       return reply(502, { message: "Could not identify the linked Sales Tracker branches." });
     }
     const ids = branches.map(branch => branch.id);
     const scope = branches.length === 1 ? branches[0].name : "All linked branches";
-    const { mode, barcode: input } = await request.json();
     if (mode === "codes") {
       const barcodes = new Set<string>();
       for (let first = 0; ; first += 1000) {
@@ -60,6 +129,50 @@ Deno.serve(async request => {
       return reply(400, { message: "Choose a product barcode." });
     }
     const canonical = /^\d{1,7}$/.test(barcode) ? barcode.padStart(8, "0") : barcode;
+    if (mode === "stock") {
+      const dealerIds = new Set(branches.map(branch => branch.dealer_id));
+      if (dealerIds.size !== 1) return reply(502, { message: "Could not verify the dealer inventory scope." });
+      const dealerId = branches[0].dealer_id;
+      const { data: reports, error: reportError } = await sales.from("ptg_location_quantity_reports")
+        .select("location_name,reported_at,complete").eq("dealer_id", dealerId);
+      if (reportError && reportError.code !== "42P01" && reportError.code !== "PGRST205") throw reportError;
+      if (reports?.length) {
+        const { data: quantities, error: quantityError } = await sales.from("ptg_location_quantities")
+          .select("location_name,quantity,reported_at").eq("dealer_id", dealerId).eq("barcode", canonical);
+        if (quantityError) throw quantityError;
+        const branchLocations: Record<string, string> = {
+          CAU: "MEGASAVER CAUAYAN", ILA: "MEGASAVER ILAGAN (D.ALPHA)",
+          STG: "MEGASAVER SANTIAGO", TUG: "MEGASAVER TUGUEGARAO",
+        };
+        const current = quantities.find(item => item.location_name === branchLocations[account.branchCode]);
+        let assignedSerialized = false;
+        if (current?.quantity > 0) {
+          const assigned = branches.find(branch => branch.code === account.branchCode);
+          if (assigned) {
+            const { data, error } = await sales.from("inventory_stock").select("serialized")
+              .eq("branch_id", assigned.id).eq("barcode", canonical).maybeSingle();
+            if (error) throw error;
+            assignedSerialized = data?.serialized === true;
+          }
+        }
+        const stock = reports.map(report => {
+          const row = quantities.find(item => item.location_name === report.location_name);
+          const locationCode = macsbeLocationCodes.get(report.location_name) ?? null;
+          const canViewSerials = locationCode !== null && locationCode === account.branchCode && linkedBranches.includes(locationCode);
+          return {
+            code: locationCode ?? report.location_name,
+            locationCode,
+            name: report.location_name,
+            quantity: row?.quantity ?? (report.complete ? 0 : null),
+            reportedAt: row?.reported_at ?? (report.complete ? report.reported_at : null),
+            serialized: canViewSerials && assignedSerialized,
+            canViewSerials,
+          };
+        }).sort((a, b) => a.name.localeCompare(b.name));
+        return reply(200, { ok: true, scope: "MACSBE quantity snapshots", branches: stock,
+          quantity: stock.reduce((sum, item) => sum + (item.quantity ?? 0), 0), serialized: assignedSerialized });
+      }
+    }
     const { data: stock, error: stockError } = await sales.from("inventory_stock")
       .select("branch_id,quantity,serialized").in("branch_id", ids).eq("barcode", canonical);
     if (stockError) throw stockError;
@@ -128,10 +241,20 @@ Deno.serve(async request => {
         source: "Branchline Sales Tracker", aggregated: true,
       });
     }
-    if (mode === "stock" || !serialized) return reply(200, { ok: true, quantity, serialized, scope });
+    const branchStock = branches.map(branch => {
+      const row = stock.find(item => item.branch_id === branch.id);
+      return { code: branch.code, locationCode: branch.code, name: branch.name, quantity: row?.quantity ?? null, serialized: row?.serialized ?? false, canViewSerials: branch.code === account.branchCode };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+    if (mode === "stock") return reply(200, { ok: true, quantity, serialized, scope, branches: branchStock });
+    const selectedBranch = branches.find(branch => branch.code === branchCode);
+    if (branchCode !== undefined && !selectedBranch) {
+      return reply(403, { message: "Inventory for this branch is outside your PTG access." });
+    }
+    if (!serialized) return reply(200, { ok: true, quantity, serialized, scope, serials: [] });
 
     const serials = [];
-    const serializedIds = stock.filter(row => row.serialized).map(row => row.branch_id);
+    const serializedIds = stock.filter(row => row.serialized && (!selectedBranch || row.branch_id === selectedBranch.id)).map(row => row.branch_id);
+    if (!serializedIds.length) return reply(200, { ok: true, quantity, serialized, scope, serials: [] });
     for (let first = 0; ; first += 1000) {
       const { data, error } = await sales.from("inventory_serials").select("branch_id,serial,received_on")
         .in("branch_id", serializedIds).eq("barcode", canonical).eq("status", "available")
