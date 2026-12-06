@@ -2185,7 +2185,7 @@
       parking.hidden = true;
       connectedShell.append(parking);
     }
-    for (const id of ["change-password", "push-toggle", "push-permission", "push-status"]) {
+    for (const id of ["push-toggle", "push-permission", "push-status"]) {
       const control = document.getElementById(id);
       if (control) parking.append(control);
     }
@@ -2296,10 +2296,10 @@
     mountPage(pageHeading("Settings", "Imports, alerts and account settings available to your role."), "", "", () =>
       (managesInventory() ? panel("Imports", "Import tools remain restricted to your role and assigned branches. Review and confirm before saving.",
         `<button class="button button-primary" type="button" data-open="import-center">Import Center</button>${!demoStore && ["manager","district_manager","admin"].includes(currentProfile.role) ? ' <button class="button button-outline" type="button" data-open="promotion-review">Import promotion memo</button>' : ""}`) : "") +
-      panel("Account and device", demoStore ? "Password changes and device notifications are available after signing in to a real account." : "Change your password or manage this device's notifications.", '<div class="filter-actions" id="settings-account-controls"></div>') +
+      panel("Device notifications", demoStore ? "Device notifications are available after signing in to a real account. Change password is in the account menu." : "Manage this device's notifications. Change password is in the account menu.", '<div class="filter-actions" id="settings-account-controls"></div>') +
       eventCalendarPanel() + climateReviewPanel() + storeClosedDatesPanel() + pushMessagesPanel() + dangerZonePanel());
     const slot = connectedContent.querySelector("#settings-account-controls");
-    for (const id of ["change-password", "push-toggle", "push-permission", "push-status"]) {
+    for (const id of ["push-toggle", "push-permission", "push-status"]) {
       const control = document.getElementById(id);
       if (control) slot.append(control);
     }
@@ -4284,7 +4284,9 @@
     const healthTotal=health.reduce((sum,g)=>sum+g.count,0);
     let healthOffset=0;
     const healthChart=healthTotal?`<svg viewBox="0 0 220 220" role="group" aria-label="Inventory health distribution by branch and barcode" style="width:100%;max-width:240px;display:block;margin:0 auto"><circle cx="110" cy="110" r="79" fill="none" stroke="#e2e8f0" stroke-width="25"/>${health.map((g,i)=>{const offset=healthOffset;healthOffset+=g.count/healthTotal*100;if(!g.count)return "";return `<a href="#r6-inventory-group-${i}" aria-label="${esc(g.label+": "+g.count+" positions")}" tabindex="0"><circle cx="110" cy="110" r="79" fill="none" stroke="${healthColors[i]}" stroke-width="25" pathLength="100" stroke-dasharray="${g.count/healthTotal*100} ${100-g.count/healthTotal*100}" stroke-dashoffset="${-offset}" transform="rotate(-90 110 110)"><title>${esc(g.label+": "+g.count)}</title></circle></a>`;}).join("")}<text x="110" y="105" font-size="26" font-weight="bold" fill="currentColor" text-anchor="middle">${healthTotal}</text><text x="110" y="125" font-size="12" fill="currentColor" text-anchor="middle">stock positions</text></svg>`:"<p>No inventory positions available.</p>";
-    const healthHTML=`<section id="r6-inventory-health" aria-label="Inventory Health Analysis"><h3>Inventory Health Analysis</h3>${healthChart}<p class="an-note">Advisory classifications by branch/barcode, not inventory value. At least 90 days of detail-day evidence required. Slow-moving: at most 3 purchase days; overstock: more than 90 days of supply after the slow-moving check; dead stock candidate: no purchases and zero net movement. Verify stock age before liquidation. Unknown or insufficient evidence and zero balances are separate.</p>${health.map((g,i)=>`<details><summary><span aria-hidden="true" style="display:inline-block;width:.75em;height:.75em;border-radius:50%;background:${healthColors[i]}"></span> ${esc(g.label)} · ${g.count} (${healthTotal?(g.count/healthTotal*100).toFixed(1):"0"}%)</summary><div id="r6-inventory-group-${i}">${reportTable(["Branch","Barcode","Product","Stock","Purchase days","Days of supply"],g.rows.slice(0,100).map(r=>[branchName(r.branchId),r.barcode,r.product,r.stock??"Unavailable",r.purchaseDays,r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1)]))}${g.rows.length?`<label class="field"><span>Recorded product sales evidence</span><select data-inventory-evidence-select><option value="">Select a branch and barcode</option>${g.rows.slice(0,100).map(r=>`<option value="${esc(JSON.stringify([r.branchId,String(r.barcode)]))}">${esc(branchName(r.branchId)+" · "+r.barcode+" · "+r.product)}</option>`).join("")}</select></label><button type="button" class="button button-outline button-small" data-inventory-evidence-open>View 90-day recorded invoices</button>`:""}${g.count>100?'<p class="an-note">First 100 positions shown. The full inventory report is available in Management report downloads.</p>':""}</div></details>`).join("")}</section>`;
+    const historyGaps=[...new Map(stockRows.filter(r=>!r.historyComplete).map(r=>[r.branchId,r.detailCoverage])).entries()];
+    const historyGapHTML=historyGaps.length?`<div class="an-note" role="note"><strong>Why positions are unclassified:</strong> classification needs recorded sales on every selling day of the last 90 days for the branch. Branches without that history:<ul>${historyGaps.map(([id,c])=>`<li>${esc(branchName(id))}: ${esc(c)}</li>`).join("")}</ul>Record the missing sales days, or add closures in the Event Calendar for days the branch did not sell.</div>`:"";
+    const healthHTML=`<section id="r6-inventory-health" aria-label="Inventory Health Analysis"><details class="inventory-health-panel" open><summary><h3 style="display:inline">Inventory Health Analysis</h3></summary>${healthChart}<p class="an-note">Advisory classifications by branch/barcode, not inventory value. At least 90 days of detail-day evidence required. Slow-moving: at most 3 purchase days; overstock: more than 90 days of supply after the slow-moving check; dead stock candidate: no purchases and zero net movement. Verify stock age before liquidation. Unknown or insufficient evidence and zero balances are separate.</p>${historyGapHTML}${health.map((g,i)=>`<details class="inventory-health-group"><summary><span aria-hidden="true" style="display:inline-block;width:.75em;height:.75em;border-radius:50%;background:${healthColors[i]}"></span> ${esc(g.label)} · ${g.count} (${healthTotal?(g.count/healthTotal*100).toFixed(1):"0"}%)</summary><div id="r6-inventory-group-${i}">${reportTable(["Branch","Barcode","Product","Stock","Purchase days","Days of supply","Sales history"],g.rows.slice(0,100).map(r=>[branchName(r.branchId),r.barcode,r.product,r.stock??"Unavailable",r.purchaseDays,r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1),r.detailCoverage]))}${g.rows.length?`<label class="field"><span>Recorded product sales evidence</span><select data-inventory-evidence-select><option value="">Select a branch and barcode</option>${g.rows.slice(0,100).map(r=>`<option value="${esc(JSON.stringify([r.branchId,String(r.barcode)]))}">${esc(branchName(r.branchId)+" · "+r.barcode+" · "+r.product)}</option>`).join("")}</select></label><button type="button" class="button button-outline button-small" data-inventory-evidence-open>View 90-day recorded invoices</button>`:""}${g.count>100?'<p class="an-note">First 100 positions shown. The full inventory report is available in Management report downloads.</p>':""}</div></details>`).join("")}</details></section>`;
     const stockHTML=`<details><summary>Inventory review · current stock, last 90 days</summary>${reportTable(stockHeaders,stockData.slice(0,100))}<p class="an-note">Showing up to 100 recorded products, sorted by net sales. ABC is an advisory recorded-sales contribution classification, not profit. XYZ describes 12 weekly gross purchase buckets (X: CV ≤ 0.5, Y: CV ≤ 1, Z: CV > 1). XYZ and days of supply are withheld where complete detail-day evidence is absent. Missing activity is not proof of dead stock. Serial aging covers known receipt dates only. Current stock is not a historical snapshot.</p></details>`;
     const exportAction=(key,title,headers,rows)=>manualExport(key,title,headers,rows,row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`);
     const reports=`<details id="management-evidence-downloads"><summary>Management report downloads</summary><p class="an-note">Recorded data · ${esc(from)} to ${esc(through)} · ${ids.size} authorized branch(es). Stock report is a current snapshot. Download buttons use existing export controls.</p>${exportAction("r6-coaching","R6 PS coaching "+month,coachingHeaders,coachingRows)}${exportAction("r6-inventory","R6 inventory review "+today,stockHeaders,stockData)}${exportAction("r6-campaign","Campaign review "+through,campaignHeaders,campaignRows)}</details>`;
@@ -7341,7 +7343,28 @@
           row => `<tr><td>${escapeHTML(row.district)}</td><td><strong>${escapeHTML(row.branch)}</strong></td><td>${escapeHTML(row.code)}</td><td class="manage-cell">${geoButtons("branch", row.id)}</td></tr>`,
           "No branches yet. Use + Branch to create one.",
         ));
-        return (ui.peopleDisabled ? "" : districtsPanel + branchesPanel) + panel(ui.peopleDisabled ? "Disabled accounts" : "Staff profiles", ui.peopleDisabled ? "Records are kept. Restore an account to return it to active Staff Profiles." : "Active accounts only. Highest role first; Product Specialists are grouped by brand.", tableBlock(
+        const headcountRoles = [...new Set(people.map(row => row.profile.role))]
+          .sort((a, b) => (roleRank[a] ?? 9) - (roleRank[b] ?? 9));
+        const headcount = new Map();
+        for (const row of people) {
+          const branches = /^(—|No assigned branches)$/.test(row.branch) ? ["No branch (company or district level)"] : row.branch.split(", ");
+          for (const branch of branches) {
+            const counts = headcount.get(branch) || {};
+            counts[row.profile.role] = (counts[row.profile.role] || 0) + 1;
+            headcount.set(branch, counts);
+          }
+        }
+        const headcountRows = [...headcount.entries()]
+          .map(([branch, counts]) => ({ branch, counts, total: Object.values(counts).reduce((sum, n) => sum + n, 0) }))
+          .sort((a, b) => a.branch.startsWith("No branch") - b.branch.startsWith("No branch") || natural(a.branch, b.branch));
+        const headcountPanel = panel("Staff headcount", `${people.length} active account${people.length === 1 ? "" : "s"} by branch and position. Managers covering several branches are counted in each branch.`, tableBlock(
+          "people-headcount",
+          ["Branch", ...headcountRoles.map(role => roleLabels[role] || role), "Total"],
+          headcountRows,
+          row => `<tr><td><strong>${escapeHTML(row.branch)}</strong></td>${headcountRoles.map(role => `<td>${row.counts[role] || 0}</td>`).join("")}<td><strong>${row.total}</strong></td></tr>`,
+          "No active staff match these filters.",
+        ));
+        return (ui.peopleDisabled ? "" : districtsPanel + branchesPanel + headcountPanel) + panel(ui.peopleDisabled ? "Disabled accounts" : "Staff profiles", ui.peopleDisabled ? "Records are kept. Restore an account to return it to active Staff Profiles." : "Active accounts only. Highest role first; Product Specialists are grouped by brand.", tableBlock(
           ui.peopleDisabled ? "disabled-people" : "people",
           ["Name", "Role", "Brand", "Salesperson Code", "District", "Branch", "Status", ""],
           people,

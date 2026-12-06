@@ -113,6 +113,7 @@
   const account=document.getElementById("workspace-account");
   const accountTools=document.getElementById("workspace-account-tools");
   const accountControls=document.getElementById("account-controls");
+  const changePassword=document.getElementById("workspace-change-password");
   const recover=document.getElementById("workspace-recover");
   const menu=document.getElementById("workspace-menu");
   const pending=document.getElementById("workspace-loading");
@@ -197,6 +198,10 @@
     if(doc.querySelector("#workspace-account:not([hidden]) summary"))return {label:"Manage PTG account",gateway:true};
     return null;
   }
+  function passwordAction(doc){
+    const button=doc?.querySelector("#connected-shell:not([hidden]) #change-password");
+    return button&&!button.hidden&&!button.disabled?button:null;
+  }
   function menuAction(doc){return doc?.querySelector(".mp-sidebar button[aria-label=\"Toggle sidebar\"],.bl-web-r6 .bl-rail-brand,.ptg-web-r6 .ptg-official-brand-logo,.bl-protected-brand,#connected-menu,#mobile-menu");}
   function parentBell(){return document.querySelector("#bl-release-check>.bl-update-bell");}
   function syncNotifications(appBell){
@@ -212,7 +217,7 @@
   function sync(){
     const doc=activeDocument();
     watchIdentity(doc);
-    if(!doc){setText(accountName,current?"Account":"Branchline Workspace");setText(accountRole,current?"Sign in within the application":"Select an application");syncNotifications(null);accountControls.disabled=true;recover.hidden=true;menu.disabled=!current;return;}
+    if(!doc){setText(accountName,current?"Account":"Branchline Workspace");setText(accountRole,current?"Sign in within the application":"Select an application");syncNotifications(null);accountControls.disabled=true;changePassword.hidden=true;recover.hidden=true;menu.disabled=!current;return;}
     const selectors=[".bl-r6-account summary",".ptg-r6-account summary","#workspace-account:not([hidden]) summary",".mp-account summary"];
     let identity=selectors.map(s=>doc.querySelector(s)).find(el=>el&&!el.closest("[hidden]")&&el.querySelector("strong")?.textContent.trim());
     let name=identity?.querySelector("strong")?.textContent.trim()||"";
@@ -230,6 +235,7 @@
     syncNotifications(doc.querySelector("#bl-release-check>.bl-update-bell"));
     const action=accountAction(doc);accountControls.disabled=!action||!!action.button?.disabled;
     setText(accountControls,action?.label||"No signed-in account");
+    changePassword.hidden=!passwordAction(doc);
     const toggle=menuAction(doc);menu.disabled=!toggle;
     if(toggle?.hasAttribute("aria-expanded"))menu.setAttribute("aria-expanded",toggle.getAttribute("aria-expanded"));else menu.removeAttribute("aria-expanded");
   }
@@ -326,6 +332,12 @@
     // Delegate sign-out/exit to the existing application handler. No tokens or
     // credentials are accessed and no account state is synthesized in the shell.
     action.button?.click();sync();
+  });
+  changePassword.addEventListener("click",()=>{
+    const button=passwordAction(activeDocument());
+    account.open=false;
+    // Opens the application's own password dialog; the shell never handles credentials.
+    button?.click();sync();
   });
   function showNotifications(event){
     event.stopPropagation();

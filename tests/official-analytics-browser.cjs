@@ -67,7 +67,8 @@ const assert = require("node:assert/strict");
     }
     const health=panel.getByRole("region",{name:"Inventory Health Analysis"});
     await health.waitFor();
-    const group=health.locator("details").first();
+    assert.equal(await health.locator("details.inventory-health-panel").getAttribute("open"),"");
+    const group=health.locator("details.inventory-health-group").first();
     await group.locator("summary").click();
     assert.equal(await group.getAttribute("open"),"");
     assert.equal(await group.locator("table").isVisible(),true);

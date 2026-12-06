@@ -67,6 +67,8 @@
 #workspace-header #account-controls:hover:not(:disabled){
   background:linear-gradient(175deg,#176cfa 0%,#0854df 51%,#0d389c 100%);
 }
+#workspace-header #workspace-change-password{margin-top:8px;min-height:32px;padding:0 12px;border:1px solid #7894b3;border-radius:6px;background:transparent;color:#fff;font-size:12px;font-weight:700;text-align:center;cursor:pointer}
+#workspace-header #workspace-change-password:hover{background:#1d3d66}
 #workspace-account-tools{margin-top:8px;font-size:12px}
 #workspace-account-tools summary{padding:4px 3px;color:#d8e6f2}
 #workspace-account-tools summary::after{content:" ▾"}
