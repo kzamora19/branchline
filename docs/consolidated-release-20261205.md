@@ -20,7 +20,9 @@ No production merge, migration, Edge Function deploy, cron registration, release
 
 Before any cutover, recheck the production manifests and advance the sequences monotonically if newer production revisions exist. A forward rollback publishes prior compatible behavior at a sequence higher than the deployed one. It never restores an old database snapshot.
 
-## Improvements (all disabled or gated until the owner approves them)
+## Improvements and owner-approved settings
+
+The candidate reflects the owner decisions below; production deployment remains on HOLD pending the release gates.
 
 ### 1. PTG and Data Desk catalog writes (PTG 04e5c33)
 
@@ -120,7 +122,7 @@ Sales Tracker and Workspace:
 - Campaign SQL: `CAMPAIGN_ATTRIBUTION_TEST_PASS`, with 2 mutations caught.
 - Scheduled reports SQL: `SCHEDULED_REPORTS_TEST_PASS`, with 3 mutations caught. It now also covers the test-send and live-send modes, the switch constraints, and refusal of push.
 - Delivery runner and email channels: 10/10 tests, including Resend retry with an idempotency key against a local HTTP sink. A mutation that let test mode fall back to a live channel was caught.
-- Edge Function: `deno check` passes.
+- Edge Function: `deno check` passed in the prior candidate run; targeted Node management-report data/delivery regression tests were rerun on Dec 5 and passed 17/17. The final deployed Supabase bundle check for `management-reports.mjs` remains a deploy-time gate.
 - Unattended delivery end-to-end (synthetic, on a disposable local Supabase stack with a Mailpit capture inbox; deleted afterwards): `REPORT_DELIVERY_E2E_PASS`, 32 checks. The real candidate SQL, the cron script, Vault secrets, pg_cron with pg_net, the Edge Function, GoTrue users and SMTP were all used. It proved:
   - The cron script is idempotent, and calls without the scheduler secret are rejected (401).
   - REST and JWT access controls work. Push is refused.
@@ -157,14 +159,22 @@ Rollback:
 ## Release gates still on HOLD
 
 1. Owner authorization for production deployment was received on 2026-12-05, but deployment remains on HOLD until the mandatory gates in [rollback-readiness-20261202.md](./rollback-readiness-20261202.md) pass.
-2. Verify current hosted manifests and actual deployed artifacts, including private package bytes/digests and feature switches; resolve stale registry values.
-3. Fresh pre-release full sets were captured for all four projects on 2026-12-05 and passed checksum read-back verification; they are protected for 30 days. This new set has not itself been restore-verified. The earlier current-key sets passed all four isolated restores on 2026-12-04.
-4. Verify exact old-client compatibility, pending receipt reconciliation, and write safeguards against the current production schema. Keep affected writes paused if compatibility is not proven.
-5. Verify at deploy time that the Supabase bundle includes `management-reports.mjs`, which `index.ts` imports via `../../../`.
+2. Read-only hosted checks on 2026-12-05 confirmed the live module manifests, entry-page stamps and check assets pass at the recorded pre-release sequences; the central registry is stale. Current project configuration and deployed Edge Function source hashes match the protected full sets, and function identity/version/status maps match. The current MegaFrame/Flyer private package bytes match their controller-pinned SHA-256 values. The candidate hosted-update check correctly fails because the candidate is not deployed. Candidate campaign-attribution and scheduled-report switches/functions are absent from production. The initial names-only runtime secret inventory was denied for all four source tokens due to missing `edge_functions_secrets_read`. Follow-up inventories on 2026-12-06 using temporary 7-day, project-scoped tokens with only Edge function secrets read access succeeded for PTG (18 names), Sales (16), MegaFrame (11), and Flyer (11); no values were read. These inventories confirm secret-name metadata only, not runtime secret values. Do not deploy to resolve the registry mismatch while HOLD. See [rollback-readiness-20261202.md](./rollback-readiness-20261202.md).
+3. Fresh pre-release full sets were captured for all four projects on 2026-12-05, passed checksum read-back verification, and are protected for 30 days. All four were then restored in separate isolated local Supabase stacks and passed `DATABASE_AUTH_STORAGE_MATCH`; the exact Vault registry records are marked `restore_verified`. Database/Auth rows, sequences, safeguards and actual Storage-file read-backs matched. Detailed counts are in [backup-vault-setup.md](./backup-vault-setup.md). This does not verify runtime secret values or full old-client browser/workflow coverage.
+4. The focused PostgreSQL 17.12 rollback/cutback and legacy-write-pause rehearsal passed on 2026-12-05, including SQL tests on a clone of the protected Sales restore. A focused pinned baseline Sales-client browser test also passed against the additive candidate schema on an egress-blocked internal clone: the UI saved one synthetic CASH/pickup sale, the exact invoice appeared once, and QA stock decreased from 3 to 2. The offline client used cached Supabase JS 2.89.0 and SheetJS 0.18.5; the hosted static prefix was adapted only in the temporary copy. CSP blocked the external PSGC lookup in that Dec 5 run, so synthetic address values were typed; the December 6 follow-up below covers imports, autocomplete and the other Sales workflows. The disposable stack, relay, clone volumes and temporary client/dependency copies were removed; the protected restore volumes remain separate.
+
+   December 6 follow-up on a fresh clone of the protected Sales restore, with all release SQL applied twice:
+   - The catalog diff showed 0 removed and 0 changed objects. All 156 original functions and 56 old-client RPCs are unchanged.
+   - The pinned old client, using the exact supabase-js and SheetJS 0.20.3 libraries, passed these workflows: product, inventory and sales-history imports; a live sale with PSGC autocomplete; the legacy write pause (pause blocks the save, then the save succeeds after unpausing); admin edit and delete; inventory adjustment; and inventory transfer.
+   - The MegaFrame/MegaFlyer private package and controller rollback rehearsal passed 16/16.
+   - Still open: baseline MegaPost rendering of candidate-created designs, and old PTG/Data Desk browser writes against the candidate PTG schema.
+
+   At 21:44 PHT, the owner confirmed that the operator found no unresolved recent Sales Tracker imports or writes and reconciled any uncertain outcomes against source records. This is a time-bounded human attestation, not database evidence or coverage of other applications; repeat reconciliation during any future cutover window. The live schema has no durable candidate receipt/recovery tables, so absence of receipt rows cannot establish that no writes are uncertain. Do not treat this clone test as a live cutover or deployment approval; production remains HOLD. See [rollback-readiness-20261202.md](./rollback-readiness-20261202.md).
+5. Local packaging passed: Supabase Edge Runtime v1.80.0 generated the ESZIP from the actual delivery entry point and its public dependencies. The archive contains the `management-reports.mjs` entry and `buildManagementReport` implementation. The hosted deployment has not run; confirm the deployed function at cutover without enabling scheduled delivery.
 6. Apply migrations through the reviewed path only after the fresh verified Backup Vault set and private-artifact preservation checks.
 7. Scheduled reports remain disabled by owner choice. If activated later:
    1. Set the Edge Function secrets and the Vault secrets.
    2. Run `official-scheduled-reports-cron-candidate.sql`.
    3. Rehearse with `test_send` to the owner's test inbox.
    4. Configure the approved recipient accounts, then enable `live_send` only after a successful test.
-8. The free-plan schedule remains provisional: the current monthly source-egress projection is 7,230,460,386 bytes versus a 3,221,225,472-byte guard budget. The guard prevents exceeding the budget but may skip scheduled runs; reassess after the representative daily set on 2026-12-07 01:00 Philippine time.
+8. The free-plan schedule remains provisional: the current monthly source-egress projection is 7,230,596,601 bytes versus a 3,221,225,472-byte guard budget. The guard prevents exceeding the budget but may skip scheduled runs. Sunday's full capture finished at 09:16 PHT, so Monday's scheduled 01:00 set is less than the planner's required 20 hours after its base full set and is not representative. If the schedule remains unchanged, reassess after the first eligible daily set on Tuesday 2026-12-08 01:00 Philippine time. The daily cadence is not yet demonstrated within the free-plan budget.

@@ -103,7 +103,7 @@ Measured unattended database sets:
 | MegaFrame | 12,770,419 | 8,974,155 | 87 |
 | Flyer | 317,877 | 79,056 | 114 |
 
-These sets skipped no tables, because the existing baselines predate fingerprint version 2. The Sunday 2026-12-06 full set writes version-2 baselines, so the first representative daily set is Monday 2026-12-07 01:00. The plan remains provisional until then.
+These sets skipped no tables, because the existing baselines predate fingerprint version 2. The Sunday 2026-12-06 full set writes version-2 baselines and finished at 09:16 Philippine time. The planner requires a database set at least 20 hours after its base full set; Monday's scheduled 01:00 run is only 15 hours 44 minutes later and is not representative. If the schedule remains at 01:00, the first scheduled qualifying daily set is Tuesday 2026-12-08 01:00. The plan remains provisional until then.
 
 **Pre-release capture (2026-12-05, 19:32–19:40 Philippine time).** After the owner confirmed C: was 100% encrypted with Protection On, the private runner captured a protected full set for each source. All four passed read-back checksum verification on attempt 1. The egress guard allowed the run: 1,033,619,602 bytes used in the trailing 30 days plus an estimated 185,961,503 bytes for this capture, below the 3,221,225,472-byte guard budget. The runner's pre-release protection is 30 days. Retention kept all 24 sets and removed none; current Vault use is 262,203,831 bytes.
 
@@ -114,7 +114,29 @@ These sets skipped no tables, because the existing baselines predate fingerprint
 | MegaFrame | 12,770,419 | 32,187,153 (4) | 32,661,334 | 106 |
 | Flyer | 317,877 | 11,760,948 (45) | 7,375,359 | 112 |
 
-The schedule plan still reports a provisional monthly source-egress projection of 7,230,460,386 bytes against the 3,221,225,472-byte budget. The egress guard remains active and will refuse captures that could exceed the budget; this means daily capture coverage is not yet proven within the free-plan budget. Reassess after the representative daily set on 2026-12-07 01:00 Philippine time. Do not raise the budget or enable a paid service to work around the guard.
+The schedule plan still reports a provisional monthly source-egress projection of 7,230,460,386 bytes against the 3,221,225,472-byte budget. The egress guard remains active and will refuse captures that could exceed the budget; this means daily capture coverage is not yet proven within the free-plan budget. Monday's scheduled 01:00 set is too soon after Sunday's full set to be representative. If the schedule remains unchanged, reassess after the qualifying daily set on 2026-12-08 01:00 Philippine time. Do not raise the budget or enable a paid service to work around the guard.
+
+**Dec 5 isolated restore verification (2026-12-05, 20:00–20:04 Philippine time).** Each protected pre-release full set was restored into its own fresh local Supabase stack on dedicated ports. All stacks were stopped after verification; no hosted project, existing dev stack or staging environment was used. All application and Auth COPY tables matched row counts and SHA-256 fingerprints, application sequences and declared safeguards matched, and each set passed `DATABASE_AUTH_STORAGE_MATCH`. Restore apply also read back the actual Storage files and verified their SHA-256 values. The exact full-set registry records are now marked `restore_verified`; the read-only recovery-health report returns `VERIFIED_WITHIN_POLICY` for all four sources.
+
+| Source | Application tables | Auth tables / users | Rows compared | Sequences | Storage buckets / objects / bytes | Verified at (PHT) |
+|---|---:|---:|---:|---:|---:|---|
+| Sales | 97 | 26 / 24 | 306,902 | 2 | 0 / 0 / 0 | 20:00 |
+| PTG | 41 | 26 / 10 | 53,317 | 4 | 1 / 51 / 4,376,326 | 20:01 |
+| MegaFrame | 3 | 26 / 1 | 33 | 0 | 1 / 4 / 32,187,153 | 20:02 |
+| Flyer | 10 | 26 / 1 | 76 | 1 | 4 / 45 / 11,760,948 | 20:04 |
+
+This proves database/Auth/Storage recovery for these captured sets, not hosted project settings, deployed Edge Functions, private editor packages, old-client compatibility, or application-level rollback behavior. Those remain separate release gates; production deployment remains HOLD.
+
+**Scheduled weekly full capture (2026-12-06, 09:06–09:16 Philippine time).** The unattended Sunday run completed with exit 0. All four encrypted sets passed Vault read-back checksum verification on the first attempt. The egress guard allowed the run with 1,219,724,133 bytes used in the trailing 30 days plus an estimated 186,009,179 bytes for this capture, below the 3,221,225,472-byte guard budget. Actual Storage files were captured for PTG, MegaFrame and Flyer; Sales had no Storage objects. Retention kept all 28 sets and removed none; current Vault use is 325,136,071 bytes.
+
+| Source | Database export bytes | Storage downloaded (objects) | Archive bytes | Manifest SHA-256 |
+|---|---:|---:|---:|---|
+| Sales | 103,199,786 | 0 (0) | 15,388,509 | `602f46456d4988486ca56a0bd1eb688ae35573b2dec95fde008af05b1c127c9a` |
+| PTG | 21,411,805 | 4,376,326 (51) | 7,503,541 | `aa47612a4b4eebfc5aa9a613c7d4cc1254da95c04ac90af9e37a5eb1c1dcf852` |
+| MegaFrame | 12,770,419 | 32,187,153 (4) | 32,661,335 | `aaca9817f716e7e2e5733a7a404f0704ec118a8b56e049c2129ce347a83e4246` |
+| Flyer | 317,877 | 11,760,948 (45) | 7,375,301 | `bba728882f37b5908bf808ef7ee4580c295b50f169f297d936061f5d7c07b885` |
+
+The schedule task is Ready, its last result is 0, and the next run is 2026-12-07 01:00 Philippine time. The plan remains provisional: its monthly source-egress projection is 7,230,596,601 bytes against the 3,221,225,472-byte budget. Monday's scheduled set is less than 20 hours after Sunday's full capture and will not end the provisional period; with the schedule unchanged, reassess after the Tuesday 2026-12-08 01:00 set. The guard remains active and may skip a run. These new Sunday sets passed checksum verification but have not been independently restored; the isolated restore results above apply to the Dec 5 protected sets.
 
 ## Offline restore preflight (not a restore)
 
@@ -124,7 +146,7 @@ Example (paths only; the passphrase is entered at the local hidden prompt):
 
     .\scripts\backup-vault-restore-offline.ps1 -Source sales -EncryptedSetDirectory "E:\offline\encrypted-output" -ChecksumHandoff "E:\offline\branchline-manifest-checksums.json" -PrivateKeyFile "E:\offline\recovery-private.pem" -OutputDirectory "E:\offline\restore-preflight-sales"
 
-This preflight does **not** import SQL/Auth data, recreate Storage buckets, upload Storage objects, or prove application transaction recovery. Do not treat `RESTORE_PREFLIGHT_PASS` as restore verification. The local Supabase apply and data-preservation comparisons remain open and must be completed before the registry can be marked restore-verified or scheduling can be registered.
+This preflight does **not** import SQL/Auth data, recreate Storage buckets, upload Storage objects, or prove application transaction recovery. Do not treat `RESTORE_PREFLIGHT_PASS` as restore verification. The local Supabase apply and key-free verifier are required before a set can be marked `restore_verified`. That status proves database/Auth/Storage recovery only; application compatibility and transaction-preservation checks remain separate requirements before cutover.
 
 ## Local Supabase restore apply
 
@@ -172,7 +194,7 @@ Owner-only `scripts/backup-vault-health.sql` was verified against the actual Bac
 ## Remaining owner-side recovery and operations gates
 
 No database passwords, server-only Storage credentials, or recovery keys have been exposed in chat or GitHub. Do not use public workflows to transfer production data. Keep the private key offline and use a separate isolated restore environment; never restore to production or staging. All four projects have production captures restored in isolation (4 December, `DATABASE_AUTH_STORAGE_MATCH`) and an unattended daily schedule with a 30-day egress guard and retention. Remaining:
-- the first representative daily set (Monday 2026-12-07) to end the provisional plan;
+- the first representative daily set (Tuesday 2026-12-08 at 01:00 Philippine time, if the schedule remains unchanged) to end the provisional plan;
 - owner-attended monthly restore verification (next due 2027-01-01);
 - automated database-set overlay restore;
 - masked Edge Function and Auth secret values, which must be kept from their authorized source.
