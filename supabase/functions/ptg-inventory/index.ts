@@ -153,7 +153,8 @@ Deno.serve(async request => {
         const stock = reports.map(report => {
           const row = quantities.find(item => item.location_name === report.location_name);
           const locationCode = macsbeLocationCodes.get(report.location_name) ?? null;
-          const canViewSerials = locationCode !== null && (account.role === "SYSTEM_ADMIN" || locationCode === account.branchCode) && linkedBranches.includes(locationCode);
+          const canViewSerials = account.role === "SYSTEM_ADMIN" ||
+            (locationCode !== null && locationCode === account.branchCode && linkedBranches.includes(locationCode));
           return {
             code: locationCode ?? report.location_name,
             locationCode,
@@ -241,14 +242,31 @@ Deno.serve(async request => {
       return { code: branch.code, locationCode: branch.code, name: branch.name, quantity: row?.quantity ?? null, serialized: row?.serialized ?? false, canViewSerials: account.role === "SYSTEM_ADMIN" || branch.code === account.branchCode };
     }).sort((a, b) => a.name.localeCompare(b.name));
     if (mode === "stock") return reply(200, { ok: true, quantity, serialized, scope, branches: branchStock });
-    const selectedBranch = branches.find(branch => branch.code === branchCode);
+    let selectedBranch = branches.find(branch => branch.code === branchCode);
+    if (branchCode !== undefined && !selectedBranch && account.role === "SYSTEM_ADMIN") {
+      const dealerIds = new Set(branches.map(branch => branch.dealer_id));
+      if (dealerIds.size !== 1) return reply(502, { message: "Could not verify the dealer inventory scope." });
+      const dealerId = branches[0].dealer_id;
+      const knownLocation = [...macsbeLocationCodes.values()].includes(branchCode);
+      if (knownLocation) {
+        const { data, error } = await sales.from("branches").select("id,code,name,dealer_id")
+          .eq("dealer_id", dealerId).eq("code", branchCode).maybeSingle();
+        if (error) throw error;
+        selectedBranch = data ?? undefined;
+      } else {
+        const { data, error } = await sales.from("ptg_location_quantity_reports").select("location_name")
+          .eq("dealer_id", dealerId).eq("location_name", branchCode).maybeSingle();
+        if (error) throw error;
+        if (!data) return reply(403, { message: "Inventory for this location is outside your PTG access." });
+      }
+      if (!selectedBranch) return reply(200, { ok: true, quantity: 0, serialized: false, scope, serials: [] });
+    }
     if (branchCode !== undefined && !selectedBranch) {
       return reply(403, { message: "Inventory for this branch is outside your PTG access." });
     }
-    if (!serialized) return reply(200, { ok: true, quantity, serialized, scope, serials: [] });
-
     const serials = [];
-    const serializedIds = stock.filter(row => row.serialized && (!selectedBranch || row.branch_id === selectedBranch.id)).map(row => row.branch_id);
+    const serializedIds = account.role === "SYSTEM_ADMIN" && selectedBranch ? [selectedBranch.id]
+      : stock.filter(row => row.serialized && (!selectedBranch || row.branch_id === selectedBranch.id)).map(row => row.branch_id);
     if (!serializedIds.length) return reply(200, { ok: true, quantity, serialized, scope, serials: [] });
     for (let first = 0; ; first += 1000) {
       const { data, error } = await sales.from("inventory_serials").select("branch_id,serial,received_on")
@@ -256,7 +274,7 @@ Deno.serve(async request => {
         .order("received_on", { ascending: true, nullsFirst: false }).order("branch_id").order("serial").range(first, first + 999);
       if (error) throw error;
       serials.push(...data.map(row => ({ serial: row.serial, receivedOn: row.received_on,
-        branch: branches.find(branch => branch.id === row.branch_id)?.name })));
+        branch: selectedBranch?.name ?? branches.find(branch => branch.id === row.branch_id)?.name })));
       if (data.length < 1000) break;
     }
     return reply(200, { ok: true, quantity, serialized, scope, serials });
