@@ -1,6 +1,25 @@
-# Branchline consolidated release candidate 2026.12.05.1 — HOLD (not deployed)
+# Branchline consolidated release 2026.12.05.1 — DEPLOYED 2026-12-06
 
 Prepared 2026-12-05. It supersedes the 2026.12.02.2 candidate in [consolidated-release-20261202.md](./consolidated-release-20261202.md) and adds five improvements to the Backup Vault and rollback work.
+
+## Production deployment record (2026-12-06)
+
+The owner authorized immediate deployment. The sections below describe the candidate as prepared and are kept for history; the HOLD wording in them is superseded by this record.
+
+| Project | Deployed commit | Edge Function | Live sequence |
+|---|---|---|---|
+| branchline (Sales Tracker) | 294f461 on main (candidate merged with hotfix #114) | `management-report-delivery` v1 (new) | 2026120501 |
+| first-megasaver-ptg | e9f20ed on migration/github-pages | `ptg-products` v42 (was v41) | 2026120501 |
+| megaframe-studio | 558af6d on main | `megaframe-editor-delivery` v11 (was v10) | 2026120202 |
+| flyer-studio | 7a83924 on main | `flyer-editor-delivery` v14 (was v13) | 2026120202 |
+
+- Sales SQL release bundle: a rollback dry-run passed, then the bundle was committed in one transaction. After the commit, the scheduled-report switch and the legacy write pause are off, all 11 release triggers are enabled, and business row counts are unchanged. No cron job or report secret was added.
+- Hotfix #114 (received-and-sold before stock entry) was already live. The release bundle does not modify its functions. The combined chain (existing promotions → #114 → candidate SQL and tests → #114 test) passed on a disposable PostgreSQL 17 database before the push.
+- New private MegaFrame/Flyer packages were uploaded without overwrite and read back with matching SHA-256 values before the controllers were redeployed. Earlier package objects remain for forward rollback.
+- All four GitHub Pages deploys succeeded. `qa/verify-hosted-updates.mjs` passed for all four apps locally and in the hosted workflow (rerun after the first attempt raced the PTG Pages deploy). Unauthenticated calls to all four functions are rejected.
+- PTG catalog pilot and display tags remain off. Staging was not touched.
+- Backup exception approved by the owner: the pre-deploy export stalled on slow Supabase pooler throughput, so deployment relied on the verified full sets from 2026-12-06 09:07 PHT plus the restore-verified December 5 sets. Sales writes after 09:07 are captured by the next successful backup run.
+- Still open: authenticated live checks of the MegaFrame/Flyer editor delivery and Sales workflows, and a post-deploy full backup.
 
 Scope exclusions:
 - P&L and profitability.

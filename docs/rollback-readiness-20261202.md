@@ -1,4 +1,6 @@
-# Rollback baseline for Branchline 2026.12.02.2 — HOLD
+# Rollback baseline for Branchline 2026.12.02.2
+
+Release 2026.12.05.1 was deployed to production on 2026-12-06; see [consolidated-release-20261205.md](./consolidated-release-20261205.md). The HOLD statements below record the pre-deployment state. Immediate pre-cutover production refs for forward rollback: branchline b53afa3 (hotfix #114), PTG c8374d1 with `ptg-products` v41, MegaFrame 63e70ef with controller v10, Flyer 0ecc8e9 with controller v13. The captured controllers and the earlier private package objects are retained. Roll back only forward, at a higher sequence; never restore a database snapshot.
 
 ## Verified source recovery set
 
