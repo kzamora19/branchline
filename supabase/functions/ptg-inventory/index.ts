@@ -39,7 +39,7 @@ Deno.serve(async request => {
       : linkedBranches.filter(code => code === account.branchCode);
     if (!codes.length) return reply(404, { message: "Sales Tracker inventory is unavailable for this branch." });
     const { data: branches, error: branchError } = await sales.from("branches")
-      .select("id,code,name").in("code", codes);
+      .select("id,code,name,dealer_id").in("code", codes);
     if (branchError || !branches?.length || new Set(branches.map(branch => branch.code)).size !== branches.length) {
       return reply(502, { message: "Could not identify the linked Sales Tracker branches." });
     }
@@ -61,6 +61,48 @@ Deno.serve(async request => {
       return reply(400, { message: "Choose a product barcode." });
     }
     const canonical = /^\d{1,7}$/.test(barcode) ? barcode.padStart(8, "0") : barcode;
+    if (mode === "stock") {
+      const dealerIds = new Set(branches.map(branch => branch.dealer_id));
+      if (dealerIds.size !== 1) return reply(502, { message: "Could not verify the dealer inventory scope." });
+      const dealerId = branches[0].dealer_id;
+      const { data: reports, error: reportError } = await sales.from("ptg_location_quantity_reports")
+        .select("location_name,reported_at,complete").eq("dealer_id", dealerId);
+      if (reportError && reportError.code !== "42P01" && reportError.code !== "PGRST205") throw reportError;
+      if (reports?.length) {
+        const { data: quantities, error: quantityError } = await sales.from("ptg_location_quantities")
+          .select("location_name,quantity,reported_at").eq("dealer_id", dealerId).eq("barcode", canonical);
+        if (quantityError) throw quantityError;
+        const branchLocations: Record<string, string> = {
+          CAU: "MEGASAVER CAUAYAN", ILA: "MEGASAVER ILAGAN (D.ALPHA)",
+          STG: "MEGASAVER SANTIAGO", TUG: "MEGASAVER TUGUEGARAO",
+        };
+        const current = quantities.find(item => item.location_name === branchLocations[account.branchCode]);
+        let assignedSerialized = false;
+        if (current?.quantity > 0) {
+          const assigned = branches.find(branch => branch.code === account.branchCode);
+          if (assigned) {
+            const { data, error } = await sales.from("inventory_stock").select("serialized")
+              .eq("branch_id", assigned.id).eq("barcode", canonical).maybeSingle();
+            if (error) throw error;
+            assignedSerialized = data?.serialized === true;
+          }
+        }
+        const stock = reports.map(report => {
+          const row = quantities.find(item => item.location_name === report.location_name);
+          const canViewSerials = report.location_name === branchLocations[account.branchCode];
+          return {
+            code: canViewSerials ? account.branchCode : report.location_name,
+            name: report.location_name,
+            quantity: row?.quantity ?? (report.complete ? 0 : null),
+            reportedAt: row?.reported_at ?? (report.complete ? report.reported_at : null),
+            serialized: canViewSerials && assignedSerialized,
+            canViewSerials,
+          };
+        }).sort((a, b) => a.name.localeCompare(b.name));
+        return reply(200, { ok: true, scope: "MACSBE quantity snapshots", branches: stock,
+          quantity: stock.reduce((sum, item) => sum + (item.quantity ?? 0), 0), serialized: assignedSerialized });
+      }
+    }
     const { data: stock, error: stockError } = await sales.from("inventory_stock")
       .select("branch_id,quantity,serialized").in("branch_id", ids).eq("barcode", canonical);
     if (stockError) throw stockError;
