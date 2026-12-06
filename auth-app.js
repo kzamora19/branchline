@@ -4127,6 +4127,58 @@
     });
   }
 
+  function recordedPsCoaching({facts,targets,ids,from,to}) {
+    return window.BranchlineAnalytics.executiveCoaching({
+      facts, targets, branchIds:[...ids], from, to,
+      sales:liveData.sales.filter(s=>!isTestSale(s,liveData.testPsIds)),
+      profiles:liveData.profiles.filter(p=>!isTestProfile(p)),
+      psCounts:liveData.psWalkins,
+    });
+  }
+
+  function openPsScorecardModal(psId) {
+    if (!["manager","district_manager","admin"].includes(currentProfile?.role)) return;
+    const A=window.BranchlineAnalytics,ids=scopeBranchIds(),month=anchorMonth(),today=localISODate();
+    const through=ui.period==="day"?periodDay():month===today.slice(0,7)?today:A.monthEnd(month);
+    const from=A.monthStart(month);
+    const validPeriod=month<=today.slice(0,7)&&through<=today&&through.slice(0,7)===month;
+    const targets=liveData.targets.filter(r=>ids.has(r.branch_id)&&r.month.slice(0,7)===month&&Number(r.amount)>0);
+    const row=validPeriod?recordedPsCoaching({facts:analyticsFacts(ids,"price",true),targets,ids,from,to:through}).find(r=>r.id===psId):null;
+    if (!row) {
+      openModal({title:"PS Performance Scorecard",readOnly:true,body:'<p role="alert">No active Product Specialist scorecard is available for this authorized scope and elapsed month.</p>'});
+      return;
+    }
+    const money=v=>v==null?"Unavailable":formatMoney(v);
+    const rate=v=>v==null?"Unavailable":(v*100).toFixed(1)+"%";
+    const metrics=[
+      ["Target achievement",rate(row.achievement)],
+      ["Customer conversion on counted days",rate(row.conversion)],
+      ["Average purchase",money(row.avgPurchase)],
+      ["Purchase sales per recorded purchase day",money(row.purchaseSalesPerPurchaseDay)],
+      ["Recorded purchase days",row.recordedPurchaseDays],
+      ["Counted days with no recorded purchase",row.countedNoPurchaseDays??"Unavailable"],
+      ["Longest consecutive counted no-purchase days",row.longestCountedNoPurchaseRun??"Unavailable"],
+      ["Multi-product invoice proxy",rate(row.multiProductRate)],
+      ["Repeat purchase share (same PS / period)",rate(row.repeatCustomerShare)],
+      ["Top recorded purchase category",row.topCategory||"Unavailable"],
+      ["Sales consistency","Verified attendance required"],
+      ["Reporting compliance","Verified reporting schedule required"],
+      ["Composite score","Unavailable — approved benchmarks and complete evidence required"],
+    ];
+    const progress=Number.isFinite(row.achievement)?Math.max(0,Math.min(100,row.achievement*100)):null;
+    const table=`<div class="connected-table-wrap"><table class="connected-table" data-ps-scorecard-metrics><thead><tr><th>Metric</th><th>Recorded indicator</th></tr></thead><tbody>${metrics.map(r=>`<tr>${r.map(v=>`<td>${escapeHTML(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    openModal({
+      title:row.name+" · Performance scorecard",wide:true,readOnly:true,
+      intro:branchName(row.branchId)+" · "+from+" to "+through+" · Selling price basis. Monthly target rounded up to ₱50,000. Recorded indicators are not an approved personnel rating.",
+      body:`<p>${progress===null?"Target unavailable":`<progress max="100" value="${progress}" aria-label="Recorded target achievement" style="width:100%"></progress> ${escapeHTML(rate(row.achievement))}`}</p>${table}<p class="an-note">Purchase days are not verified attendance. Missing counted days break no-purchase streaks. Repeat purchase shares for small cohorts are withheld. These indicators do not establish complete sales recording.</p><button type="button" class="button button-outline button-small" data-scorecard-evidence="${escapeHTML(row.id)}">View recorded sales for ${escapeHTML(row.name)}</button> <button type="button" class="button button-outline button-small" data-ps-scorecard-back>Back to PS sales</button>`,
+      onReady:form=>{
+        window.BranchlineTableUI?.enhance(form);
+        form.querySelector("[data-ps-scorecard-back]").addEventListener("click",()=>openPsDetailModal(psId));
+        form.querySelector("[data-scorecard-evidence]").addEventListener("click",()=>openExecutiveDrilldown({psId}));
+      },
+    });
+  }
+
   function executiveDashboardPanel() {
     if (!["manager","district_manager","admin"].includes(currentProfile.role)) return "";
     const A = window.BranchlineAnalytics, ids = scopeBranchIds(), month = anchorMonth(), today = localISODate();
@@ -4168,7 +4220,7 @@
     const money = v=>v==null?"Unavailable":formatMoney(v);
     const rate = v=>v==null?"Unavailable":(v*100).toFixed(1)+"%";
     const card=(label,value,note)=>`<article class="connected-metric"><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong><small>${escapeHTML(note)}</small></article>`;
-    const cards=[
+    const kpiCards=[
       card("Recorded net sales",money(m.actual),m.yoy==null?`${currentCoverage.observed}/${currentCoverage.expected} selling branch-days with evidence; YoY unconfirmed`:`${rate(m.yoy)} vs same elapsed month last year`),
       card("Recorded monthly target achievement",rate(m.achievement),`Target: ${money(m.target)} · ${currentCoverage.complete?"recorded coverage":"partial or unconfirmed coverage"}`),
       card("Projected month-end",money(m.forecast.value),m.forecast.status==="projected"?"Projection, not a commitment":m.forecast.status==="final"?"Recorded month result":m.forecast.status==="coverage"?"Elapsed selling-day coverage unconfirmed":"Insufficient data"),
@@ -4179,7 +4231,9 @@
       card("Gross profit margin","Unavailable","Verified acquisition-cost records required"),
       card("Net income","Unavailable","Verified income and expense records required"),
       card("Net profit margin","Unavailable","Verified income and expense records required")
-    ].join("");
+    ];
+    const cards=kpiCards.slice(0,6).join("");
+    const financialCards=kpiCards.slice(6).join("");
     const scaleMax=Math.max(1,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value),...m.expectedSeries.map(p=>p.value));
     const scaleMin=Math.min(0,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value));
     const pts=points=>points.map(p=>`${40+(p.day-1)*680/Math.max(1,m.series.days-1)},${185-(p.value-scaleMin)*155/(scaleMax-scaleMin)}`).join(" ");
@@ -4196,15 +4250,15 @@
     const groupTable=(title,rows)=>`<h3>${esc(title)}</h3><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Group</th><th>Purchase invoices</th><th>Recorded sales</th></tr></thead><tbody>${rows.length?rows.map(r=>`<tr><td>${esc(r.key)}</td><td>${r.count}</td><td>${esc(money(r.amount))}</td></tr>`).join(""):'<tr><td colspan="3">No detail records available.</td></tr>'}</tbody></table></div>`;
     const operations=`<details><summary>Returns, fulfillment and staff sales</summary><p class="an-note">Transaction-detail data only; historical monitoring summaries are excluded from these breakdowns. Staff role reflects the current recorded profile, not historical assignments. Delivery Guarranty is separate from sales.</p><div class="connected-metrics">${card("Recorded purchase sales",money(ops.purchases?ops.gross:null),`${ops.purchases} purchase invoice(s)`)}${card("Recorded return value",money(ops.returnInvoices?ops.returned:ops.purchases?0:null),`${ops.returnInvoices} invoice(s) with negative-quantity lines`)}${card("Return value / purchase sales",rate(ops.returnValueRatio),"Period value ratio; not a product defect or cohort return rate")}${card("Recorded Delivery Guarranty",money(ops.fulfillment.some(r=>r.key==="Delivery")?ops.feesTotal:null),`${ops.feeMissing} deliveries with no fee record; partial amounts possible`)}</div><p><button type="button" class="button button-outline button-small" data-executive-returns>View recorded return reasons</button></p>${groupTable("Staff sales (net)",ops.staff)}${groupTable("Fulfillment (purchase sales)",ops.fulfillment)}<p class="an-note">${ops.unknown} invoice(s) have no valid detail lines for these breakdowns.</p></details>`;
     const geography=`<details id="r6-geography"><summary>Geographical purchase activity</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>City / Municipality</th><th>Barangay</th><th>Purchase invoices</th><th>Recorded purchase sales</th></tr></thead><tbody>${ops.geography.length?ops.geography.map(r=>`<tr><td>${esc(r.city)}</td><td>${esc(r.barangay)}</td><td>${r.count}</td><td>${esc(money(r.amount))}</td></tr>`).join(""):'<tr><td colspan="4">No location group meets the minimum reporting threshold.</td></tr>'}</tbody></table></div><p class="an-note">Aggregated purchase activity only. ${ops.suppressedGeographyGroups} small groups withheld (fewer than five distinct recorded customer names); no customer names or individual addresses are shown. Missing address records and historical summary-only sales are excluded.</p></details>`;
-    const from=A.monthStart(month),staff=liveData.profiles.filter(p=>!isTestProfile(p));
+    const from=A.monthStart(month);
     const eligibleSales=liveData.sales.filter(s=>!isTestSale(s,liveData.testPsIds));
-    const coaching=A.executiveCoaching({facts,sales:eligibleSales,profiles:staff,targets,psCounts:liveData.psWalkins,branchIds:[...ids],from,to:through});
+    const coaching=recordedPsCoaching({facts,targets,ids,from,to:through});
     const customers=A.executiveCustomers({sales:eligibleSales,facts,branchIds:[...ids],from,to:through});
     const reportTable=(headers,rows)=>`<div class="connected-table-wrap"><table class="connected-table"><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`).join(""):`<tr><td colspan="${headers.length}">No records available.</td></tr>`}</tbody></table></div>`;
     const coachingHeaders=["Branch","PS","Recorded net sales","Monthly target","Achievement","Recorded purchase days","Purchase invoices","Avg. purchase","Purchase sales / purchase day","Multi-product invoices","Counted days","Counted days with no recorded purchase","Longest consecutive counted no-purchase days","Conversion on counted days","Repeat purchase share (same PS / period)","Top category"];
     const coachingRows=coaching.map(r=>[branchName(r.branchId),r.name,money(r.net),money(r.target),rate(r.achievement),r.recordedPurchaseDays,r.purchaseInvoices,money(r.avgPurchase),money(r.purchaseSalesPerPurchaseDay),rate(r.multiProductRate),r.assistDays,r.countedNoPurchaseDays??"Unavailable",r.longestCountedNoPurchaseRun??"Unavailable",rate(r.conversion),rate(r.repeatCustomerShare),r.topCategory||"Unavailable"]);
     const scoreLabels={achievement:"Target achievement",conversion:"Customer conversion",average:"Average transaction value",attachment:"Product attachment",consistency:"Sales consistency",compliance:"Reporting compliance"};
-    const scorecardHTML=`<section id="r6-ps-scorecard" aria-label="PS Performance Scorecard"><h3>PS Performance Scorecard</h3><p class="an-note">Proposed weights · current active PS only · AE excluded. Monthly target rounded up to ₱50,000. Recorded indicators are not an approved personnel rating.</p><details><summary>Preview scorecard weights</summary><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">${Object.entries(A.executiveScorecardWeights).map(([key,w])=>`<label>${esc(scoreLabels[key])} (%) <input type="number" min="0" max="100" step="1" value="${w}" data-r6-score-weight="${key}" style="width:100%"/></label>`).join("")}</div><button type="button" class="button button-outline button-small" data-r6-score-preview>Validate draft weights</button><p data-r6-score-status role="status">Proposed total: 100%. Draft only; not saved as management policy.</p><h4>Benchmark calibration sandbox</h4><p class="an-note">Enter proposed benchmarks and fictional sample observations to test the formula. No employee ratings, rankings, attendance assumptions or saved policy are produced. Percentage inputs use 0–100; the average purchase input uses pesos.</p><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Indicator</th><th>Proposed benchmark</th><th>Fictional sample</th></tr></thead><tbody>${Object.keys(A.executiveScorecardWeights).map(key=>`<tr><td>${esc(scoreLabels[key])} (${key==="average"?"₱":"%"})</td><td><input aria-label="${esc(scoreLabels[key])} proposed benchmark" type="number" min="0.01" ${key==="average"||key==="achievement"?"":'max="100"'} step="0.01" data-score-benchmark="${key}"></td><td><input aria-label="${esc(scoreLabels[key])} fictional sample" type="number" min="0" ${key==="average"||key==="achievement"?"":'max="100"'} step="0.01" data-score-sample="${key}"></td></tr>`).join("")}</tbody></table></div><button type="button" class="button button-outline button-small" data-score-sandbox>Test fictional score</button><p data-score-sandbox-status role="status">Enter benchmarks and sample observations for weighted indicators.</p></details>${coaching.length?coaching.slice(0,100).map(r=>{const progress=Number.isFinite(r.achievement)?Math.max(0,Math.min(100,r.achievement*100)):null;return `<details><summary>${esc(r.name)} · ${esc(branchName(r.branchId))} · recorded achievement ${esc(rate(r.achievement))}</summary><p>${progress===null?"Target unavailable":`<progress max="100" value="${progress}" aria-label="Recorded target achievement" style="width:100%"></progress> ${esc(rate(r.achievement))}`}</p>${reportTable(["Metric","Recorded indicator"],[["Target achievement",rate(r.achievement)],["Customer conversion on counted days",rate(r.conversion)],["Average purchase",money(r.avgPurchase)],["Purchase sales per recorded purchase day",money(r.purchaseSalesPerPurchaseDay)],["Recorded purchase days",r.recordedPurchaseDays],["Counted days with no recorded purchase",r.countedNoPurchaseDays??"Unavailable"],["Longest consecutive counted no-purchase days",r.longestCountedNoPurchaseRun??"Unavailable"],["Multi-product invoice proxy",rate(r.multiProductRate)],["Repeat purchase share (same PS / period)",rate(r.repeatCustomerShare)],["Top recorded purchase category",r.topCategory||"Unavailable"],["Sales consistency","Verified attendance required"],["Reporting compliance","Verified reporting schedule required"],["Composite score","Unavailable — approved benchmarks and complete evidence required"]])}<button type="button" class="button button-outline button-small" data-scorecard-evidence="${esc(r.id)}">View recorded sales for ${esc(r.name)}</button></details>`;}).join(""):"<p>No active PS records in the selected scope.</p>"}${coaching.length>100?"<p>First 100 PS records displayed; the management coaching export contains all recorded rows.</p>":""}</section>`;
+    const scorecardHTML=`<section id="r6-ps-scorecard" aria-label="PS Performance Scorecard"><details><summary>PS Performance Scorecard tools</summary><p class="an-note">Open a Product Specialist in the ranking or individual targets table, then select Performance scorecard to review their recorded indicators. Proposed weights · current active PS only · AE excluded. Monthly target rounded up to ₱50,000. Recorded indicators are not an approved personnel rating.</p><details><summary>Preview scorecard weights</summary><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">${Object.entries(A.executiveScorecardWeights).map(([key,w])=>`<label>${esc(scoreLabels[key])} (%) <input type="number" min="0" max="100" step="1" value="${w}" data-r6-score-weight="${key}" style="width:100%"/></label>`).join("")}</div><button type="button" class="button button-outline button-small" data-r6-score-preview>Validate draft weights</button><p data-r6-score-status role="status">Proposed total: 100%. Draft only; not saved as management policy.</p><h4>Benchmark calibration sandbox</h4><p class="an-note">Enter proposed benchmarks and fictional sample observations to test the formula. No employee ratings, rankings, attendance assumptions or saved policy are produced. Percentage inputs use 0–100; the average purchase input uses pesos.</p><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Indicator</th><th>Proposed benchmark</th><th>Fictional sample</th></tr></thead><tbody>${Object.keys(A.executiveScorecardWeights).map(key=>`<tr><td>${esc(scoreLabels[key])} (${key==="average"?"₱":"%"})</td><td><input aria-label="${esc(scoreLabels[key])} proposed benchmark" type="number" min="0.01" ${key==="average"||key==="achievement"?"":'max="100"'} step="0.01" data-score-benchmark="${key}"></td><td><input aria-label="${esc(scoreLabels[key])} fictional sample" type="number" min="0" ${key==="average"||key==="achievement"?"":'max="100"'} step="0.01" data-score-sample="${key}"></td></tr>`).join("")}</tbody></table></div><button type="button" class="button button-outline button-small" data-score-sandbox>Test fictional score</button><p data-score-sandbox-status role="status">Enter benchmarks and sample observations for weighted indicators.</p></details></details></section>`;
     const coachingHTML=`<details><summary>PS coaching indicators</summary>${reportTable(coachingHeaders,coachingRows)}<p class="an-note">Current active PS roster only; AE excluded. Monthly targets use the branch target divided by active PS count, rounded upward to ₱50,000. Purchase days are not verified attendance; counted no-purchase days are based only on recorded assisted-count dates and observed purchases. Missing dates break the streak. These indicators do not prove attendance or complete sales recording. Repeat purchases use identified name/location groups for the same PS and period; small cohorts are withheld. This does not measure customer retention across employees. No composite score is published without validated attendance, reporting coverage and approved scoring benchmarks.</p></details>`;
     const customerHTML=`<details id="customer-intelligence-review"><summary>Recorded customer retention and purchase frequency</summary><div class="connected-metrics">${card("Active customer groups",customers.active??"Unavailable","Same normalized name, city and barangay within a branch")}${card("Repeat purchase share",rate(customers.repeatRate),"More than one recorded purchase invoice through cutoff")}${card("First recorded purchase in period",customers.firstObserved??"Unavailable","Active groups with no earlier recorded purchase")}${card("Returning from prior periods",customers.returningFromPrior??"Unavailable","Active groups with an earlier recorded purchase")}${card("Purchase frequency",customers.frequency==null?"Unavailable":customers.frequency.toFixed(2),"Invoices per active group in period")}${card("Average recorded lifetime net sales",money(customers.averageRecordedLifetime),"Available transaction history only")}${card("No recorded purchase in 90+ days",customers.inactive90??"Unavailable","Historical customer groups; not confirmed inactivity")}</div><h3>Recorded purchase recency</h3>${customers.recency?reportTable(["Days since last recorded purchase","Customer groups","Share"],customers.recency.map(r=>[r.label,r.count,rate(r.share)])):"<p>Recency distribution unavailable or withheld to protect small groups.</p>"}<p class="an-note">Recency is measured from the selected reporting cutoff using available historical purchase invoices, not confirmed inactivity. Groups below five are withheld; ${customers.unidentified} purchase invoice(s) lack identity/address fields. No cross-branch identity matching, marketing consent inference or individual customer information.</p></details>`;
     const previousMonth = A.shiftMonth(month, -1);
@@ -4267,7 +4321,7 @@
     ];
     const questionKeys=["target-pace","projection","ps-coaching","replenishment","promotion-products","expiring-promotions","barangays","transfers","data-quality","campaign-evidence","customer-intelligence","management-reports"];
     const questionsHTML=`<div aria-label="Suggested management questions">${questions.map(([q,a,target],index)=>`<details data-r6-management-question="${questionKeys[index]}"><summary>${esc(q)}</summary><p>${esc(a)}</p>${target?`<button type="button" class="button button-outline button-small" data-r6-evidence="${esc(target)}">View supporting analysis</button>`:""}</details>`).join("")}</div>`;
-    const actionHTML=`<section aria-label="Management review assistant"><h3>Management review assistant</h3><p class="an-note">Rule-based review suggestions from currently recorded evidence. No records are modified, no paid AI service is used, and no cause is assumed.</p>${questionsHTML}${actions.length?reportTable(["Priority","Suggested action","Reason"],actions.map(r=>[r.priority,r.title,r.detail])):'<p>No review prompts triggered by the available indicators. This does not certify data completeness.</p>'}</section>`;
+    const actionHTML=`<section aria-label="Management review assistant"><details><summary>Management review assistant</summary><p class="an-note">Rule-based review suggestions from currently recorded evidence. No records are modified, no paid AI service is used, and no cause is assumed.</p>${questionsHTML}${actions.length?reportTable(["Priority","Suggested action","Reason"],actions.map(r=>[r.priority,r.title,r.detail])):'<p>No review prompts triggered by the available indicators. This does not certify data completeness.</p>'}</details></section>`;
     const health=A.executiveInventoryHealth(stockRows);
     const healthByPosition=new Map(health.flatMap(g=>g.rows.map(r=>[JSON.stringify([r.branchId,r.barcode]),g.label])));
     const stockHeaders=["Branch","Barcode","Product","Inventory health","Current units","90-day recorded net units","90-day recorded net sales","ABC (recorded positive net sales)","XYZ (weekly purchase variability)","Days of supply","Detail coverage","Known 90+ day serials","Review signal"];
@@ -4297,7 +4351,7 @@
     }
     const dailyDetail=`<details><summary>Daily source breakdown and transaction drill-down</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Date</th><th>Recorded net sales</th><th>Coverage</th><th>Details</th></tr></thead><tbody>${dayRows.join("")}</tbody></table></div><p class="an-note">Invoice details use recorded transaction data, which may differ from authoritative historical summary amounts. Existing authorization and transaction actions are preserved.</p></details>`;
     const status=m.achievement==null||m.expected==null?"Target pace cannot be evaluated with the available records.":m.achievement>=m.expected?"Recorded sales are on or above expected pace.":"Recorded sales are behind expected pace. Review the existing traffic and brand insights.";
-    return `<section class="connected-panel" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p><div id="r6-executive-kpis" class="connected-metrics">${cards}</div>${chart}<p><button type="button" class="button button-outline" data-r6-drill-open>Explore company-to-transaction drill-down</button></p><p role="status">${escapeHTML(status)}</p>${actionHTML}${qualityHTML}${periodTable}${operations}${geography}${scorecardHTML}${coachingHTML}${customerHTML}${driverHTML}${campaignHTML}${healthHTML}${transferHTML}${stockHTML}${reports}${dailyDetail}<p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
+    return `<section class="connected-panel executive-overview" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p><details id="r6-executive-kpis" open><summary>Key sales indicators</summary><div class="connected-metrics">${cards}</div><details><summary>Financial indicators · verified cost records required</summary><div class="connected-metrics">${financialCards}</div></details></details><details><summary>Sales pace chart</summary>${chart||'<p>No recorded sales series available.</p>'}</details><p><button type="button" class="button button-outline" data-r6-drill-open>Explore company-to-transaction drill-down</button></p><p role="status">${escapeHTML(status)}</p><div class="overview-section-list"><h3>Sales and campaign performance</h3>${periodTable}${driverHTML}${operations}${campaignHTML}${dailyDetail}<h3>People and customers</h3>${scorecardHTML}${coachingHTML}${customerHTML}${geography}<h3>Inventory</h3>${healthHTML}${transferHTML}${stockHTML}<h3>Management and data quality</h3>${actionHTML}${qualityHTML}${reports}</div><p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
   }
 
   function renderOverview() {
@@ -4322,13 +4376,13 @@
           charts.push(pieChart("Sales by branch", label, rows.map(row => ({ label: row.branch.name, value: row.actual })), { tableKey: "branches" }));
         }
         charts.push(brandPie("Sales by brand", label, brands.map(row => ({ label: row.brand, value: row.actual }))));
-        return `${executiveDashboardPanel()}<div class="connected-metrics">
+        return `${executiveDashboardPanel()}<details class="overview-summary" open><summary>Sales totals</summary><div class="connected-metrics">
             <article class="connected-metric"><span>Branches in view</span><strong>${rows.length}</strong></article>
             <article class="connected-metric"><span>Sales · ${escapeHTML(label)}</span><strong>${formatMoney(totalSales)}</strong></article>
             <article class="connected-metric"><span>${periodTargetLabel}</span><strong>${formatMoney(totalTarget)}</strong></article>
             <article class="connected-metric"><span>Year-to-date sales</span><strong>${formatMoney(totalYtd)}</strong><small>YTD target ${formatMoney(totalYtdTarget)} · ${percent(totalYtd, totalYtdTarget)}</small></article>
-          </div>
-          <div class="connected-charts">${charts.join("")}</div>
+          </div></details>
+          <details class="overview-summary"><summary>Sales charts</summary><div class="connected-charts">${charts.join("")}</div></details>
           ${overviewPaymentPanels("pies")}
           ${liveData.inventoryPending ? panel("Manager attention", "", '<p role="status">Loading inventory data…</p>') : managementAttentionPanel(rows, brands)}${psRankingPanel()}${psCompositePanel()}${psIndividualTargetPanel()}${managementReportPanel()}`;
       },
@@ -10014,6 +10068,20 @@
       sheet: "PS sales",
       showBrand: true,
     });
+    if (["manager","district_manager","admin"].includes(currentProfile?.role)
+      && person.role==="ps" && person.active && !isTestProfile(person)
+      && scopeBranchIds().has(person.branch_id)) {
+      const actions=modalRoot?.querySelector(".dlg-head-actions");
+      if (actions) {
+        const scorecard=document.createElement("button");
+        scorecard.type="button";
+        scorecard.className="button button-outline button-small";
+        scorecard.textContent="Performance scorecard";
+        scorecard.setAttribute("aria-label","View performance scorecard for "+person.full_name);
+        scorecard.addEventListener("click",()=>openPsScorecardModal(psId));
+        actions.prepend(scorecard);
+      }
+    }
     // Individual certificates remain accessible from the table's name/detail
     // dialog even though the redundant Top Performer cards were removed.
     if (!demoStore && activePage === "overview"
@@ -10571,7 +10639,12 @@
     const r6Evidence=event.target.closest("[data-r6-evidence]");
     if(r6Evidence&&["manager","district_manager","admin"].includes(currentProfile.role)){
       const target=document.getElementById(r6Evidence.dataset.r6Evidence);
-      if(target){if(target.tagName==="DETAILS")target.open=true;target.scrollIntoView({block:"start"});}
+      if(target){
+        if(target.tagName==="DETAILS")target.open=true;
+        target.querySelector(":scope > details")?.setAttribute("open","");
+        for(let parent=target.parentElement;parent;parent=parent.parentElement)if(parent.tagName==="DETAILS")parent.open=true;
+        target.scrollIntoView({block:"start"});
+      }
     }
     const periodEvidence = event.target.closest("[data-period-evidence-from]");
     if (periodEvidence && ["manager","district_manager","admin"].includes(currentProfile?.role)) {

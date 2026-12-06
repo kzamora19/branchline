@@ -34,4 +34,5 @@ jobs:
           mkdir -p "$RUNNER_TEMP/candidate-web"
           ln -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/candidate-web/branchline"
           python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/candidate-web" >/tmp/candidate-web.log 2>&1 &
+          node tests/official-analytics-browser.cjs --overview-scorecards
           node tests/official-analytics-browser.cjs

@@ -50,7 +50,7 @@ test("R6 dashboard is restricted to managers and uses selling prices with test s
   assert.match(body,/\["manager","district_manager","admin"\]\.includes\(currentProfile.role\)/);
   assert.match(body,/analyticsFacts\(ids, "price", true\)/);
   assert.match(body,/Verified acquisition-cost records required/);
-  assert.match(app,/executiveDashboardPanel\(\)\}<div class="connected-metrics">/);
+  assert.match(app,/executiveDashboardPanel\(\)\}<details class="overview-summary" open><summary>Sales totals/);
 });
 
 

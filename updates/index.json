@@ -11,7 +11,7 @@
         "/branchline/apps/"
       ],
       "stamp": "script",
-      "sequence": 2026120601
+      "sequence": 2026120602
     },
     {
       "app": "ptg",
@@ -47,5 +47,5 @@
       "sequence": 2026120202
     }
   ],
-  "workspaceVersion": "2026.12.06.1"
+  "workspaceVersion": "2026.12.06.2"
 }

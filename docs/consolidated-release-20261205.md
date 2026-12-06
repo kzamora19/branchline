@@ -36,7 +36,15 @@ The follow-up web releases were deployed after the candidate regression workflow
 - Change password is available from the Workspace account dropdown and delegates to the app's own password action. Settings is labeled **Device notifications**.
 - No production database migration was included in this follow-up. Scheduled management reports remain off; the PTG catalog pilot and display-tag tracking remain off; staging remains untouched.
 - PTG build and targeted regression checks passed; the four Sales candidate workflows passed; hosted verification passed for all four apps. The live authenticated user flows were not independently checked in the browser because the available browser session was signed out.
-- The post-deploy scheduled full backup later failed for Sales after three attempts while the other three projects passed checksum verification. A full retry is running after the owner confirmed BitLocker is 100% encrypted with Protection On; its outcome and restore verification are pending.
+- The post-deploy full backup and its 19:39 retry both failed for Sales after three attempts (`EXPORT_TOOL_FAILED`); PTG, MegaFrame and Flyer passed checksum verification. The retry finished at 20:13 PHT after the owner confirmed BitLocker is 100% encrypted with Protection On. A successful fresh Sales backup and independent restore verification remain pending.
+
+### Product details and Overview refinement
+
+- PTG web release **2026.12.06.8** (`500ffee`) is published: Visible price timeline and Central promotion registry are shown only to System Admins in Product Details. Branch users no longer request the registry preview; ordinary price warnings and printing are unchanged. The MACSBE source label is removed from the stock dialog, and the clickable quantity is larger and bolder.
+- Sales web release **2026.12.06.2** moves each PS's recorded performance indicators into a read-only popup opened with **Performance scorecard** from their individual Sales dialog. **Back to PS sales** returns to that person's breakdown, and the recorded-sales evidence drill-down remains available. Scope, active-PS eligibility, selling-price calculations, privacy thresholds and unavailable-data safeguards are unchanged.
+- Overview groups analyses under Sales and campaign performance, People and customers, Inventory, and Management and data quality. Sales totals, charts, key indicators, financial placeholders, scorecard tools and management review content are collapsible; only six sales indicators appear in the main KPI grid.
+- Targeted Sales regression checks and synthetic browser checks passed for administrator, district manager and manager, including exact agreement with coaching-report figures and a narrow-screen popup. The broader analytics browser test reproduces its existing Comparison input visibility assertion failure on unchanged production code; it is not claimed as passing.
+- No database or Edge Function deployment is required for these UI refinements. Staging and current business data are unchanged.
 
 Scope exclusions:
 - P&L and profitability.

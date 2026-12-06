@@ -14,6 +14,70 @@ const assert = require("node:assert/strict");
     assert.equal(await page.locator("#demo-role").inputValue(),"admin");
     assert.equal(await page.locator("#login-form").isVisible(),false);
     await panel.waitFor({timeout:30000});
+    if(process.argv.includes("--overview-scorecards")){
+      const totals=page.locator("details.overview-summary").filter({has:page.locator("summary").getByText("Sales totals",{exact:true})});
+      const kpis=panel.locator("#r6-executive-kpis");
+      assert.equal(await kpis.locator(":scope > .connected-metrics > article").count(),6);
+      await kpis.locator(":scope > summary").click();
+      assert.equal(await kpis.locator(":scope > .connected-metrics").isVisible(),false);
+      await kpis.locator(":scope > summary").click();
+      await totals.locator(":scope > summary").click();
+      assert.equal(await totals.locator(".connected-metrics").isVisible(),false);
+      await totals.locator(":scope > summary").click();
+      assert.equal(await panel.locator("[data-scorecard-evidence]").count(),0,"Individual scorecards must not crowd Overview");
+      const charts=page.locator("details.overview-summary").filter({has:page.locator("summary").getByText("Sales charts",{exact:true})});
+      assert.equal(await charts.getAttribute("open"),null);
+      await charts.locator(":scope > summary").click();
+      assert.equal(await charts.locator(".connected-charts").isVisible(),true);
+      for(const role of ["admin","manager","district_manager"]){
+        await page.locator("#demo-role").selectOption(role);
+        await panel.waitFor();
+        const ranking=page.locator('section[data-pie-source="psrank"]');
+        const toggle=ranking.getByRole("button",{name:"Product Specialist ranking",exact:true});
+        if(await toggle.getAttribute("aria-expanded")==="false")await toggle.click();
+        const first=ranking.locator("[data-ps-detail]").first();
+        const name=await first.locator("td").nth(1).textContent();
+        const coaching=panel.locator("details").filter({has:page.locator("summary").getByText("PS coaching indicators",{exact:true})});
+        const recorded=await coaching.getByRole("row",{includeHidden:true}).filter({has:page.getByRole("cell",{name,exact:true,includeHidden:true})}).locator("td").allTextContents();
+        await first.click();
+        const sales=page.getByRole("dialog",{name:name+" · sales",exact:true});
+        await sales.waitFor();
+        const rows=await sales.locator("[data-breakdown-lines] tbody").innerText();
+        await sales.getByRole("button",{name:"View performance scorecard for "+name,exact:true}).click();
+        const score=page.getByRole("dialog",{name:name+" · Performance scorecard",exact:true});
+        await score.waitFor();
+        assert.equal(await score.locator("[data-ps-scorecard-metrics] tbody tr").count(),13);
+        for(const [metric,column] of [["Target achievement",4],["Average purchase",7],["Purchase sales per recorded purchase day",8],["Recorded purchase days",5],["Customer conversion on counted days",13]]){
+          const value=score.getByRole("row").filter({has:page.getByRole("cell",{name:metric,exact:true})}).locator("td").nth(1);
+          assert.equal(await value.textContent(),recorded[column],metric+" must match the existing coaching report");
+        }
+        assert.match(await score.locator(".dlg-intro").textContent(),/Selling price basis/);
+        assert.match(await score.getByRole("row",{name:/Composite score/}).textContent(),/approved benchmarks and complete evidence required/);
+        await score.getByRole("button",{name:"Back to PS sales",exact:true}).click();
+        await sales.waitFor();
+        assert.equal(await sales.locator("[data-breakdown-lines] tbody").innerText(),rows);
+        await sales.getByRole("button",{name:"View performance scorecard for "+name,exact:true}).click();
+        await score.getByRole("button",{name:"View recorded sales for "+name,exact:true}).click();
+        const drill=page.getByRole("dialog",{name:"Universal analytical drill-down"});
+        await drill.waitFor();
+        assert.ok((await drill.locator(".dlg-intro").textContent()).endsWith("· "+name+"."));
+        await drill.getByRole("button",{name:"Close",exact:true}).last().click();
+      }
+      await page.setViewportSize({width:390,height:844});
+      await page.locator('section[data-pie-source="psrank"] [data-ps-detail]').first().click();
+      await page.getByRole("button",{name:/View performance scorecard for/}).click();
+      const mobileScore=page.getByRole("dialog",{name:/· Performance scorecard$/});
+      await mobileScore.waitFor();
+      const bounds=await mobileScore.boundingBox();
+      assert.ok(bounds.x>=0&&bounds.x+bounds.width<=391,"Scorecard must fit a narrow viewport");
+      await mobileScore.getByRole("button",{name:"Close",exact:true}).last().click();
+      await page.locator("#demo-role").selectOption("ps");
+      await panel.waitFor({state:"detached"});
+      assert.equal(await page.locator("[data-ps-scorecard-metrics]").count(),0);
+      assert.deepEqual(errors,[]);
+      console.log("PASS: collapsible Overview, three management roles, individual scorecard, evidence drill-down and return to unchanged PS sales.");
+      return;
+    }
     await page.evaluate(() => {
       const help = window.BranchlineHelpPanel.create({ document });
       help.open("assistant", "sales-tracker");
@@ -95,6 +159,7 @@ const assert = require("node:assert/strict");
     assert.match(await returnReport.locator("[data-return-report-status]").textContent(), /synthetic demo/);
     await returnReport.getByRole("button", { name: "Close", exact: true }).last().click();
     const scorecard=panel.getByRole("region",{name:"PS Performance Scorecard"});
+    await scorecard.getByText("PS Performance Scorecard tools",{exact:true}).click();
     await scorecard.getByText("Preview scorecard weights",{exact:true}).click();
     await scorecard.getByRole("button",{name:"Validate draft weights"}).click();
     assert.match(await scorecard.locator("[data-r6-score-status]").textContent(),/Draft valid: 100%/);
@@ -112,13 +177,18 @@ const assert = require("node:assert/strict");
     await scorecard.getByRole("button",{name:"Test fictional score"}).click();
     assert.match(await scorecard.locator("[data-score-sandbox-status]").textContent(),/Fictional simulation: 100.00 \/ 100/);
 
-    const personEvidence = scorecard.locator("[data-scorecard-evidence]").first();
-    await personEvidence.locator("..").locator("summary").click();
-    const personMetrics=personEvidence.locator("..");
+    const ranking=page.locator('section[data-pie-source="psrank"]');
+    const rankingToggle=ranking.getByRole("button",{name:"Product Specialist ranking",exact:true});
+    if(await rankingToggle.getAttribute("aria-expanded")==="false")await rankingToggle.click();
+    const psRow=ranking.locator("[data-ps-detail]").first();
+    const name=await psRow.locator("td").nth(1).textContent();
+    await psRow.click();
+    await page.getByRole("button",{name:"View performance scorecard for "+name,exact:true}).click();
+    const personMetrics=page.getByRole("dialog",{name:name+" · Performance scorecard",exact:true});
+    const personEvidence=personMetrics.locator("[data-scorecard-evidence]");
     for(const label of ["Purchase sales per recorded purchase day","Recorded purchase days","Counted days with no recorded purchase","Longest consecutive counted no-purchase days","Repeat purchase share (same PS / period)","Top recorded purchase category"]){
       assert.ok(await personMetrics.getByRole("cell",{name:label,exact:true}).isVisible(),label+" missing");
     }
-    const name = (await personEvidence.textContent()).replace("View recorded sales for ", "");
     await personEvidence.click();
     const personDrill = page.getByRole("dialog", { name: "Universal analytical drill-down" });
     assert.ok((await personDrill.locator(".dlg-intro").textContent()).endsWith(`· ${name}.`));

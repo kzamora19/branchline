@@ -613,8 +613,18 @@ input[name="salesperson_code"], .bulk-grid-sales-code input[name$="_4"], .salesp
 .purchase-history-table tbody tr { height: 37px; }
 .purchase-history-table td { padding-block: 0; line-height: 16px; white-space: nowrap; }
 .sales-breakdown-dialog .dlg-form { gap: 8px; padding-top: 10px; }
+.sales-breakdown-dialog .dlg-head { flex-wrap: wrap; gap: 8px; }
+.sales-breakdown-dialog .dlg-head-actions { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; max-width: 100%; }
 .sales-breakdown-context { display: grid; gap: 6px; }
 .sales-breakdown-context .an-note { margin: 0; }
+.overview-summary, .executive-overview > details, .overview-section-list > details, .overview-section-list > section {
+  margin: 12px 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px;
+}
+.overview-summary > summary, .executive-overview > details > summary, .overview-section-list > details > summary,
+.overview-section-list > section > details > summary { cursor: pointer; font-weight: 700; }
+.overview-summary[open] > summary, .executive-overview details[open] > summary { margin-bottom: 14px; }
+.overview-section-list > h3 { margin: 24px 0 10px; }
+.executive-overview .connected-metrics { grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); }
 .sales-breakdown-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
 .sales-breakdown-controls .field { margin: 0; width: min(100%, 250px); }
 .sales-breakdown-controls .ps-total { flex: 1; min-width: 155px; gap: 8px; padding: 6px 0; }

@@ -45,6 +45,7 @@ function create(options){
   const node=managementTarget();
   if(!node){management.hidden=true;return;}
   close(false);options.onDismiss?.();
+  node.querySelector(":scope > details")?.setAttribute("open","");
   node.tabIndex=-1;node.focus({preventScroll:true});node.scrollIntoView({block:"start",behavior:"instant"});
  });
 
