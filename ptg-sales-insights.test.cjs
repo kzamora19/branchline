@@ -9,7 +9,8 @@ test("PTG sales insights require verified PTG session and use mapped authorized 
   assert.match(edge, /ptg-auth/);
   assert.match(edge, /action: "session"/);
   assert.match(edge, /account\.mustChangePassword/);
-  assert.match(edge, /account\.role === "SYSTEM_ADMIN" \? linkedBranches/);
+  assert.match(edge, /const isStockLookup = mode === "stock" \|\| mode === "serials";/);
+  assert.match(edge, /\(isStockLookup \|\| account\.role === "SYSTEM_ADMIN"\) \? linkedBranches/);
   assert.match(edge, /code === account\.branchCode/);
   assert.match(edge, /\.in\("branch_id", ids\)/);
   assert.match(edge, /PTG_SALES_INSIGHTS_ENABLED/);
