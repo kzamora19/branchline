@@ -9,8 +9,8 @@ test("PTG sales insights require verified PTG session and use mapped authorized 
   assert.match(edge, /ptg-auth/);
   assert.match(edge, /action: "session"/);
   assert.match(edge, /account\.mustChangePassword/);
-  assert.match(edge, /const isStockLookup = mode === "stock" \|\| mode === "serials";/);
-  assert.match(edge, /\(isStockLookup \|\| account\.role === "SYSTEM_ADMIN"\) \? linkedBranches/);
+  assert.match(edge, /const isStockLookup = mode === "stock";/);
+  assert.match(edge, /\(isStockLookup \|\| \(mode !== "serials" && account\.role === "SYSTEM_ADMIN"\)\) \? linkedBranches/);
   assert.match(edge, /code === account\.branchCode/);
   assert.match(edge, /\.in\("branch_id", ids\)/);
   assert.match(edge, /PTG_SALES_INSIGHTS_ENABLED/);
@@ -53,6 +53,7 @@ test("Stock coverage is verified inside PTG-authorized branch scope, never assum
 });
 
 test("serial drill-down checks requested branch against the authorized scope", () => {
+  assert.match(edge, /canViewSerials: branch\.code === account\.branchCode/);
   assert.match(edge, /branches\.find\(branch => branch\.code === branchCode\)/);
   assert.match(edge, /if \(branchCode !== undefined && !selectedBranch\)/);
   assert.match(edge, /row\.branch_id === selectedBranch\.id/);
