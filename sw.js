@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "branchline-shell-v202-web-2026120201-barcode-first";
+const CACHE_NAME = "branchline-shell-v202-barcode-first-web-2026120201";
 const APP_SHELL_URLS = [
   "./",
   "./index.html",
