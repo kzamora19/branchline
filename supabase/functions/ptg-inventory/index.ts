@@ -33,7 +33,9 @@ Deno.serve(async request => {
       !["SYSTEM_ADMIN", "BRANCH_ADMIN", "BRANCH_USER"].includes(account.role)) {
       return reply(403, { message: "This PTG account cannot view stock." });
     }
-    const codes = account.role === "SYSTEM_ADMIN" ? linkedBranches
+    const { mode, barcode: input, branch_code: branchCode } = await request.json();
+    const isStockLookup = mode === "stock" || mode === "serials";
+    const codes = (isStockLookup || account.role === "SYSTEM_ADMIN") ? linkedBranches
       : linkedBranches.filter(code => code === account.branchCode);
     if (!codes.length) return reply(404, { message: "Sales Tracker inventory is unavailable for this branch." });
     const { data: branches, error: branchError } = await sales.from("branches")
@@ -43,7 +45,6 @@ Deno.serve(async request => {
     }
     const ids = branches.map(branch => branch.id);
     const scope = branches.length === 1 ? branches[0].name : "All linked branches";
-    const { mode, barcode: input, branch_code: branchCode } = await request.json();
     if (mode === "codes") {
       const barcodes = new Set<string>();
       for (let first = 0; ; first += 1000) {
