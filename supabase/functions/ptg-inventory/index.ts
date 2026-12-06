@@ -43,7 +43,7 @@ Deno.serve(async request => {
     }
     const ids = branches.map(branch => branch.id);
     const scope = branches.length === 1 ? branches[0].name : "All linked branches";
-    const { mode, barcode: input } = await request.json();
+    const { mode, barcode: input, branch_code: branchCode } = await request.json();
     if (mode === "codes") {
       const barcodes = new Set<string>();
       for (let first = 0; ; first += 1000) {
@@ -128,10 +128,20 @@ Deno.serve(async request => {
         source: "Branchline Sales Tracker", aggregated: true,
       });
     }
-    if (mode === "stock" || !serialized) return reply(200, { ok: true, quantity, serialized, scope });
+    const branchStock = branches.map(branch => {
+      const row = stock.find(item => item.branch_id === branch.id);
+      return { code: branch.code, name: branch.name, quantity: row?.quantity ?? null, serialized: row?.serialized ?? false };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+    if (mode === "stock") return reply(200, { ok: true, quantity, serialized, scope, branches: branchStock });
+    const selectedBranch = branches.find(branch => branch.code === branchCode);
+    if (branchCode !== undefined && !selectedBranch) {
+      return reply(403, { message: "Inventory for this branch is outside your PTG access." });
+    }
+    if (!serialized) return reply(200, { ok: true, quantity, serialized, scope, serials: [] });
 
     const serials = [];
-    const serializedIds = stock.filter(row => row.serialized).map(row => row.branch_id);
+    const serializedIds = stock.filter(row => row.serialized && (!selectedBranch || row.branch_id === selectedBranch.id)).map(row => row.branch_id);
+    if (!serializedIds.length) return reply(200, { ok: true, quantity, serialized, scope, serials: [] });
     for (let first = 0; ; first += 1000) {
       const { data, error } = await sales.from("inventory_serials").select("branch_id,serial,received_on")
         .in("branch_id", serializedIds).eq("barcode", canonical).eq("status", "available")
