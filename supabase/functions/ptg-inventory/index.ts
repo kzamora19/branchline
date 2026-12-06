@@ -89,9 +89,11 @@ Deno.serve(async request => {
         }
         const stock = reports.map(report => {
           const row = quantities.find(item => item.location_name === report.location_name);
-          const canViewSerials = report.location_name === branchLocations[account.branchCode];
+          const locationCode = Object.keys(branchLocations).find(code => branchLocations[code] === report.location_name) ?? null;
+          const canViewSerials = locationCode !== null && locationCode === account.branchCode;
           return {
-            code: canViewSerials ? account.branchCode : report.location_name,
+            code: locationCode ?? report.location_name,
+            locationCode,
             name: report.location_name,
             quantity: row?.quantity ?? (report.complete ? 0 : null),
             reportedAt: row?.reported_at ?? (report.complete ? report.reported_at : null),
@@ -173,7 +175,7 @@ Deno.serve(async request => {
     }
     const branchStock = branches.map(branch => {
       const row = stock.find(item => item.branch_id === branch.id);
-      return { code: branch.code, name: branch.name, quantity: row?.quantity ?? null, serialized: row?.serialized ?? false, canViewSerials: branch.code === account.branchCode };
+      return { code: branch.code, locationCode: branch.code, name: branch.name, quantity: row?.quantity ?? null, serialized: row?.serialized ?? false, canViewSerials: branch.code === account.branchCode };
     }).sort((a, b) => a.name.localeCompare(b.name));
     if (mode === "stock") return reply(200, { ok: true, quantity, serialized, scope, branches: branchStock });
     const selectedBranch = branches.find(branch => branch.code === branchCode);
