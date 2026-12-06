@@ -18,7 +18,7 @@ test("PTG sales insights require verified PTG session and use mapped authorized 
 
 test("insights return only product-level aggregation without private sale-line or identity fields", () => {
   const from = edge.indexOf('if (mode === "insights")');
-  const to = edge.indexOf('if (mode === "stock" || !serialized)', from);
+  const to = edge.indexOf('const branchStock = branches.map', from);
   assert.ok(from >= 0 && to > from);
   const body = edge.slice(from, to);
   assert.match(body, /sales\.from\("sale_lines"\)/);
@@ -34,13 +34,13 @@ test("insights return only product-level aggregation without private sale-line o
 test("existing inventory and serial lookup modes remain available", () => {
   assert.match(edge, /if \(mode === "codes"\)/);
   assert.match(edge, /"stock", "serials", "insights"/);
-  assert.match(edge, /if \(mode === "stock" \|\| !serialized\)/);
+  assert.match(edge, /if \(mode === "stock"\)/);
   assert.match(edge, /inventory_serials/);
 });
 
 test("Stock coverage is verified inside PTG-authorized branch scope, never assumed to be zero", () => {
   const start = edge.indexOf('if (mode === "insights")');
-  const end = edge.indexOf('if (mode === "stock" || !serialized)',start);
+  const end = edge.indexOf('const branchStock = branches.map',start);
   const body = edge.slice(start,end);
   assert.match(body, /Promise\.all\(branches\.map\(async branch =>/);
   assert.match(body, /sales\.from\("inventory_snapshots"\)/);
@@ -49,4 +49,11 @@ test("Stock coverage is verified inside PTG-authorized branch scope, never assum
   assert.match(body, /stockCoverage,/);
   assert.match(body, /source: "Branchline Sales Tracker", aggregated: true/);
   assert.doesNotMatch(body, /select\(".*customer_name|select\(".*ps_name/);
+});
+
+test("serial drill-down checks requested branch against the authorized scope", () => {
+  assert.match(edge, /branches\.find\(branch => branch\.code === branchCode\)/);
+  assert.match(edge, /if \(branchCode !== undefined && !selectedBranch\)/);
+  assert.match(edge, /row\.branch_id === selectedBranch\.id/);
+  assert.match(edge, /\.in\("branch_id", serializedIds\)/);
 });
