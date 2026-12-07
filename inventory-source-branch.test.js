@@ -160,3 +160,39 @@ test("five explicitly merged barcode groups consolidate quantities in both inven
   const missingSerial=read(units.slice(0,-1),"serials.xlsx");
   assert.throws(()=>prepareBranchInventoryReports(stock,missingSerial,opts,inventory),/serials/i);
 });
+
+
+test("visually grouped stock rows without Excel merge metadata require explicit confirmation",async()=>{
+ const {inspectWorkbook}=await import("./unified-import.mjs");
+ const {prepareBranchInventoryReports,stockBarcodeContinuations,confirmStockBarcodeContinuations}=await import("./branch-inventory-import.mjs");
+ const read=(rows,file,merges=[])=>inspectWorkbook({SheetNames:["Data"],Sheets:{Data:{rows,"!merges":merges}}},file,file,{utils:{sheet_to_json:s=>s.rows}})[0];
+ const rows=[["Item Code","Item Name","Santiago","Tuguegarao","Total"]],units=[["Item Code","Item Name","Loc Code","serial No","tran Date"]];
+ for(let i=0;i<5;i++){
+   const code=String(601012+i).padStart(8,"0"),desc="Product "+i;
+   rows.push([code,desc,1,1,2],["",desc+" variant",2,1,3]);
+   for(let j=0;j<3;j++)units.push([code,desc,"STG - Santiago",code+"-S"+j,"2026-01-01"]);
+   for(let j=0;j<2;j++)units.push([code,desc,"TUG - Tuguegarao",code+"-T"+j,"2026-01-01"]);
+ }
+ rows.push(["Total Qty :","",15,10,25]);
+ const stock=read(rows,"stock.xlsx"),serials=read(units,"serials.xlsx");
+ const opts={branches,selectedBranch:"one",reportedAt:"2026-11-02T08:00:00+08:00",today:"2026-11-02",allLocations:true};
+ const proposed=stockBarcodeContinuations(stock);
+ assert.deepEqual(proposed.map(c=>c.row),[3,5,7,9,11]);
+ assert.throws(()=>prepareBranchInventoryReports(stock,serials,opts,inventory),/barcode/i);
+ assert.throws(()=>confirmStockBarcodeContinuations(stock,proposed.slice(1)),/confirm/i);
+ assert.throws(()=>confirmStockBarcodeContinuations(stock,proposed.map((c,i)=>i===0?{...c,barcode:"999"}:c)),/confirm/i);
+ const plan=prepareBranchInventoryReports(stock,serials,{...opts,confirmedContinuations:proposed},inventory);
+ assert.deepEqual(plan.replacements.map(p=>[p.items.length,p.quantity,p.serialQuantity]),[[5,15,15],[5,10,10]]);
+ assert.equal(plan.confirmedContinuations,5);
+ assert.equal(stock.rows[2][0],"");
+ assert.equal(prepareBranchInventoryReports(stock,serials,{...opts,allLocations:false,confirmedContinuations:proposed},inventory).replacements[0].quantity,15);
+ const validMerge=read(rows,"stock.xlsx",[{s:{r:1,c:0},e:{r:2,c:0}}]);
+ assert.equal(stockBarcodeContinuations(validMerge).length,4);
+ const orphan=read([rows[0],["","Unknown product",2,0,2],rows[1]],"stock.xlsx");
+ assert.deepEqual(stockBarcodeContinuations(orphan),[]);
+ const separated=read([rows[0],rows[1],[],rows[2]],"stock.xlsx");
+ assert.deepEqual(stockBarcodeContinuations(separated),[]);
+ const wrongTotal=read(rows.map((row,i)=>i===2?["",row[1],2,1,4]:[...row]),"stock.xlsx");
+ assert.throws(()=>prepareBranchInventoryReports(wrongTotal,serials,{...opts,confirmedContinuations:stockBarcodeContinuations(wrongTotal)},inventory),/total/i);
+ assert.throws(()=>prepareBranchInventoryReports(stock,read(units.slice(0,-1),"serials.xlsx"),{...opts,confirmedContinuations:proposed},inventory),/serials/i);
+});
