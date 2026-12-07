@@ -49,11 +49,31 @@ export function sourceCredentials(group,env=process.env){
  storageHeaders(storageKey,ref);
  return {group,ref,...connection,storageKey,accessToken};
 }
-function command(program,args,{readOnly=false,timeout=20*60*1000,extraEnv={}}={}){
+// Diagnostics never carry connection strings, keys, tokens or e-mail addresses.
+export function sanitizeDiagnostic(text){
+ return String(text||"")
+  .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi,"[url]")
+  .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g,"[jwt]")
+  .replace(/\b(sbp|sb_secret|sb_publishable|ya29)[_.][A-Za-z0-9_.-]+/g,"[token]")
+  .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g,"[email]")
+  .replace(/(password|secret|token|apikey|authorization)\s*[=:]\s*\S+/gi,"$1=[redacted]")
+  .replace(/\b[A-Za-z0-9_-]{40,}\b/g,"[redacted]")
+  .split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(-3).join(" | ").slice(0,300);
+}
+export function commandStep(program,args){
+ const words=args.filter(a=>!a.startsWith("-")&&!/[\\/:]/.test(a)).slice(0,2);
+ return [program,...words].join(" ");
+}
+export function commandFailure(program,args,error){
+ const reason=error?.code==="ETIMEDOUT"||error?.signal==="SIGTERM"?"timed out":error?.status!=null?"exit "+error.status:error?.code==="ENOENT"?"not installed":"did not complete";
+ const detail=sanitizeDiagnostic(error?.stderr);
+ return program+" failed at "+commandStep(program,args)+" ("+reason+")"+(detail?": "+detail:"")+"; inspect only sanitized diagnostics in the private runner";
+}
+function command(program,args,{readOnly=false,timeout=Number(process.env.BRANCHLINE_BACKUP_STEP_TIMEOUT_MS)||45*60*1000,extraEnv={}}={}){
  const env=childEnvironment();if(readOnly)env.PGOPTIONS="-c default_transaction_read_only=on";
  Object.assign(env,extraEnv);
  try{return execFileSync(program,args,{env,encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:16*1024*1024,timeout});}
- catch{throw Error(program+" failed; inspect only sanitized diagnostics in the private runner");}
+ catch(error){throw Error(commandFailure(program,args,error));}
 }
 function psql(connection,sql,readOnly=true){
  return command("psql",["-X","-qAt","--no-password","--set","ON_ERROR_STOP=1","--dbname",connection.url,"--command",sql],{readOnly,extraEnv:{PGPASSWORD:connection.password}}).trim();
@@ -142,7 +162,61 @@ async function fileManifest(root,directory=root,files=[]){
  }
  return files;
 }
-export async function captureProjectAdmin({ref,workspace,accessToken,execute=command}){
+export function deployedFunctionSlugs(listing){
+ let parsed;try{parsed=JSON.parse(listing);}catch{parsed=null;}
+ const items=Array.isArray(parsed)?parsed:Array.isArray(parsed?.functions)?parsed.functions:[...String(listing).matchAll(/"slug"\s*:\s*"([^"]+)"/g)].map(m=>({slug:m[1]}));
+ const slugs=[...new Set(items.map(x=>x?.slug).filter(Boolean))];
+ for(const slug of slugs)assert(/^[A-Za-z0-9_-]{1,64}$/.test(slug),"Unsafe deployed function name");
+ return slugs.sort();
+}
+export function parseFunctionMultipart(contentType,body){
+ const boundary=/boundary="?([^";]+)"?/i.exec(contentType||"")?.[1];
+ assert(boundary,"Deployed function body is not multipart");
+ const raw=Buffer.from(body),marker=Buffer.from("--"+boundary),parts=[];
+ let at=raw.indexOf(marker);
+ while(at>=0){
+  const start=at+marker.length;
+  if(raw.slice(start,start+2).toString()==="--")break;
+  const next=raw.indexOf(marker,start);if(next<0)break;
+  const chunk=raw.slice(start+2,next-2),split=chunk.indexOf("\r\n\r\n");
+  assert(split>=0,"Malformed deployed function part");
+  const headers=chunk.slice(0,split).toString("utf8"),data=chunk.slice(split+4);
+  const name=/name="([^"]*)"/i.exec(headers)?.[1]||"",filename=/filename="([^"]*)"/i.exec(headers)?.[1];
+  parts.push({name,filename,data});at=next;
+ }
+ return parts;
+}
+export function safeFunctionPath(path){
+ const segments=String(path).replaceAll("\\","/").split("/");
+ assert(segments.length&&segments.every(x=>x&&x!=="."&&x!==".."&&!x.includes("\0")&&!x.includes(":")),"Unsafe deployed function file path");
+ return segments;
+}
+export async function writeFunctionBody(directory,{contentType,body}){
+ const parts=parseFunctionMultipart(contentType,body),files=parts.filter(p=>p.filename);
+ assert(files.length>0,"Deployed function body contained no source files");
+ await mkdir(directory,{recursive:true,mode:0o700});
+ const seen=new Map();
+ for(const part of parts){
+  let segments=part.filename?["files",...safeFunctionPath(part.filename)]:["metadata-"+(part.name.replace(/[^A-Za-z0-9_-]/g,"_")||"part")+".json"];
+  let key=segments.join("/");
+  if(seen.has(key)){
+   if(seen.get(key).equals(part.data))continue; // the API can repeat an identical file
+   let n=2;while(seen.has("duplicates/"+n+"/"+key))n++;
+   segments=["duplicates",String(n),...segments];key=segments.join("/");
+  }
+  seen.set(key,part.data);
+  await mkdir(join(directory,...segments.slice(0,-1)),{recursive:true,mode:0o700});
+  await writeFile(join(directory,...segments),part.data,{mode:0o600,flag:"wx"});
+ }
+}
+async function fetchFunctionBody(ref,slug,accessToken){
+ let response;
+ try{response=await fetch("https://api.supabase.com/v1/projects/"+ref+"/functions/"+encodeURIComponent(slug)+"/body",{headers:{authorization:"Bearer "+accessToken,accept:"multipart/form-data"},redirect:"error",signal:AbortSignal.timeout(120000)});}
+ catch{throw Error("supabase failed at function source download for "+slug+" (network)");}
+ assert(response.ok,"supabase failed at function source download for "+slug+" (HTTP "+response.status+")");
+ return {contentType:response.headers.get("content-type"),body:Buffer.from(await response.arrayBuffer())};
+}
+export async function captureProjectAdmin({ref,workspace,accessToken,execute=command,fetchBody=fetchFunctionBody}){
  assert(/^[a-z0-9]{20}$/.test(ref),"Invalid project ref for configuration capture");
  assert(typeof accessToken==="string"&&accessToken.length>20,"Missing Supabase read token");
  const supabaseDir=join(workspace,"supabase"),functionsDir=join(supabaseDir,"functions");
@@ -153,11 +227,24 @@ export async function captureProjectAdmin({ref,workspace,accessToken,execute=com
  const deployedFunctions=await execute("supabase",["functions","list","--remote="+ref,"--output-format=json"],{extraEnv});
  assert(deployedFunctions.trim().length>0,"Supabase returned no deployed-function inventory");
  await writeFile(join(functionsDir,"deployed-functions.json"),deployedFunctions,{mode:0o600,flag:"wx"});
- await execute("supabase",["functions","download","--remote="+ref,"--workdir="+workspace,"--use-api"],{extraEnv});
+ try{await execute("supabase",["functions","download","--remote="+ref,"--workdir="+workspace,"--use-api"],{extraEnv});}
+ catch(error){
+  // The CLI refuses functions that bundle modules outside supabase/functions
+  // (for example a shared root module). Capture the exact deployed files instead.
+  const slugs=deployedFunctionSlugs(deployedFunctions);
+  assert(slugs.length>0,"Deployed function source could not be captured: "+(error instanceof Error?error.message:"download failed"));
+  for(const slug of slugs)await writeFunctionBody(join(supabaseDir,"functions-api",slug),await fetchBody(ref,slug,accessToken));
+ }
  await rm(join(supabaseDir,".temp"),{recursive:true,force:true});
  const config=await stat(join(supabaseDir,"config.toml"));
  assert(config.size>0,"Remote Supabase configuration was not captured");
- return fileManifest(workspace);
+ const files=await fileManifest(workspace);
+ const functionSourceBytes=files.filter(file=>
+  /^supabase\/functions\/.+/.test(file.path)&&!file.path.endsWith("/deployed-functions.json")||
+  /^supabase\/functions-api\/[^/]+\/files\//.test(file.path))
+  .reduce((sum,file)=>sum+file.bytes,0);
+ assert(Number.isSafeInteger(functionSourceBytes)&&functionSourceBytes>=0,"Function source size exceeds safe measurement range");
+ return {files,functionSourceBytes};
 }
 const sqlString=x=>"'"+String(x).replaceAll("'","''")+"'";
 function vaultUsedBytes(connection){
@@ -175,13 +262,17 @@ function vaultRemaining(connection){
 function registryHasColumn(connection,column){
  return psql(connection,"select exists(select 1 from information_schema.columns where table_schema='backup_vault' and table_name='recovery_sets' and column_name="+sqlString(column)+")")==="t";
 }
-export function registrySql(result,started,finished,objectCount,captureKind,kindColumn,{recipientKeySha256,protectDays}={}){
+export function registrySql(result,started,finished,objectCount,captureKind,kindColumn,{recipientKeySha256,protectDays,baseManifestSha256}={}){
  const columns=["source_group","capture_started_at","capture_finished_at","manifest_object","manifest_sha256","ciphertext_bytes","chunk_count","storage_objects","verification","verified_at"];
  const values=[sqlString(result.source),sqlString(started),sqlString(finished),sqlString(result.manifestObject),sqlString(result.manifestSha256),result.ciphertextBytes,result.chunkCount,objectCount,"'checksum_verified'","now()"];
  assert(kindColumn||captureKind==="full","Vault registry cannot distinguish database-only sets; apply scripts/backup-vault-registry-kinds.sql first");
  if(kindColumn){columns.push("capture_kind");values.push(sqlString(validateCaptureKind(captureKind)));}
  if(recipientKeySha256!==undefined){assert(/^[a-f0-9]{64}$/.test(recipientKeySha256),"Invalid recipient key fingerprint");columns.push("recipient_key_sha256");values.push(sqlString(recipientKeySha256));}
  if(protectDays!==undefined){assert(Number.isInteger(protectDays)&&protectDays>=1&&protectDays<=90,"Invalid protection period");columns.push("protected_until");values.push(sqlString(finished)+"::timestamptz+interval '"+protectDays+" days'");}
+ if(captureKind==="database"){
+  assert(/^[a-f0-9]{64}$/.test(baseManifestSha256??""),"Database capture requires an exact full-set manifest");
+  columns.push("base_manifest_sha256");values.push(sqlString(baseManifestSha256));
+ }
  return "insert into backup_vault.recovery_sets("+columns.join(",")+") values("+values.join(",")+") returning id";
 }
 function record(connection,result,started,finished,objectCount,captureKind,kindColumn,options){
@@ -218,15 +309,21 @@ export async function run(scope,captureKind="full"){
     // A database-only set must never be registered where it could pass for a
     // complete recovery set with Storage files.
     assert(kind==="full"||kindColumn,"Vault registry cannot distinguish database-only sets; apply scripts/backup-vault-registry-kinds.sql first");
+    assert(kind==="full"||registryHasColumn(vaultConnection,"base_manifest_sha256"),"Apply scripts/backup-vault-retention.sql before database captures");
   for(const {group,ref,url,password,storageKey,accessToken} of sources){
    vaultRemaining(vaultConnection);
+   const baseline=kind==="database"?await readCaptureBaseline(work,group):null;
+   if(kind==="database"){
+    assert(validBaseline(baseline)&&baseline.recipientKeySha256===fingerprint&&baseline.objects&&typeof baseline.objects==="object"&&!Array.isArray(baseline.objects),"Database capture requires a current-key full baseline with Storage inventory; capture a full set first");
+    const registered=psql(vaultConnection,"select exists(select 1 from backup_vault.recovery_sets where source_group="+sqlString(group)+
+     " and manifest_sha256="+sqlString(baseline.manifestSha256)+" and id::text="+sqlString(baseline.registryId)+
+     " and recipient_key_sha256="+sqlString(fingerprint)+" and capture_kind='full' and retired_at is null and verification in ('checksum_verified','restore_verified'))");
+    assert(registered==="t","Database capture requires an active, verified full baseline; capture a full set first");
+   }
    const temp=await mkdtemp(join(work,"capture-")),payload=join(temp,"payload"),archive=join(temp,"backup.tar.gz");
    try{
     await mkdir(payload,{mode:0o700});const connection={url,password},started=new Date().toISOString(),before=inventory(connection);
     const fingerprintsBefore=tableFingerprints(connection);
-    const stored=kind==="database"?await readCaptureBaseline(work,group):null;
-    // A baseline is only usable while its full set is encrypted to the current key.
-    const baseline=stored&&stored.recipientKeySha256===fingerprint?stored:null;
     const skipped=kind==="database"?unchangedTablesToSkip(baseline,fingerprintsBefore.tables):[];
     const changed=kind==="database"?changedStorageObjects(baseline,before.objects):null;
     dump(connection,join(payload,"roles.sql"),["--role-only"]);
@@ -240,7 +337,7 @@ export async function run(scope,captureKind="full"){
      dump(connection,join(payload,"migration-history-schema.sql"),["--schema","supabase_migrations"]);
      dump(connection,join(payload,"migration-history-data.sql"),["--schema","supabase_migrations","--data-only","--use-copy"]);
     }
-    const adminFiles=await captureProjectAdmin({ref,workspace:join(payload,"project-admin"),accessToken});
+    const {files:adminFiles,functionSourceBytes}=await captureProjectAdmin({ref,workspace:join(payload,"project-admin"),accessToken});
     const objects=kind==="full"?await downloadObjects(ref,storageKey,before,join(payload,"storage")):changed?await downloadObjects(ref,storageKey,{objects:changed},join(payload,"storage")):[];
     const after=inventory(connection);
     assert(JSON.stringify(after)===JSON.stringify(before),"Storage inventory changed during capture; no complete backup published");
@@ -259,9 +356,9 @@ export async function run(scope,captureKind="full"){
     assert(Number.isSafeInteger(sourceStorageBytes),"Source Storage size exceeds safe measurement range");
     const databaseExportBytes=databaseFiles.reduce((total,file)=>total+file.bytes,0);
     const storageDownloadBytes=objects.reduce((sum,o)=>sum+Number(o.size),0);
-    const storageCapture=kind==="full"?"object bytes":changed?"objects new or changed since base full set "+baseline.manifestSha256+"; restore the rest from that set":"inventory only; restore Storage files from the latest verified full set";
+    const storageCapture=kind==="full"?"object bytes":(changed?"objects new or changed since base full set ":"inventory only; restore Storage files from base full set ")+baseline.manifestSha256;
     const payloadCompletedAt=new Date().toISOString();
-    await writeFile(join(payload,"capture.json"),JSON.stringify({version:1,captureKind:kind,group,ref,started,payloadCompletedAt,databaseFiles,databaseExportBytes,excludedTableData,tableFingerprints:fingerprintsBefore.tables,fingerprintVersion:FINGERPRINT_VERSION,baseManifestSha256:baseline?.manifestSha256,adminFiles,buckets:before.buckets,objects,storageInventory:kind==="full"?undefined:before.objects,storageCapture,consistency:"database data and auth dumps; storage metadata compared before and after; config and deployed function source pulled from the pinned project; cross-service atomicity not claimed",restorePolicy:"isolated restore only; managed schema reference is not an executable migration",externalRecoveryRequirements:["masked Auth provider and Edge Function secret values from their authorized source","Vault encryption root if used","browser-only unsynced projects"]}),{mode:0o600,flag:"wx"});
+    await writeFile(join(payload,"capture.json"),JSON.stringify({version:1,captureKind:kind,group,ref,started,payloadCompletedAt,databaseFiles,databaseExportBytes,functionSourceBytes,excludedTableData,tableFingerprints:fingerprintsBefore.tables,fingerprintVersion:FINGERPRINT_VERSION,baseManifestSha256:baseline?.manifestSha256,adminFiles,buckets:before.buckets,objects,storageInventory:kind==="full"?undefined:before.objects,storageCapture,consistency:"database data and auth dumps; storage metadata compared before and after; config and deployed function source pulled from the pinned project; cross-service atomicity not claimed",restorePolicy:"isolated restore only; managed schema reference is not an executable migration",externalRecoveryRequirements:["masked Auth provider and Edge Function secret values from their authorized source","Vault encryption root if used","browser-only unsynced projects"]}),{mode:0o600,flag:"wx"});
     command("tar",["-czf",archive,"-C",payload,"."]);
     const archiveBytes=(await stat(archive)).size;
     const availableBytes=vaultRemaining(vaultConnection);
@@ -271,9 +368,9 @@ export async function run(scope,captureKind="full"){
     const receipt=await uploadVerifiedSet({directory:encrypted.dir,serviceKey:vaultKey,expectedManifestSha256:encrypted.manifestSha256,maxAdditionalBytes:availableBytes});
     const manifestBytes=(await stat(join(encrypted.dir,"manifest.bin"))).size;
     const finished=new Date().toISOString();
-    const registryId=record(vaultConnection,receipt,started,finished,objects.length,kind,kindColumn,registryOptions);
+    const registryId=record(vaultConnection,receipt,started,finished,objects.length,kind,kindColumn,{...registryOptions,baseManifestSha256:baseline?.manifestSha256});
     const vaultUsed=vaultUsedBytes(vaultConnection);
-        const result={group,captureKind:kind,registryId,started,finished,durationMs:Date.parse(finished)-Date.parse(started),archiveBytes,ciphertextBytes:receipt.ciphertextBytes,vaultBytes:receipt.ciphertextBytes+manifestBytes,sourceStorageBytes,sourceStorageObjects:before.objects.length,        storageObjects:objects.length,storageDownloadBytes,databaseExportBytes,excludedStaticTables:skipped.length,skippedTableBytes,baseAgeMs:baseline&&kind==="database"?Date.parse(finished)-Date.parse(baseline.finished):undefined,vaultUsedBytes:vaultUsed,vaultLimitBytes:MAX_VAULT_BYTES,manifestSha256:receipt.manifestSha256,verification:"checksum_verified"};
+        const result={group,captureKind:kind,registryId,started,finished,durationMs:Date.parse(finished)-Date.parse(started),archiveBytes,ciphertextBytes:receipt.ciphertextBytes,vaultBytes:receipt.ciphertextBytes+manifestBytes,sourceStorageBytes,sourceStorageObjects:before.objects.length,storageObjects:objects.length,storageDownloadBytes,databaseExportBytes,functionSourceBytes,excludedStaticTables:skipped.length,skippedTableBytes,baseAgeMs:baseline&&kind==="database"?Date.parse(finished)-Date.parse(baseline.finished):undefined,vaultUsedBytes:vaultUsed,vaultLimitBytes:MAX_VAULT_BYTES,manifestSha256:receipt.manifestSha256,verification:"checksum_verified"};
     if(kind==="full"){
      const stable=Object.fromEntries(Object.entries(fingerprintsBefore.tables).filter(([table,md5])=>fingerprintsAfter.tables[table]===md5));
              const signatures=Object.fromEntries(before.objects.map(o=>[o.bucket+"/"+o.name,objectSignature(o)]));

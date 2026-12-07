@@ -8,6 +8,7 @@ do $$begin
  if has_table_privilege('authenticated','branchline_private.backup_center_runs','select')
  or has_table_privilege('authenticated','branchline_private.backup_center_requests','insert')
  or has_function_privilege('authenticated','branchline_private.backup_runner_report(jsonb)','execute')
+ or has_function_privilege('authenticated','branchline_private.backup_runner_drive_status(jsonb)','execute')
  or has_function_privilege('authenticated','branchline_private.backup_runner_claim()','execute')
  or has_function_privilege('anon','public.branchline_backup_center()','execute')
  or has_function_privilege('anon','public.branchline_request_backup_now(text,text)','execute') then
@@ -35,7 +36,7 @@ set local role authenticated;
 do $qa$declare v jsonb; r jsonb; bad boolean := false;begin
  v := public.branchline_backup_center();
  if jsonb_array_length(v->'sources') <> 4 or exists(select 1 from jsonb_array_elements(v->'sources') s where s->>'status' <> 'NO_BACKUP')
-  or jsonb_array_length(v->'runs') <> 0 then raise exception 'Unexpected empty center: %', v;end if;
+  or jsonb_array_length(v->'runs') <> 0 or v->'drive' <> '{}'::jsonb then raise exception 'Unexpected empty center: %', v;end if;
  r := public.branchline_request_backup_now('manual','Synthetic Backup Now check');
  if not (r->>'queued')::boolean then raise exception 'Backup Now not queued';end if;
  r := public.branchline_request_backup_now('pre_release','Synthetic duplicate request');
@@ -60,7 +61,14 @@ do $qa$declare c jsonb; bad int := 0; run_id uuid := '00000000-0000-0000-0000-00
  begin perform branchline_private.backup_runner_report(jsonb_build_object('run',jsonb_build_object('id',gen_random_uuid(),'kind','daily_database','trigger','scheduled',
   'started_at',now(),'outcome','succeeded','sources',jsonb_build_array('sales')),'retention',jsonb_build_object('storage_key','x')));
  exception when sqlstate '22023' then bad := bad + 1; end;
- if bad <> 3 then raise exception 'Unsafe report accepted (% rejected)', bad;end if;
+ begin perform branchline_private.backup_runner_drive_status(jsonb_build_object('updated_at',now(),'used_bytes',10,'budget_bytes',100,'sets',1,'restore_verified',0,
+  'latest',jsonb_build_object('sales',jsonb_build_object('capture_kind','full','finished_at',now(),'uploaded_at',now(),'bytes',10,'restore_verified_at',null)),
+  'failure',jsonb_build_object('step','sync','code','DRIVE_TRANSFER_FAILED','at',now(),'message','token=secret')));
+ exception when sqlstate '22023' then bad := bad + 1; end;
+ begin perform branchline_private.backup_runner_drive_status(jsonb_build_object('updated_at',now(),'used_bytes',10,'budget_bytes',100,'sets',1,'restore_verified',0,
+  'latest',jsonb_build_object('sales',jsonb_build_object('capture_kind','full','finished_at',now(),'bytes',10,'manifest_sha256','private'))));
+ exception when sqlstate '22023' then bad := bad + 1; end;
+ if bad <> 5 then raise exception 'Unsafe report accepted (% rejected)', bad;end if;
  perform branchline_private.backup_runner_report(jsonb_build_object('request_id',c->>'id',
   'run',jsonb_build_object('id',run_id,'kind','manual','trigger','backup_now','started_at',now(),'finished_at',now(),'outcome','succeeded',
    'sources',jsonb_build_array('sales','ptg','megaframe','flyer'),'ciphertext_bytes',123456,'duration_seconds',42),
@@ -70,6 +78,9 @@ do $qa$declare c jsonb; bad int := 0; run_id uuid := '00000000-0000-0000-0000-00
   'capacity',jsonb_build_object('used_bytes',123456,'limit_bytes',1073741824),
   'retention',jsonb_build_object('daily_days',7,'weekly_weeks',4,'monthly_months',3,'protected_latest',2),
   'schedule',jsonb_build_array(jsonb_build_object('kind','daily_database','next_run_at',now()+interval '1 day'))));
+ perform branchline_private.backup_runner_drive_status(jsonb_build_object('updated_at',now(),'used_bytes',900,'budget_bytes',1000,'sets',12,'restore_verified',2,
+  'latest',jsonb_build_object('sales',jsonb_build_object('capture_kind','full','finished_at',now(),'uploaded_at',now(),'bytes',100,'restore_verified_at',now()),
+   'ptg',jsonb_build_object('capture_kind','database','finished_at',now(),'uploaded_at',now(),'bytes',50,'restore_verified_at',null))));
  -- A finished run cannot be rewritten by a late or replayed report.
  perform branchline_private.backup_runner_report(jsonb_build_object('run',jsonb_build_object('id',run_id,'kind','manual','trigger','backup_now',
   'started_at',now(),'outcome','failed','sources',jsonb_build_array('sales'),'failure_code','LATE_REPLAY')));
@@ -87,6 +98,9 @@ do $qa$declare v jsonb; blocked boolean := false;begin
   or v->'request'->>'state' <> 'succeeded' or jsonb_array_length(v->'runs') <> 1
   or (v->'capacity'->>'limit_bytes')::bigint <> 1073741824 or (v->'retention'->>'daily_days')::int <> 7 then
   raise exception 'Unexpected center state: %', v;end if;
+ if (v->'drive'->>'used_bytes')::bigint <> 900 or (v->'drive'->>'budget_bytes')::bigint <> 1000
+  or v->'drive'->'latest'->'sales'->>'capture_kind' <> 'full'
+  or v->'drive'->'latest'->'sales'->>'restore_verified_at' is null then raise exception 'Unexpected Drive center state: %',v->'drive';end if;
  if v::text ~* '(manifest|sha256|digest|password|secret|storage_key|object_path|backups/)' then raise exception 'Backup center leaked restricted fields';end if;
  begin perform public.branchline_request_backup_now('manual','Synthetic rapid repeat'); exception when sqlstate '55P03' then blocked := true; end;
  if not blocked then raise exception 'Rapid repeated Backup Now accepted';end if;

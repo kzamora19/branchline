@@ -9,9 +9,10 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {encryptArchive,decryptArchive} from "../scripts/backup-vault-crypto.mjs";
 import {uploadVerifiedSet,downloadVerifiedSet} from "../scripts/backup-vault-transport.mjs";
-test("disposable PostgreSQL sales, stock and project backup through encrypted vault round trip",async()=>{
+test("disposable PostgreSQL sales, stock and project backup through encrypted vault round trip",{
+ skip:process.env.GITHUB_ACTIONS!=="true"&&process.env.BRANCHLINE_QA_LOCAL_POSTGRES!=="true",
+},async()=>{
  const localOnly=process.env.BRANCHLINE_QA_LOCAL_POSTGRES==="true";
- assert.ok(process.env.GITHUB_ACTIONS==="true"||localOnly,"CI or explicit isolated local fixture only");
  const container=process.env.BRANCHLINE_QA_POSTGRES_CONTAINER;
  assert.match(container??"",/^[a-f0-9]{64}$/);
  const inspect=JSON.parse(execFileSync("docker",["inspect",container],{encoding:"utf8"}))[0];

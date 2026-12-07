@@ -125,7 +125,7 @@ test("frontend exposes monitoring only to managers, and caches the shared module
   assert.match(source, /data-delivery-person/);
   assert.match(source, /<tr class="sale-summary-row" data-delivery-person="\$\{escapeHTML\(group.key\)\}" tabindex="0"/);
   assert.doesNotMatch(source, /<button[^>]*data-delivery-person/);
-  assert.match(source, /closest\("\[data-sale-details\], \[data-delivery-person\]"\)/);
+  assert.match(source, /closest\("\[data-sale-details\], \[data-delivery-person\], \[data-brand-sale\], \[data-daily-sales-table-date\], \[data-customer-history\]"\)/);
   assert.match(source, /name="dg_amount"[^>]*min="0"[^>]*step="0.01"/);
   assert.match(source, /name="srp"[^>]*min="0"[^>]*required/);
   assert.doesNotMatch(source, /name="dg" type="checkbox"|elements.dg.checked/);
@@ -134,10 +134,11 @@ test("frontend exposes monitoring only to managers, and caches the shared module
   assert.doesNotMatch(source, /SRP or leave it blank/);
   assert.match(source, /Available: \$\{stock.quantity\} · current inventory/);
   assert.match(source, /aria-label="Item availability"/);
-  assert.match(source, /client.rpc\("save_sale_with_delivery"/);
+  assert.match(source, /guardedSaleWrite\("Sale submission", "save_sale_with_delivery"/);
+  assert.match(source, /writeClient\.rpc\("branchline_save_sale_once"/);
   assert.doesNotMatch(source, /Separate fee only\. Not added to product sales/);
-  assert.match(source, /productSuggestions\(event.target.value, item => form.elements.show_unavailable.checked \|\| !stockState\(item, 1\).blocked\)/);
-  assert.match(source, /event.stopImmediatePropagation\(\);\s*notifyAvailability\(blocked, true\)/);
+  assert.match(source, /productSuggestions\(event\.target\.value,\s*item => form\.elements\.show_unavailable\.checked \|\| !stockState\(item, 1\)\.blocked,\s*catalog\)/);
+  assert.match(source, /event\.stopImmediatePropagation\(\);\s*notifyAvailability\(blocked\.row, true\)/);
   assert.match(source, /stock-notice-card/);
   assert.match(fs.readFileSync(path.join(__dirname, "sw.js"), "utf8"), /"\.\/sales-delivery.js"/);
 });

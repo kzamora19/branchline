@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "auth-app.js"), "utf8");
+const A = require("./analytics.js");
 const isSalesStaff = vm.runInNewContext(source.match(/^  const isSalesStaff = (.+);$/m)[1]);
 const start = source.indexOf("  function renderSalesPage(");
 const code = source.slice(start, source.indexOf("  let deliveryGroups", start));
@@ -26,7 +27,7 @@ function render(role = "ps", filters = {}, branches = ["one"]) {
   const panels = {}, tables = {};
   const context = vm.createContext({ isSalesStaff,
     currentProfile: { id: "self", role }, ui,
-    liveData: { testSales: ownScope.filter(sale => sale.test), testPsIds: new Set(), profiles: [], psWalkins: [] },
+    liveData: { testSales: ownScope.filter(sale => sale.test), testPsIds: new Set(), profiles: [], psWalkins: [], targets: [] },
     visibleSales: () => ownScope.filter(sale => !sale.test),
     mountPage: (_heading, _actions, _filters, draw) => draw(),
     pageHeading() {}, filterBar() {}, scopeBranchIds: () => new Set(branches),
@@ -38,10 +39,11 @@ function render(role = "ps", filters = {}, branches = ["one"]) {
     salesLogExport: null, escapeHTML: String, natural: (a, b) => a.localeCompare(b),
     localISODate: () => "2026-11-04", periodDay: () => "2026-11-04",
     currentMonth: () => "2026-11", monthLabel: String,
+    roundedPsTarget: value => value,
     canPickBranch: () => ["district_manager", "admin"].includes(role),
     analyticsFacts: () => facts, withHistoryFacts: rows => rows, withHistoryTransactions: rows => rows,
     panelIds: (_key, ids) => ids, storeCountsFor: () => [],
-    window: { BranchlineAnalytics: { walkInSummary: () => ({}) } },
+    window: { BranchlineAnalytics: { ...A, walkInSummary: () => ({}) } },
     formatMoney: value => `P${value}`, exportButton: () => "", dailySalesChart: () => "",
     panelBranchSelect: () => "", deliveryMonitoringPanel: () => "", brandLogPanel: () => "", saleSummaryRowHTML: () => "",
     panel: (title, note, body) => { panels[title] = { note, body }; return body; },

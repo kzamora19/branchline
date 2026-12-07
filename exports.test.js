@@ -235,7 +235,7 @@ test("chart PNG generation does not download data after an account switch and re
   });
   ctx.button = {
     dataset: { chartDownload: "Target progress", chartRows: '[["Metric","Value"],["Sales",100]]' },
-    closest: () => ({ querySelector: () => null, querySelectorAll: () => [] }),
+    closest: () => ({ dataset: {}, querySelector: () => null, querySelectorAll: () => [] }),
   };
   vm.runInContext('exportWorkbook = () => { throw new Error("Must not download"); };', ctx);
   await assert.rejects(vm.runInContext("downloadChart(button)", ctx), /account changed/);
@@ -253,6 +253,7 @@ test("chart icon downloads exactly one PNG with pie labels, complete legends and
     }),
   };
   const card = {
+    dataset: {},
     querySelector: selector => selector.includes("svg") ? original : { textContent: "October 2026" },
     querySelectorAll: selector => selector === ".pie-legend li" ? [{
       querySelector: tag => tag === "span" ? { textContent: "Sold by other PS" }

@@ -1,14 +1,15 @@
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 (async()=>{
+  const origin=process.env.BRANCHLINE_BROWSER_TEST_ORIGIN||"http://127.0.0.1:4173";
   const browser=await chromium.launch({headless:true});
   try{
     const context=await browser.newContext({serviceWorkers:"block",viewport:{width:1440,height:900}});
-    await context.route("**/*",r=>new URL(r.request().url()).origin==="http://127.0.0.1:4173"?r.continue():r.abort());
+    await context.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
     const page=await context.newPage(), errors=[];
     page.on("pageerror",e=>errors.push(e.message));
     page.on("dialog",async d=>{errors.push(d.message());await d.dismiss();});
-    await page.goto("http://127.0.0.1:4173/branchline/",{waitUntil:"domcontentloaded"});
+    await page.goto(`${origin}/branchline/`,{waitUntil:"domcontentloaded"});
     await page.locator("#demo-role").waitFor({timeout:30000});
     const panel=page.getByRole("region",{name:"Executive Management Dashboard"});
     assert.equal(await page.locator("#demo-role").inputValue(),"admin");
@@ -186,6 +187,10 @@ const assert = require("node:assert/strict");
     await page.getByRole("button",{name:"View performance scorecard for "+name,exact:true}).click();
     const personMetrics=page.getByRole("dialog",{name:name+" · Performance scorecard",exact:true});
     const personEvidence=personMetrics.locator("[data-scorecard-evidence]");
+    assert.equal(await personMetrics.locator("[data-ps-scorecard-metrics] tbody tr").count(),13);
+    assert.ok(await personMetrics.locator("[data-ps-scorecard-metrics] th").filter({hasText:/Branch team median/i}).count());
+    assert.ok(await personMetrics.locator("[data-ps-scorecard-metrics] th").filter({hasText:/Interpretation/i}).count());
+    assert.ok(await personMetrics.getByRole("button",{name:"Export scorecard"}).isVisible());
     for(const label of ["Purchase sales per recorded purchase day","Recorded purchase days","Counted days with no recorded purchase","Longest consecutive counted no-purchase days","Repeat purchase share (same PS / period)","Top recorded purchase category"]){
       assert.ok(await personMetrics.getByRole("cell",{name:label,exact:true}).isVisible(),label+" missing");
     }
@@ -194,10 +199,11 @@ const assert = require("node:assert/strict");
     assert.ok((await personDrill.locator(".dlg-intro").textContent()).endsWith(`· ${name}.`));
     await personDrill.getByRole("button", { name: "Close", exact: true }).last().click();
 
-    const question=panel.getByText("Why are we behind our monthly target?",{exact:true});
-    await question.click();
-    await question.locator("..").getByRole("button",{name:"View supporting analysis"}).click();
     const diagnosticPanel = panel.locator("#r6-sales-diagnostic");
+    if(await diagnosticPanel.getAttribute("open")===null)await diagnosticPanel.locator(":scope > summary").click();
+    const question=panel.locator('[data-r6-management-question="target-pace"]');
+    await question.locator("summary").click();
+    await question.locator("..").getByRole("button",{name:"View supporting analysis"}).click();
     assert.ok(await diagnosticPanel.getByRole("columnheader", { name: "Comparison input" }).isVisible());
     assert.ok(await diagnosticPanel.getByRole("row", { name: /Sales coverage/i }).isVisible());
     assert.ok(await diagnosticPanel.getByRole("row", { name: /Store visitors/i }).isVisible());
@@ -206,7 +212,24 @@ const assert = require("node:assert/strict");
     assert.ok(await panel.getByText("First recorded purchase in period", { exact: true }).isVisible());
     assert.ok(await panel.getByText("Returning from prior periods", { exact: true }).isVisible());
     assert.ok(await panel.getByRole("heading",{name:"Recorded purchase recency"}).isVisible());
+    const healthPanel=panel.locator("#r6-inventory-health");
+    assert.ok(await healthPanel.locator("th").filter({hasText:/What it means/i}).count());
+    assert.ok(await healthPanel.getByText(/Latest stock is unconfirmed for \d+ position/).count());
+    for(const [key,section] of [
+      ["target-pace","#r6-sales-diagnostic"],["ps-coaching","#r6-ps-coaching"],
+      ["replenishment","#r6-inventory-health"],["promotion-products","#r6-inventory-health"],
+      ["transfers","#inventory-transfer-review"],["data-quality","#r6-quality"]
+    ]){
+      assert.equal(await panel.locator(`[data-r6-management-question="${key}"]`).evaluate((el,selector)=>Boolean(el.closest(selector)),section),true,key+" should appear in its supporting section");
+    }
+    for(const key of ["r6-period-comparisons","r6-sales-diagnostic","r6-operations","r6-campaign-comparison",
+      "r6-coaching-indicators","r6-customer-intelligence","r6-geography","r6-inventory-health",
+      "r6-transfer-review","r6-inventory-review","r6-data-quality","r6-daily-breakdown"]){
+      assert.ok(await panel.locator(`[data-export-table="${key}"]`).count(),`missing section export ${key}`);
+    }
     const transferQuestion = panel.locator('[data-r6-management-question="transfers"]');
+    const transferPanel=panel.locator("#inventory-transfer-review");
+    if(await transferPanel.getAttribute("open")===null)await transferPanel.locator(":scope > summary").click();
     await transferQuestion.locator("summary").click();
     await transferQuestion.getByRole("button", { name: "View supporting analysis" }).click();
     assert.ok(await panel.locator("#inventory-transfer-review").getAttribute("open") !== null);
@@ -277,10 +300,26 @@ const assert = require("node:assert/strict");
       }
 
     }
+    await page.locator('[data-live-page="sales"]').click();
+    const dailySummary=page.locator("section.connected-panel").filter({has:page.getByRole("heading",{name:"Daily sales summary",exact:true})});
+    const dailyChart=dailySummary.locator(".daily-chart-scroll");
+    const bars=dailySummary.locator('[data-chart-type-toggle="bar"]');
+    const lines=dailySummary.locator('[data-chart-type-toggle="line"]');
+    const dailyToggle=dailySummary.locator(".section-toggle");
+    if(await dailyToggle.getAttribute("aria-expanded")==="false")await dailyToggle.click();
+    await dailyChart.waitFor();
+    assert.equal(await dailyChart.getAttribute("data-chart-type"),"bar");
+    await lines.click();
+    assert.equal(await dailyChart.getAttribute("data-chart-type"),"line");
+    assert.equal(await lines.getAttribute("aria-pressed"),"true");
+    assert.equal(await dailyChart.locator(".daily-bar").first().evaluate(el=>getComputedStyle(el).display),"none");
+    await bars.click();
+    assert.equal(await dailyChart.getAttribute("data-chart-type"),"bar");
+    assert.ok(await dailySummary.locator("[data-chart-download]").count());
     assert.deepEqual(errors,[]);
     const workspace=await context.newPage();
     const shellErrors=[];workspace.on("pageerror",e=>shellErrors.push(e.message));
-    await workspace.goto("http://127.0.0.1:4173/branchline/apps/persistent/",{waitUntil:"domcontentloaded"});
+    await workspace.goto(`${origin}/branchline/apps/persistent/`,{waitUntil:"domcontentloaded"});
     await workspace.getByRole("button",{name:"View local workspace health"}).click();
     const healthDialog=workspace.getByRole("dialog",{name:"Workspace Health · Local observation"});
     await healthDialog.waitFor();

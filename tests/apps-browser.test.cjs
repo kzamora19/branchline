@@ -1,5 +1,6 @@
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
+const origin = process.env.BRANCHLINE_BROWSER_TEST_ORIGIN || "http://127.0.0.1:4173";
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -7,8 +8,10 @@ const assert = require("node:assert/strict");
   const failures = [];
   page.on("pageerror", e => failures.push(e.message));
   try {
-    await page.goto("http://127.0.0.1:4173/", { waitUntil: "domcontentloaded" });
-    await page.locator("#enter-demo").click();
+    await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
+    const demoEntry = page.locator("#enter-demo");
+    if (await demoEntry.isVisible()) await demoEntry.click();
+    else await page.locator("#demo-role").waitFor({ state: "visible", timeout: 25000 });
     const overview = page.locator('[data-live-page="overview"].active,[data-live-page="inventory"].active');
     await overview.waitFor({ state: "visible", timeout: 25000 });
     const rail = page.locator("#connected-shell > .bl-app-rail");
@@ -40,7 +43,7 @@ const assert = require("node:assert/strict");
     console.log("PASS: Sales navigation omits the duplicate Applications page and preserves shortcuts.");
     const headerPage=await browser.newPage({viewport:{width:1440,height:920}});
     try {
-      await headerPage.goto("http://127.0.0.1:4173/apps/persistent/",{waitUntil:"domcontentloaded"});
+      await headerPage.goto(`${origin}/apps/persistent/`,{waitUntil:"domcontentloaded"});
       const images=headerPage.locator("#workspace-apps button img");
       await images.last().waitFor({state:"visible"});
       assert.equal(await images.count(),5);

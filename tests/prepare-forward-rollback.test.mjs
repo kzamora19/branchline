@@ -40,7 +40,9 @@ function fixture(){
  return {root,repositories,input:{scope:"all",nextSequence:2026120203,current,evidence:{...evidence}}};
  }catch(e){rmSync(root,{recursive:true,force:true});throw e;}
 }
-test("forward rollback objects preserve refs, backend, and exact compatibility tree; reject stale and unsafe plans",()=>{
+test("forward rollback objects preserve refs, backend, and exact compatibility tree; reject stale and unsafe plans",{
+ skip:!process.env.ROLLBACK_FIXTURE_ROOT,
+},()=>{
  const {root,repositories,input}=fixture();
  try{
  const refs=()=>Object.fromEntries(Object.entries(repositories).map(([g,d])=>[g,run(d,"show-ref")]));

@@ -58,4 +58,25 @@ begin
   end if;
 end $$;
 
+\ir ../scripts/backup-vault-retention.sql
+\ir ../scripts/backup-vault-retention.sql
+
+do $$
+begin
+  if exists (select 1 from backup_vault.recovery_sets where base_manifest_sha256 is not null) then
+    raise exception 'Legacy bases were guessed';
+  end if;
+  update backup_vault.recovery_sets set base_manifest_sha256 = repeat('a',64) where manifest_object = 'm2';
+  begin
+    update backup_vault.recovery_sets set base_manifest_sha256 = 'not-a-hash' where manifest_object = 'm2';
+    raise exception 'Malformed base hash accepted';
+  exception when check_violation then null;
+  end;
+  begin
+    update backup_vault.recovery_sets set base_manifest_sha256 = repeat('a',64) where manifest_object = 'm1';
+    raise exception 'Full set accepted an incremental dependency';
+  exception when check_violation then null;
+  end;
+end $$;
+
 select 'BACKUP_VAULT_REGISTRY_KINDS_PASS';

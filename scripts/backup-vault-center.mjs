@@ -11,6 +11,8 @@ const assert=(ok,message)=>{if(!ok)throw Error(message);};
 const RUN_KINDS=["daily_database","weekly_full","pre_release","manual","restore_verification"];
 const TRIGGERS=["scheduled","backup_now","operator"];
 const OUTCOMES=["running","succeeded","failed","skipped_overlap"];
+const DRIVE_GROUPS=new Set(Object.keys(SOURCES));
+const DRIVE_FAILURES=new Set(["DRIVE_TRANSFER_FAILED","DRIVE_CAPACITY_GUARD","DRIVE_STATUS_FAILED"]);
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const iso=value=>{const d=new Date(value);assert(Number.isFinite(d.getTime()),"Invalid timestamp");return d.toISOString();};
 const count=value=>{assert(Number.isSafeInteger(value)&&value>=0,"Invalid measurement");return value;};
@@ -63,6 +65,34 @@ export function buildCenterReport({runId,kind,trigger,startedAt,finishedAt,outco
  return report;
 }
 
+export function buildDriveCenterStatus(status){
+ assert(status&&typeof status==="object"&&!Array.isArray(status),"Invalid Drive status");
+ assert(Object.keys(status).every(key=>["updatedAt","driveUsedBytes","budgetBytes","sets","restoreVerified","latest","failure"].includes(key)),"Unexpected Drive status fields");
+ const updatedAt=iso(status.updatedAt),usedBytes=count(status.driveUsedBytes),budgetBytes=count(status.budgetBytes);
+ assert(budgetBytes>0&&Number.isSafeInteger(status.sets)&&status.sets>=0&&Number.isSafeInteger(status.restoreVerified)&&status.restoreVerified>=0,"Invalid Drive capacity or set count");
+ assert(status.latest&&typeof status.latest==="object"&&!Array.isArray(status.latest)
+  &&Object.keys(status.latest).every(group=>DRIVE_GROUPS.has(group)),"Invalid Drive project status");
+ const latest=Object.fromEntries(Object.entries(status.latest).map(([source,row])=>{
+  assert(row&&typeof row==="object"&&!Array.isArray(row)
+   &&Object.keys(row).every(key=>["captureKind","finished","uploadedAt","bytes","restoreVerifiedAt"].includes(key))
+   &&["full","database"].includes(row.captureKind),"Invalid Drive project status");
+  return [source,{capture_kind:row.captureKind,finished_at:iso(row.finished),
+   uploaded_at:row.uploadedAt==null?null:iso(row.uploadedAt),bytes:count(row.bytes),
+   restore_verified_at:row.restoreVerifiedAt==null?null:iso(row.restoreVerifiedAt)}];
+ }));
+ const result={updated_at:updatedAt,used_bytes:usedBytes,budget_bytes:budgetBytes,sets:status.sets,
+  restore_verified:status.restoreVerified,latest};
+ if(status.failure!=null){
+  const failure=status.failure;
+  assert(failure&&typeof failure==="object"&&!Array.isArray(failure)
+   &&Object.keys(failure).every(key=>["step","code","at"].includes(key))
+   &&["sync","retention","status"].includes(failure.step)
+   &&DRIVE_FAILURES.has(failure.code),"Invalid Drive failure");
+  result.failure={step:failure.step,code:failure.code,at:iso(failure.at)};
+ }
+ return result;
+}
+
 const sqlString=x=>"'"+String(x).replaceAll("'","''")+"'";
 function centerConnection(env=process.env){
  assert(env.BRANCHLINE_CENTER_ENABLE==="OWNER_APPROVED_CENTER_REPORTING","Backup Management Center reporting is disabled");
@@ -83,6 +113,9 @@ export function claimRequest(){
 export function sendReport(report){
  centerSql(centerConnection(),"select branchline_private.backup_runner_report("+sqlString(JSON.stringify(report))+"::jsonb);\n");
 }
+export function sendDriveStatus(status){
+ centerSql(centerConnection(),"select branchline_private.backup_runner_drive_status("+sqlString(JSON.stringify(status))+"::jsonb);\n");
+}
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
@@ -90,6 +123,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   else if(process.argv[2]==="report"){
    const input=parseCenterReport(await readFile(process.argv[3],"utf8"));
    sendReport(buildCenterReport(input));
-  }else throw Error("Use claim or report <run.json>");
+  }else if(process.argv[2]==="drive-status"){
+   const input=parseCenterReport(await readFile(process.argv[3],"utf8"));
+   sendDriveStatus(buildDriveCenterStatus(input));
+  }else throw Error("Use claim, report <run.json> or drive-status <status.json>");
  }catch(e){console.error(e instanceof Error?e.message:"Backup Management Center update failed");process.exitCode=1;}
 }

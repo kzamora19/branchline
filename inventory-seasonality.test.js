@@ -167,6 +167,7 @@ test("actual inventory table wires target month, seasonal metadata, branch-only 
       activeClimateAdjustments: () => [], climateReviewPanel: () => "",
       calendarClosures: () => [], companyHolidayDates: () => [], activeEventAdjustments: () => [], eventCalendarPanel: () => "",
       window: { BranchlineAnalytics: A, BranchlineInventory: I }, PAGE_SIZE: 10,
+      isSalesStaff: value => value === "ps" || value === "ae",
       ui: { inventoryForecastFrom: "2024-01-01", inventoryForecastTo: "2025-12-31", inventoryForecastMonth: "2027-04" },
       currentProfile: { id: "self", role, assigned_brand: "TCL", branch_id: "one" },
       liveData: { inventoryCatalog: [{ ...product, model_description: "Summer unit" }],
@@ -178,95 +179,6 @@ test("actual inventory table wires target month, seasonal metadata, branch-only 
       ids: new Set(["one"]), inputFacts: role === "ps" ? personal : annualFacts.map(row => ({ ...row, amount: 100 })),
     });
 
-    test("forecast month is persisted per account and invalid stored month resets to automatic current month", () => {
-      const store = new Map(), ui = {};
-      const context = vm.createContext({
-        ui, demoStore: null, currentProfile: { id: "one", dealer_id: "dealer" },
-        window: { BranchlineAnalytics: A }, currentMonth: () => "2026-11",
-        resetUi: () => Object.assign(ui, { period: "month", month: "2026-11", date: "", district: "", branch: "", anRange: "month" }),
-        localStorage: { getItem: key => store.get(key) || null, setItem: (key, value) => store.set(key, value) },
-        console,
-      });
-
-      test("current-month forecast uses elapsed sales through today for the same month's re-order", () => {
-        const result = forecast({ targetMonth: undefined, from: "2026-11-01", to: "2026-11-30", facts: [
-          { ...history()[0], date: "2026-11-04", quantity: 2 },
-          { ...history()[0], date: "2026-11-05", quantity: 999 },
-        ] });
-        assert.equal(result.targetMonth, "2026-11");
-        assert.equal(result.to, "2026-11-04");
-        assert.equal(result.months, 4 / 30);
-        assert.equal(result.products[0].branchSold, 2);
-        assert.equal(result.products[0].forecast, 15);
-        assert.equal(result.products[0].remainingDemand, 13);
-        assert.equal(result.products[0].reorder, 40);
-        const firstDay = forecast({ targetMonth: undefined, today: "2026-01-01",
-          from: "2026-01-01", to: "2026-01-31", facts: [{ ...history()[0], date: "2026-01-01", quantity: 1 }] });
-        assert.equal(firstDay.targetMonth, "2026-01");
-        assert.equal(firstDay.products[0].forecast, 31);
-      });
-
-      test("sorting restores the replaced table's horizontal position in both directions", () => {
-        const start = source.indexOf("    if (sortButton) {", source.indexOf('const sortButton = event.target.closest("[data-sort-table]")'));
-        const handler = source.slice(start, source.indexOf('    if (event.target.closest("[data-delete-products]")', start));
-        for (const tableKey of ["an-inventory-products", "products"]) {
-          const ui = { sort: {}, pages: { [tableKey]: 3 } };
-          for (const position of [850, 850, 0]) {
-            const replacement = { scrollLeft: 0 };
-            let refreshed = false;
-            vm.runInNewContext(`(function () { ${handler} })()`, {
-              ui, sortButton: { dataset: { sortTable: tableKey, sortCol: "13" }, closest: () => ({ scrollLeft: position }) },
-              refreshResults: () => { refreshed = true; },
-              connectedContent: { querySelector: selector => {
-                assert.ok(refreshed);
-                assert.equal(selector, `[data-sort-table="${tableKey}"]`);
-                return { closest: () => replacement };
-              } },
-            });
-            assert.equal(replacement.scrollLeft, position);
-            assert.equal(ui.pages[tableKey], 1);
-            assert.equal(ui.sort[tableKey].col, 13);
-          }
-          assert.equal(ui.sort[tableKey].dir, "asc");
-        }
-      });
-      vm.runInContext(source.slice(source.indexOf("  const universalPages"), source.indexOf("  let productsFiltered")), context);
-      context.restoreAccountFilters();
-      ui.inventoryForecastMonth = "2027-04";
-      context.saveAccountFilters();
-      context.currentProfile = { id: "two", dealer_id: "dealer" };
-      context.restoreAccountFilters();
-      assert.equal(ui.inventoryForecastMonth, "");
-      context.currentProfile = { id: "one", dealer_id: "dealer" };
-      context.restoreAccountFilters();
-      assert.equal(ui.inventoryForecastMonth, "2027-04");
-      context.currentProfile = { id: "bad", dealer_id: "dealer" };
-      store.set(context.filterStorageKey(), JSON.stringify({ inventoryForecastMonth: "2027-13" }));
-      context.restoreAccountFilters();
-      assert.equal(ui.inventoryForecastMonth, "");
-    });
-
-    test("cleared/invalid forecast month reports an error instead of silently applying a target", () => {
-      const listeners = {}, alerts = [];
-      let refreshed = 0;
-      const ui = { inventoryForecastMonth: "2027-04" };
-      const context = vm.createContext({
-        ui, window: { BranchlineAnalytics: A }, localISODate: () => "2026-11-04",
-        resultsView: () => "", connectedContent: { addEventListener: (type, fn) => { listeners[type] = fn; } },
-        refreshResults: () => refreshed++, saveAccountFilters: () => {},
-        alert: message => alerts.push(message),
-      });
-      const start = source.indexOf('  connectedContent.addEventListener("input", event => {\n    const control = event.target.closest("[data-filter]");');
-      vm.runInContext(source.slice(start, source.indexOf('  connectedContent.addEventListener("change",', start)), context);
-      for (const value of ["", "2027-13"]) {
-        const control = { dataset: { filter: "inventoryForecastMonth" }, value, closest: () => null };
-        listeners.input({ target: { closest: () => control } });
-        assert.equal(control.value, "2027-04");
-        assert.equal(ui.inventoryForecastMonth, "2027-04");
-      }
-      assert.equal(alerts.length, 2);
-      assert.equal(refreshed, 0);
-    });
     const start = source.indexOf("  function analyticsDataTable(");
     vm.runInContext(source.slice(start, source.indexOf("  function allTimeAnalyticsPanels(", start)), context);
     const html = vm.runInContext('inventoryAnalyticsPanels(ids,inputFacts,"2024-01-01","2025-12-31","2026-11-04")', context);
@@ -289,4 +201,106 @@ test("actual inventory table wires target month, seasonal metadata, branch-only 
     assert.equal(typeof sheet.rows[1][16], "number");
     assert.equal(sheet.rows[1][15], "2027-04");
   }
+});
+
+test("forecast month is persisted per account and invalid stored month resets to automatic current month", () => {
+  const store = new Map(), ui = {};
+  const context = vm.createContext({
+    ui, demoStore: null, currentProfile: { id: "one", dealer_id: "dealer" },
+    window: { BranchlineAnalytics: A }, currentMonth: () => "2026-11",
+    resetUi: () => Object.assign(ui, { period: "month", month: "2026-11", date: "", district: "", branch: "", anRange: "month" }),
+    localStorage: { getItem: key => store.get(key) || null, setItem: (key, value) => store.set(key, value) },
+    console,
+  });
+  vm.runInContext(source.slice(source.indexOf("  const universalPages"), source.indexOf("  let productsFiltered")), context);
+  context.restoreAccountFilters();
+  ui.inventoryForecastMonth = "2027-04";
+  context.saveAccountFilters();
+  context.currentProfile = { id: "two", dealer_id: "dealer" };
+  context.restoreAccountFilters();
+  assert.equal(ui.inventoryForecastMonth, "");
+  context.currentProfile = { id: "one", dealer_id: "dealer" };
+  context.restoreAccountFilters();
+  assert.equal(ui.inventoryForecastMonth, "2027-04");
+  context.currentProfile = { id: "bad", dealer_id: "dealer" };
+  store.set(context.filterStorageKey(), JSON.stringify({ inventoryForecastMonth: "2027-13" }));
+  context.restoreAccountFilters();
+  assert.equal(ui.inventoryForecastMonth, "");
+});
+
+test("current-month forecast uses elapsed sales through today for the same month's re-order", () => {
+  const result = forecast({ targetMonth: undefined, from: "2026-11-01", to: "2026-11-30", facts: [
+    { ...history()[0], date: "2026-11-04", quantity: 2 },
+    { ...history()[0], date: "2026-11-05", quantity: 999 },
+  ] });
+  assert.equal(result.targetMonth, "2026-11");
+  assert.equal(result.to, "2026-11-04");
+  assert.equal(result.months, 4 / 30);
+  assert.equal(result.products[0].branchSold, 2);
+  assert.equal(result.products[0].forecast, 15);
+  assert.equal(result.products[0].remainingDemand, 13);
+  assert.equal(result.products[0].reorder, 40);
+  const firstDay = forecast({ targetMonth: undefined, today: "2026-01-01",
+    from: "2026-01-01", to: "2026-01-31", facts: [{ ...history()[0], date: "2026-01-01", quantity: 1 }] });
+  assert.equal(firstDay.targetMonth, "2026-01");
+  assert.equal(firstDay.products[0].forecast, 31);
+});
+
+test("sorting restores the replaced table's horizontal position in both directions", () => {
+  const start = source.indexOf("  function openTableColumn(");
+  const handler = source.slice(start, source.indexOf("  function bindModalTable(", start));
+  for (const tableKey of ["an-inventory-products", "products"]) {
+    for (const direction of ["asc", "desc"]) {
+      const ui = { sort: {}, pages: { [tableKey]: 3 }, columnFilters: {} };
+      const replacement = { scrollLeft: 0 };
+      let refreshed = false;
+      const table = { headers: Array(14).fill("value"), items: [{}], displayValue: () => "value" };
+      const context = vm.createContext({
+        ui, columnTables: new Map([[tableKey, table]]), isDataHeader: () => true,
+        openColumnMenu: (_trigger, _heading, _values, _filters, onSort) => onSort(direction),
+        CSS: { escape: value => value },
+      });
+      vm.runInContext(handler, context);
+      const trigger = {
+        dataset: { sortTable: tableKey, sortCol: "13" },
+        closest: selector => {
+          assert.equal(selector, ".connected-table-wrap");
+          return { scrollLeft: 850 };
+        },
+      };
+      const scope = {
+        querySelector: selector => {
+          assert.ok(refreshed);
+          assert.equal(selector, `[data-sort-table="${tableKey}"][data-sort-col="13"]`);
+          return { closest: () => replacement, focus: () => {} };
+        },
+      };
+      context.openTableColumn(trigger, () => { refreshed = true; }, scope);
+      assert.equal(replacement.scrollLeft, 850);
+      assert.equal(ui.pages[tableKey], 1);
+      assert.deepEqual({ ...ui.sort[tableKey] }, { col: 13, dir: direction });
+    }
+  }
+});
+
+test("cleared/invalid forecast month reports an error instead of silently applying a target", () => {
+  const listeners = {}, alerts = [];
+  let refreshed = 0;
+  const ui = { inventoryForecastMonth: "2027-04" };
+  const context = vm.createContext({
+    ui, window: { BranchlineAnalytics: A }, localISODate: () => "2026-11-04",
+    resultsView: () => "", connectedContent: { addEventListener: (type, fn) => { listeners[type] = fn; } },
+    refreshResults: () => refreshed++, saveAccountFilters: () => {},
+    alert: message => alerts.push(message),
+  });
+  const start = source.indexOf('  connectedContent.addEventListener("input", event => {\n    const control = event.target.closest("[data-filter]");');
+  vm.runInContext(source.slice(start, source.indexOf('  connectedContent.addEventListener("change",', start)), context);
+  for (const value of ["", "2027-13"]) {
+    const control = { dataset: { filter: "inventoryForecastMonth" }, value, closest: () => null };
+    listeners.input({ target: { closest: () => control } });
+    assert.equal(control.value, "2027-04");
+    assert.equal(ui.inventoryForecastMonth, "2027-04");
+  }
+  assert.equal(alerts.length, 2);
+  assert.equal(refreshed, 0);
 });

@@ -35,6 +35,7 @@ create table if not exists branchline_private.backup_center_state (
  retention jsonb not null default '{}'::jsonb, schedule jsonb not null default '[]'::jsonb,
  updated_at timestamptz not null default now()
 );
+alter table branchline_private.backup_center_state add column if not exists drive jsonb not null default '{}'::jsonb;
 create table if not exists branchline_private.backup_center_requests (
  id uuid primary key default gen_random_uuid(),
  kind text not null check (kind in ('manual','pre_release')),
@@ -98,6 +99,7 @@ begin
    from branchline_private.backup_center_state),
   'retention', (select retention from branchline_private.backup_center_state),
   'schedule', (select schedule from branchline_private.backup_center_state),
+  'drive', (select drive from branchline_private.backup_center_state),
   'request', (select jsonb_build_object('id', id, 'kind', kind, 'state', state, 'requested_at', requested_at, 'finished_at', finished_at)
    from branchline_private.backup_center_requests order by requested_at desc limit 1));
 end $function$;
@@ -195,10 +197,47 @@ begin
    where id=v_request and state='claimed';
  end if;
 end $function$;
+create or replace function branchline_private.backup_runner_drive_status(p jsonb) returns void
+language plpgsql security definer set search_path='' as $function$
+declare v_latest jsonb := p->'latest';
+begin
+ if jsonb_typeof(p) <> 'object'
+  or exists(select 1 from jsonb_object_keys(p) k where k not in ('updated_at','used_bytes','budget_bytes','sets','restore_verified','latest','failure'))
+  or jsonb_typeof(v_latest) <> 'object'
+  or (p->>'used_bytes') !~ '^[0-9]+$'
+  or (p->>'budget_bytes') !~ '^[1-9][0-9]*$'
+  or (p->>'sets') !~ '^[0-9]+$'
+  or (p->>'restore_verified') !~ '^[0-9]+$'
+  or (p->>'updated_at')::timestamptz is null then
+  raise exception using errcode='22023', message='Invalid Drive status report';
+ end if;
+ if exists(select 1 from jsonb_each(v_latest) e where e.key not in ('sales','ptg','megaframe','flyer')
+  or jsonb_typeof(e.value) <> 'object'
+  or exists(select 1 from jsonb_object_keys(e.value) k where k not in ('capture_kind','finished_at','uploaded_at','bytes','restore_verified_at'))
+  or e.value->>'capture_kind' not in ('full','database')
+  or (e.value->>'finished_at')::timestamptz is null
+  or (e.value->>'bytes') !~ '^[0-9]+$'
+  or (e.value->>'uploaded_at' is not null and (e.value->>'uploaded_at')::timestamptz is null)
+  or (e.value->>'restore_verified_at' is not null and (e.value->>'restore_verified_at')::timestamptz is null)) then
+  raise exception using errcode='22023', message='Invalid Drive source status';
+ end if;
+ if p ? 'failure' and jsonb_typeof(p->'failure') <> 'null' then
+  if jsonb_typeof(p->'failure') <> 'object'
+   or exists(select 1 from jsonb_object_keys(p->'failure') k where k not in ('step','code','at'))
+   or p->'failure'->>'step' not in ('sync','retention','status')
+   or p->'failure'->>'code' not in ('DRIVE_TRANSFER_FAILED','DRIVE_CAPACITY_GUARD','DRIVE_STATUS_FAILED')
+   or (p->'failure'->>'at')::timestamptz is null then
+   raise exception using errcode='22023', message='Invalid Drive failure status';
+  end if;
+ end if;
+ update branchline_private.backup_center_state set drive=p,updated_at=now() where id=true;
+end $function$;
 revoke all on function branchline_private.backup_runner_claim(), branchline_private.backup_runner_report(jsonb) from public, anon, authenticated;
+revoke all on function branchline_private.backup_runner_drive_status(jsonb) from public, anon, authenticated;
 do $$begin
  if exists(select 1 from pg_roles where rolname='service_role') then
   grant usage on schema branchline_private to service_role;
-  grant execute on function branchline_private.backup_runner_claim(), branchline_private.backup_runner_report(jsonb) to service_role;
+  grant execute on function branchline_private.backup_runner_claim(), branchline_private.backup_runner_report(jsonb),
+   branchline_private.backup_runner_drive_status(jsonb) to service_role;
  end if;
 end $$;

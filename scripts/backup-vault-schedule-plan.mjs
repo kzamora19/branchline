@@ -3,6 +3,7 @@
 import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
 import {SOURCES} from "./backup-vault-run.mjs";
+import {DEFAULT_BUDGET_BYTES as DRIVE_BUDGET_BYTES,DRIVE_RETENTION} from "./backup-vault-drive.mjs";
 
 const assert=(ok,message)=>{if(!ok)throw Error(message);};
 export const FREE_PLAN=Object.freeze({vaultLimitBytes:700000000,monthlyEgressBytes:5*1024**3,egressBudgetShare:0.6,capacityBudgetShare:0.8});
@@ -12,7 +13,11 @@ export const RETENTION_OPTIONS=Object.freeze([
  {daily_days:7,weekly_weeks:4,monthly_months:0,protected_latest:2},
  {daily_days:7,weekly_weeks:2,monthly_months:0,protected_latest:2},
  {daily_days:3,weekly_weeks:2,monthly_months:0,protected_latest:2},
+ // Secondary-only Vault window: history lives on Google Drive (primary).
+ {daily_days:1,weekly_weeks:0,monthly_months:0,protected_latest:2},
 ]);
+// Retained full sets, one in-flight new set, and one protected pre-release set.
+const retainedBytes=(option,fullSet,databaseSet)=>Math.ceil((Math.max(option.weekly_weeks+option.monthly_months,option.protected_latest)+2)*fullSet+(option.daily_days+1)*databaseSet);
 const DAYS_PER_MONTH=31,WEEKS_PER_MONTH=5;
 
 export function parseMeasurements(text){
@@ -21,14 +26,15 @@ export function parseMeasurements(text){
 
 function measured(results,kind){
  const rows=results.filter(r=>r.captureKind===kind&&r.verification==="checksum_verified");
+ for(const r of rows)if(r.functionSourceBytes!==undefined)assert(Number.isSafeInteger(r.functionSourceBytes)&&r.functionSourceBytes>=0,"Invalid function source measurement for "+r.group);
  const groups=Object.keys(SOURCES);
  assert(groups.every(g=>rows.some(r=>r.group===g)),"A verified "+kind+" capture is required for every project before scheduling");
  const newest=list=>list.sort((a,b)=>Date.parse(b.finished)-Date.parse(a.finished))[0];
  const latest=groups.map(g=>{
   const own=rows.filter(r=>r.group===g);
   if(kind!=="database")return newest(own);
-  // A daily set taken soon after its full set skips almost every table; only a
-  // set at least a day after its base shows a day of change.
+  // A daily set taken soon after its full set skips almost every table; wait at
+  // least 20 hours after its base to measure a representative day of change.
   const representative=newest(own.filter(r=>Number.isSafeInteger(r.baseAgeMs)&&r.baseAgeMs>=REPRESENTATIVE_BASE_AGE_MS));
   if(representative)return {...representative,representative:true};
   const r=newest(own);
@@ -62,7 +68,7 @@ export function nextMonthlyManila(now,day,hour){
  return next;
 }
 
-export function planSchedule(results,{now=new Date(),growth=1.5}={}){
+export function planSchedule(results,{now=new Date(),growth=1.5,driveBudgetBytes=DRIVE_BUDGET_BYTES}={}){
  assert(Array.isArray(results),"Measurements must be a list of capture results");
  const full=measured(results,"full"),database=measured(results,"database");
  const fullSet=sum(full,"vaultBytes")*growth,databaseSet=sum(database,"vaultBytes")*growth;
@@ -70,8 +76,8 @@ export function planSchedule(results,{now=new Date(),growth=1.5}={}){
  // projects (conservatively treated as one shared free-plan organization);
  // upload read-back and restore downloads leave the Back Up Account vault.
  const dailyStorage=database.reduce((t,r)=>t+Math.max(r.storageDownloadBytes??0,Math.ceil(r.sourceStorageBytes*DAILY_STORAGE_CHANGE_SHARE)),0);
- const fullSource=(sum(full,"sourceStorageBytes")+sum(full,"databaseExportBytes"))*growth;
- const databaseSource=(sum(database,"databaseExportBytes")+dailyStorage)*growth;
+ const fullSource=(sum(full,"sourceStorageBytes")+sum(full,"databaseExportBytes")+sum(full,"functionSourceBytes"))*growth;
+ const databaseSource=(sum(database,"databaseExportBytes")+sum(database,"functionSourceBytes")+dailyStorage)*growth;
  const dailyRuns=DAYS_PER_MONTH-WEEKS_PER_MONTH,fullRuns=WEEKS_PER_MONTH+1; // +1 pre-release set
  const monthlySourceEgress=Math.ceil(dailyRuns*databaseSource+fullRuns*fullSource);
  const monthlyVaultEgress=Math.ceil(dailyRuns*databaseSet+fullRuns*fullSet+fullSet); // +1 monthly restore verification
@@ -88,18 +94,21 @@ export function planSchedule(results,{now=new Date(),growth=1.5}={}){
  const capacityBudget=FREE_PLAN.vaultLimitBytes*FREE_PLAN.capacityBudgetShare;
  let retention=null,projectedVaultBytes=null;
  for(const option of RETENTION_OPTIONS){
-  // Retained full sets, one in-flight new set, and one protected pre-release set.
-  const fullSets=Math.max(option.weekly_weeks+option.monthly_months,option.protected_latest)+2;
-  const bytes=Math.ceil(fullSets*fullSet+(option.daily_days+1)*databaseSet);
+  const bytes=retainedBytes(option,fullSet,databaseSet);
   if(bytes<=capacityBudget){retention=option;projectedVaultBytes=bytes;break;}
  }
  if(!retention)reasons.push("Even the minimum retention does not fit the vault capacity budget");
+ else if(retention===RETENTION_OPTIONS.at(-1))warnings.push("Supabase Vault keeps only the latest sets; older history stays on Google Drive, and a Vault set is removed only after its Drive copy is checksum-verified");
+ const driveCapacityBudget=Math.floor(driveBudgetBytes*FREE_PLAN.capacityBudgetShare);
+ const projectedDriveBytes=retainedBytes(DRIVE_RETENTION,fullSet,databaseSet);
+ if(projectedDriveBytes>driveCapacityBudget)reasons.push("Google Drive retention does not fit 80% of the Drive budget");
  const longest=Math.max(...full.map(r=>r.durationMs));
  if(longest*4*3>6*3600000)reasons.push("Measured capture time does not fit the six-hour run limit with retries");
  return {
   ok:reasons.length===0,provisional,reasons,warnings,retention,projectedVaultBytes,capacityBudgetBytes:capacityBudget,
+  driveRetention:DRIVE_RETENTION,projectedDriveBytes,driveCapacityBudgetBytes:driveCapacityBudget,
   projectedMonthlySourceEgressBytes:monthlySourceEgress,projectedMonthlyVaultEgressBytes:monthlyVaultEgress,egressBudgetBytes:egressBudget,
-  measured:{fullSetBytes:sum(full,"vaultBytes"),databaseSetBytes:sum(database,"vaultBytes"),sourceStorageBytes:sum(full,"sourceStorageBytes"),fullDatabaseExportBytes:sum(full,"databaseExportBytes"),dailyDatabaseExportBytes:sum(database,"databaseExportBytes"),dailyStorageAllowanceBytes:dailyStorage,longestFullCaptureMs:longest},
+  measured:{fullSetBytes:sum(full,"vaultBytes"),databaseSetBytes:sum(database,"vaultBytes"),sourceStorageBytes:sum(full,"sourceStorageBytes"),fullDatabaseExportBytes:sum(full,"databaseExportBytes"),fullFunctionSourceBytes:sum(full,"functionSourceBytes"),dailyDatabaseExportBytes:sum(database,"databaseExportBytes"),dailyFunctionSourceBytes:sum(database,"functionSourceBytes"),dailyStorageAllowanceBytes:dailyStorage,longestFullCaptureMs:longest},
   schedule:[
    {kind:"daily_database",time:"01:00 Asia/Manila",days:"Monday-Saturday",next_run_at:nextDailyExceptSunday(now).toISOString()},
    {kind:"weekly_full",time:"01:00 Asia/Manila",days:"Sunday",next_run_at:nextManilaRun(now,1,0).toISOString()},
@@ -109,7 +118,7 @@ export function planSchedule(results,{now=new Date(),growth=1.5}={}){
 }
 
 export const EGRESS_WINDOW_MS=30*86400000;
-const sourceEgress=r=>(r.databaseExportBytes??0)+(r.storageDownloadBytes??(r.captureKind==="full"?r.sourceStorageBytes??0:0));
+const sourceEgress=r=>(r.databaseExportBytes??0)+(r.functionSourceBytes??0)+(r.storageDownloadBytes??(r.captureKind==="full"?r.sourceStorageBytes??0:0));
 // Hard cap on production egress: the trailing 30 days of measured exports and
 // Storage downloads plus the expected size of the next run must stay within
 // the budget. Older measurements without an export size count as the
@@ -118,8 +127,16 @@ export function egressGuard(results,{now=new Date(),captureKind,groups}){
  assert(["full","database"].includes(captureKind),"Choose capture kind full or database");
  assert(Array.isArray(groups)&&groups.length>0&&groups.every(g=>Object.hasOwn(SOURCES,g)),"Invalid backup groups");
  const verified=results.filter(r=>r&&r.verification==="checksum_verified"&&Object.hasOwn(SOURCES,r.group)&&Number.isFinite(Date.parse(r.finished)));
+ for(const r of verified)if(r.functionSourceBytes!==undefined)assert(Number.isSafeInteger(r.functionSourceBytes)&&r.functionSourceBytes>=0,"Invalid function source measurement");
  const known=(g,kind)=>verified.filter(r=>r.group===g&&r.captureKind===kind&&Number.isSafeInteger(r.databaseExportBytes)).sort((a,b)=>Date.parse(b.finished)-Date.parse(a.finished))[0];
- const estimate=r=>Number.isSafeInteger(r.databaseExportBytes)?sourceEgress(r):sourceEgress({...r,databaseExportBytes:known(r.group,r.captureKind)?.databaseExportBytes??r.archiveBytes*8});
+ const estimate=r=>{
+  const latest=known(r.group,r.captureKind),fullLatest=known(r.group,"full");
+  return sourceEgress({
+   ...r,
+   databaseExportBytes:Number.isSafeInteger(r.databaseExportBytes)?r.databaseExportBytes:latest?.databaseExportBytes??r.archiveBytes*8,
+   functionSourceBytes:Number.isSafeInteger(r.functionSourceBytes)?r.functionSourceBytes:latest?.functionSourceBytes??fullLatest?.functionSourceBytes??0
+  });
+ };
  const usedBytes=verified.filter(r=>now-Date.parse(r.finished)<EGRESS_WINDOW_MS&&Date.parse(r.finished)<=now.getTime()).reduce((t,r)=>t+estimate(r),0);
  const nextBytes=groups.reduce((t,g)=>{
   const last=known(g,captureKind)??known(g,"full");
@@ -128,7 +145,8 @@ export function egressGuard(results,{now=new Date(),captureKind,groups}){
   // A database set re-exports every skipped table that changed, so the latest
   // complete export bounds it even when older rows lack skippedTableBytes.
   const database=captureKind==="full"?last.databaseExportBytes:Math.max(last.databaseExportBytes+(last.skippedTableBytes??0),known(g,"full")?.databaseExportBytes??0);
-  return t+database+storage;
+  const functionBytes=last.functionSourceBytes??known(g,"full")?.functionSourceBytes??0;
+  return t+database+functionBytes+storage;
  },0);
  const budgetBytes=FREE_PLAN.monthlyEgressBytes*FREE_PLAN.egressBudgetShare;
  return {allowed:usedBytes+nextBytes<=budgetBytes,usedBytes,nextBytes,budgetBytes};

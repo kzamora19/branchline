@@ -4,6 +4,7 @@ const fs=require("node:fs");
 const path=require("node:path");
 const vm=require("node:vm");
 const {stripTypeScriptTypes}=require("node:module");
+const {TextEncoder}=require("node:util");
 const {webcrypto}=require("node:crypto");
 const Demo=require("./demo-data.js");
 const PGlite=process.env.BRANCHLINE_PGLITE?require(process.env.BRANCHLINE_PGLITE).PGlite:null;
@@ -19,8 +20,10 @@ test("signed-in account query carries the saved sales code into the sidebar labe
  };
  const context=vm.createContext({
   client:{from(table){assert.equal(table,"profiles");return query;}},
-  session:{user:{id:row.id}},currentSession:null,currentProfile:null,sequence:1,loadSequence:1,
+  session:{user:{id:row.id}},currentSession:null,currentProfile:null,sequence:1,loadSequence:1,isDemoLoad:false,
   roleLabels:{ps:"Product Specialist"},titleCase:value=>value,
+  isSalesStaff:role=>role==="ps"||role==="ae",setHealthSignal:()=>{},
+  loading:{update(){}},resumeVerifiedOauthConsent:()=>false,
   checkResult(result){assert.equal(result.error,null);return result.data;},
  });
  vm.runInContext(source.slice(source.indexOf("  function connectedUserLabel()"),source.indexOf("  function resetUi()")),context);
@@ -35,7 +38,7 @@ test("signed-in account query carries the saved sales code into the sidebar labe
 
 test("sidebar PS name includes its exact sales code and preserves uncoded and other-role labels",()=>{
  const source=fs.readFileSync(path.join(__dirname,"auth-app.js"),"utf8");
- const context=vm.createContext({currentProfile:null,currentSession:null});
+ const context=vm.createContext({currentProfile:null,currentSession:null,isSalesStaff:role=>role==="ps"||role==="ae"});
  vm.runInContext(source.slice(source.indexOf("  function connectedUserLabel()"),source.indexOf("  function resetUi()")),context);
  const name="Sample Specialist";
  for(const [role,code,expected] of [
@@ -144,14 +147,15 @@ test("Edge account creation stores PS codes, rejects duplicates before creating 
   const api={auth:{getUser:async()=>({data:{user:{id:"admin"}}}),admin:{
    createUser:async input=>{writes.push({table:"auth.users",input});return {data:{user:{id:"new"}}};},
    deleteUser:async()=>{deletes.push("auth.users");return {error:null};},
-  }},from:table=>{const filters={};return {
+  }},rpc:async(name,args)=>{assert.equal(name,"stage_sales_account_invitation");assert.ok(args.invited_user&&args.invitation_hash);writes.push({table:"invitation",name});return {error:null};},
+  from:table=>{const filters={};return {
    select(){return this;},eq(k,v){filters[k]=v;return this;},
    maybeSingle:async()=>({data:filters.salesperson_code?(scenario==="duplicate"?{id:"existing"}:null):{id:"admin",dealer_id:"company",role:"admin",active:true},error:null}),
    insert:async input=>{writes.push({table,input});return {error:scenario==="race"&&table==="profiles"?{code:"23505",message:'duplicate profiles_dealer_salesperson_code'}:null};},
    delete(){return {eq:async()=>{deletes.push(table);return {error:null};}};},
   };}};
   vm.runInNewContext(stripTypeScriptTypes(source.replace(/^import .+;\r?\n/gm,"")),{
-   Deno:{env:{get:()=>undefined},serve:fn=>{handler=fn;}},createClient:()=>api,crypto:webcrypto,Request,Response,console,
+   Deno:{env:{get:()=>undefined},serve:fn=>{handler=fn;}},createClient:()=>api,crypto:webcrypto,TextEncoder,Request,Response,console,
   });
   const response=await handler(new Request("https://example.invalid/create",{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({role:scenario==="non-ps"?"manager":"ps",full_name:"Fixture",login:"fixture",district_id:"district",branch_id:"branch",brand:"TCL",
@@ -202,7 +206,8 @@ test("People page defaults to active staff and offers a separate restorable disa
  const people=[{id:"a",full_name:"Active Fixture",role:"ps",active:true,assigned_brand:"TCL"},{id:"d",full_name:"Disabled Fixture",role:"ps",active:false,assigned_brand:"TCL"}];
  let output="",filters="";
  const context=vm.createContext({
-  ui:{},liveData:{profiles:people,branches:[],districts:[],managerLinks:[],inventoryAssignments:[]},
+  ui:{},demoStore:null,liveData:{profiles:people,branches:[],districts:[],managerLinks:[],inventoryAssignments:[]},
+  currentProfile:{role:"admin"},isSalesStaff:role=>role==="ps"||role==="ae",
   roleLabels:{ps:"PS"},roleRank:{ps:1},districtName:()=>"-",branchName:()=>"-",searchQuery:()=>"",matches:()=>true,
   natural:(a,b)=>a.localeCompare(b),escapeHTML:String,pageHeading:()=>"",pushMessagesPanel:()=>"",
   filterBar:args=>{filters=args.actions;return "";},panel:(title,desc,body)=>title+body,

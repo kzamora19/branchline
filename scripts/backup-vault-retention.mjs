@@ -6,8 +6,8 @@
 //  - the full set that a retained database set relies on for Storage files and
 //    skipped static tables,
 //  - any set whose recovery key is unknown.
-// Sets encrypted to a retired recovery key are removed only once the project has
-// a restore-verified set under the current key.
+// Nothing is removed until the project has restored a current-key full set,
+// and a Vault set is removed only while Google Drive holds a checksum-verified copy.
 import {execFileSync} from "node:child_process";
 import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
@@ -39,7 +39,8 @@ export function selectRetention(sets,retention,{now=new Date(),currentKey}){
   assert(rows.every(s=>Number.isFinite(s.t)&&["full","database"].includes(s.capture_kind)),"Invalid registry row");
   const usable=rows.filter(s=>OK.has(s.verification)&&s.recipient_key_sha256===currentKey).sort((a,b)=>b.t-a.t);
   const fulls=usable.filter(s=>s.capture_kind==="full"),dbs=usable.filter(s=>s.capture_kind==="database");
-  if(fulls.length===0){for(const s of rows)mark(s,"no usable full set");continue;}
+  const verifiedFull=fulls.find(s=>s.verification==="restore_verified");
+  if(!verifiedFull){for(const s of rows)mark(s,"no current-key restore-verified full set");continue;}
   for(const s of rows){
    if(!s.recipient_key_sha256)mark(s,"unknown recovery key");
    else if(!OK.has(s.verification))mark(s,"unverified; review manually");
@@ -48,6 +49,7 @@ export function selectRetention(sets,retention,{now=new Date(),currentKey}){
   fulls.slice(0,retention.protected_latest).forEach(s=>mark(s,"latest full"));
   dbs.slice(0,retention.protected_latest).forEach(s=>mark(s,"latest database"));
   mark(usable.find(s=>s.verification==="restore_verified"),"latest restore-verified");
+  mark(verifiedFull,"latest restore-verified full");
   dbs.filter(s=>s.t>=nowMs-retention.daily_days*DAY).forEach(s=>mark(s,"daily window"));
   const thisWeek=manilaWeek(nowMs),thisMonth=manilaMonth(nowMs),seenWeeks=new Set(),seenMonths=new Set();
   for(const s of fulls){
@@ -55,13 +57,20 @@ export function selectRetention(sets,retention,{now=new Date(),currentKey}){
    if(w>thisWeek-retention.weekly_weeks*7*DAY&&!seenWeeks.has(w)){seenWeeks.add(w);mark(s,"weekly window");}
    if(m>thisMonth-retention.monthly_months&&!seenMonths.has(m)){seenMonths.add(m);mark(s,"monthly window");}
   }
-  for(const s of dbs)if(keep.has(s.id))mark(fulls.find(f=>f.t<=s.t),"base of retained database set");
-  const restoreVerified=usable.some(s=>s.verification==="restore_verified");
+  // Keep bases even for database sets selected for deletion: a capped or
+  // interrupted pass can leave those dependents present after the run.
+  const allFulls=rows.filter(s=>s.capture_kind==="full");
+  for(const s of rows.filter(s=>s.capture_kind==="database")){
+   const matches=/^[a-f0-9]{64}$/.test(s.base_manifest_sha256??"")?allFulls.filter(f=>f.manifest_sha256===s.base_manifest_sha256&&f.recipient_key_sha256===s.recipient_key_sha256&&f.t<=s.t&&OK.has(f.verification)):[];
+   if(matches.length===1)mark(matches[0],"exact base of database set");
+   else {
+    mark(s,"database dependency unresolved");
+    for(const full of allFulls)mark(full,"database dependency unresolved");
+   }
+  }
   for(const s of rows){
    if(keep.has(s.id))continue;
-   if(s.recipient_key_sha256!==currentKey){
-    if(restoreVerified)prune.push({...s,reason:"retired_recovery_key"});else mark(s,"retired key kept until a current-key restore is verified");
-   }else prune.push({...s,reason:"retention"});
+   prune.push({...s,reason:s.recipient_key_sha256===currentKey?"retention":"retired_recovery_key"});
   }
  }
  prune.sort((a,b)=>a.t-b.t);
@@ -76,16 +85,29 @@ function vaultSql(connection,sql,write=false){
 }
 const sqlString=x=>"'"+String(x).replaceAll("'","''")+"'";
 
+export async function driveCopies(file){
+ if(!file)return new Set();
+ let ledger;
+ try{ledger=JSON.parse((await readFile(file,"utf8")).replace(/^\uFEFF/,""));}
+ catch(e){if(e?.code==="ENOENT")return new Set();throw Error("Drive ledger unreadable; Vault retention not applied");}
+ assert(ledger?.format==="branchline-drive-ledger-v1"&&ledger.sets&&typeof ledger.sets==="object","Invalid Drive ledger; Vault retention not applied");
+ return new Set(Object.entries(ledger.sets).filter(([sha,s])=>/^[a-f0-9]{64}$/.test(sha)&&!s.removedAt&&s.verifiedAt&&OK.has(s.verification)).map(([sha])=>sha));
+}
+export const requireDriveCopy=(prune,onDrive)=>prune.filter(s=>onDrive.has(s.manifest_sha256));
+
 export async function runRetention(planFile,{apply=false,env=process.env,now=new Date()}={}){
  assert(env.BRANCHLINE_BACKUP_ENABLE==="OWNER_APPROVED_PRIVATE_RUNNER","Retention disabled; requires approved private runner");
  const plan=JSON.parse((await readFile(planFile,"utf8")).replace(/^\uFEFF/,""));
- assert(plan.ok===true,"Schedule plan is not approved; retention not applied");
+ assert(plan.ok===true&&plan.provisional===false,"Schedule plan is unapproved or provisional; retention not applied");
  const retention=validateRetention(plan.retention);
  const currentKey=env.BRANCHLINE_BACKUP_PUBLIC_KEY_SHA256;
  const connection=checkedDbConnection(env.BRANCHLINE_BACKUP_VAULT_DB_URL,VAULT);
  assert(vaultSql(connection,"select exists(select 1 from information_schema.columns where table_schema='backup_vault' and table_name='recovery_sets' and column_name='protected_until');\n")==="t","Apply scripts/backup-vault-retention.sql before retention");
- const rows=JSON.parse(vaultSql(connection,"select coalesce(jsonb_agg(jsonb_build_object('id',id,'source_group',source_group,'capture_kind',capture_kind,'capture_finished_at',capture_finished_at,'verification',verification,'recipient_key_sha256',recipient_key_sha256,'protected_until',protected_until,'manifest_object',manifest_object,'ciphertext_bytes',ciphertext_bytes)),'[]'::jsonb) from backup_vault.recovery_sets where retired_at is null;\n"));
+ const rows=JSON.parse(vaultSql(connection,"select coalesce(jsonb_agg(jsonb_build_object('id',id,'source_group',source_group,'capture_kind',capture_kind,'capture_finished_at',capture_finished_at,'verification',verification,'recipient_key_sha256',recipient_key_sha256,'protected_until',protected_until,'manifest_object',manifest_object,'ciphertext_bytes',ciphertext_bytes,'manifest_sha256',manifest_sha256,'base_manifest_sha256',to_jsonb(r)->>'base_manifest_sha256')),'[]'::jsonb) from backup_vault.recovery_sets r where retired_at is null;\n"));
  const decision=selectRetention(rows,retention,{now,currentKey});
+ const eligible=requireDriveCopy(decision.prune,await driveCopies(env.BRANCHLINE_DRIVE_LEDGER));
+ const heldUntilDriveCopy=decision.prune.length-eligible.length;
+ decision.prune=eligible;
  const pruned=[];
  for(const set of decision.prune){
   const match=/^(sales|ptg|megaframe|flyer)\/([0-9]{8}T[0-9]{6}Z-[a-f0-9]{16})\/manifest\.bin$/.exec(set.manifest_object);
@@ -98,7 +120,7 @@ export async function runRetention(planFile,{apply=false,env=process.env,now=new
   pruned.push({group:set.source_group,captureKind:set.capture_kind,finished:set.capture_finished_at,reason:set.reason,vaultBytes:Number(set.ciphertext_bytes)});
  }
  const used=Number(vaultSql(connection,"select coalesce(sum((metadata->>'size')::bigint),0) from storage.objects where bucket_id='branchline-recovery';\n"));
- return {applied:apply,kept:decision.keep.length,pruned,vaultUsedBytes:used};
+ return {applied:apply,kept:decision.keep.length,heldUntilDriveCopy,pruned,vaultUsedBytes:used};
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

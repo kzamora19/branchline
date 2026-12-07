@@ -8,14 +8,21 @@
 --                        set's vault objects are deleted. History rows remain.
 --  protected_until       pre-release sets are kept until this time regardless
 --                        of the daily/weekly/monthly windows.
+--  base_manifest_sha256  exact full-set dependency for new database captures;
+--                        null on legacy captures means the dependency is unknown.
 alter table backup_vault.recovery_sets
   add column if not exists recipient_key_sha256 text,
   add column if not exists retired_at timestamptz,
   add column if not exists retire_reason text,
-  add column if not exists protected_until timestamptz;
+  add column if not exists protected_until timestamptz,
+  add column if not exists base_manifest_sha256 text;
 
 do $$
 begin
+  if not exists (select 1 from pg_constraint where conrelid = 'backup_vault.recovery_sets'::regclass and conname = 'recovery_sets_base_manifest_check') then
+    alter table backup_vault.recovery_sets add constraint recovery_sets_base_manifest_check
+      check (base_manifest_sha256 is null or (capture_kind = 'database' and base_manifest_sha256 ~ '^[a-f0-9]{64}$'));
+  end if;
   if not exists (select 1 from pg_constraint where conrelid = 'backup_vault.recovery_sets'::regclass and conname = 'recovery_sets_recipient_key_check') then
     alter table backup_vault.recovery_sets add constraint recovery_sets_recipient_key_check
       check (recipient_key_sha256 is null or recipient_key_sha256 ~ '^[a-f0-9]{64}$');

@@ -291,6 +291,20 @@ select:disabled { color: var(--muted); background: #f3f5f8; cursor: not-allowed;
 .daily-bar-hit { cursor: help; touch-action: pan-x pan-y; }
 .daily-bar-hit:hover, .daily-bar-hit:focus { fill: rgba(53,94,232,.08); outline: none; stroke: #355ee8; stroke-width: 1; }
 .daily-day-label { pointer-events: none; }
+.daily-line { fill: none; stroke: #355ee8; stroke-width: 2.5; stroke-linejoin: round; pointer-events: none; }
+.daily-point { fill: #355ee8; pointer-events: none; }
+.daily-target-line { fill: none; stroke: #f97316; stroke-width: 2; pointer-events: none; }
+.chart-target-summary { margin: 6px 0 8px; font-size: .9rem; }
+.daily-ly-line { fill: none; stroke: #94a3b8; stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
+[data-chart-type="bar"] .chart-series-line, [data-chart-type="line"] .chart-series-bar { display: none; }
+.chart-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.chart-toolbar .chart-download { margin: 0; }
+.chart-type-toggle { display: inline-flex; gap: 4px; }
+.chart-type-toggle [aria-pressed="true"] { background: var(--blue, #1457c8); border-color: var(--blue, #1457c8); color: #fff; }
+.section-export { display: flex; justify-content: flex-end; margin: 6px 0; }
+.review-question { margin: 8px 0; padding: 8px 10px; border-left: 3px solid #1457c8; border-radius: 6px; background: #f3f6fd; }
+.review-question > summary { font-weight: 600; }
+.review-question ul { margin: 6px 0 0 18px; padding: 0; }
 .daily-day-future .daily-day-label { fill: #64748b; }
 .an-grid { stroke: #d9dfe8; stroke-width: 1; }
 .an-actual { fill: none; stroke: var(--blue); stroke-width: 2.5; stroke-linejoin: round; }

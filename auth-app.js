@@ -2766,11 +2766,19 @@
     const sources = summary.sources.map(row => `<tr>${cells([row.source, row.status, row.lastCapture, row.lastFullCapture, row.lastRestore, row.size, row.duration])}</tr>`).join("");
     const runs = summary.runs.slice(0, 15).map(row => `<tr>${cells([row.kind, row.started, row.outcome, row.size, row.duration, row.failure])}</tr>`).join("")
       || '<tr><td colspan="6">No runs reported yet.</td></tr>';
+    const driveSources = summary.drive.sources.map(row => `<tr>${cells([row.source,row.kind,row.capture,row.uploaded,row.lastRestore,row.size])}</tr>`).join("")
+      || '<tr><td colspan="6">No Google Drive sets reported yet.</td></tr>';
     openModal({ title: "Backup Management Center", wide: true, submitLabel: "Back Up Now",
       intro: "Status from the private backup runner. Backup contents, storage locations, keys and credentials are never shown here.",
       body: `<div class="table-wrap"><table><thead><tr><th>Project</th><th>Status</th><th>Last verified backup</th><th>Last complete set (with files)</th><th>Last verified restore</th><th>Size</th><th>Duration</th></tr></thead><tbody>${sources}</tbody></table></div>
       <p><strong>Next run:</strong> ${escapeHTML(summary.nextRun)}</p>
       <p><strong>Vault capacity:</strong> ${escapeHTML(summary.capacity)}${summary.capacityWarning ? " — over 80% used; review retention before the next complete set." : ""}</p>
+      <h3>Google Drive primary encrypted storage</h3>
+      <p><strong>Capacity:</strong> ${escapeHTML(summary.drive.capacity)}${summary.drive.capacityWarning ? " — over 80% of the 10 GB budget; review retention before the next upload." : ""}</p>
+      <p><strong>Last status update:</strong> ${escapeHTML(summary.drive.updated)}</p>
+      ${summary.drive.failure ? `<p role="alert">Google Drive reported ${escapeHTML(summary.drive.failure.code)} at the ${escapeHTML(summary.drive.failure.step)} step (${escapeHTML(summary.drive.failure.at)}). The Supabase Backup Vault remains the secondary copy.</p>` : ""}
+      <div class="table-wrap"><table><thead><tr><th>Project</th><th>Latest Drive set</th><th>Captured</th><th>Uploaded</th><th>Last Drive restore verification</th><th>Encrypted size</th></tr></thead><tbody>${driveSources}</tbody></table></div>
+      <p class="an-note">Google Drive stores encrypted copies; Supabase Backup Vault remains the secondary copy and recovery registry. Restore dates are shown only after a successful isolated restore report.</p>
       <p><strong>Retention:</strong> ${escapeHTML(summary.retention)}</p>
       ${summary.failures.length ? `<p role="alert">${summary.failures.length} failed run(s) in recent history. Review the runner's Windows event log on the backup computer.</p>` : ""}
       <h3>Recent runs</h3>
@@ -2915,16 +2923,29 @@
     return factSnapshot.reader(ids,basis,excludeTest);
   }
 
-  function dailySalesChart(rows, month, today, isPs = false) {
+  // Bar/line toggle shared by daily charts; switching is display-only and keeps the open sections.
+  function chartTypeToggle(key) {
+    const type = ui.chartTypes?.[key] === "line" ? "line" : "bar";
+    return `<div class="chart-type-toggle" role="group" aria-label="Chart type">${[["bar", "Bar"], ["line", "Line"]].map(([value, label]) =>
+      `<button type="button" class="button button-outline button-small" data-chart-type-toggle="${value}" data-chart-type-key="${escapeHTML(key)}" aria-pressed="${type === value}">${label}</button>`).join("")}</div>`;
+  }
+
+  function chartTypeOf(key) { return ui.chartTypes?.[key] === "line" ? "line" : "bar"; }
+
+  // rows: { date, total, count, traffic, ly?: { date, total } | null }. `ly` is the same calendar date last year.
+  // `target`: { monthly, label, perDay: Map(date -> daily target) } spread across selling days; null when no target is set.
+  function dailySalesChart(rows, month, today, isPs = false, comparison = null, target = null) {
     const desktop = window.matchMedia?.("(min-width: 901px)").matches;
     const days = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
     const byDate = new Map(rows.map(row => [row.date, row]));
     const width = 110 + days * 30;
     const height = 300;
-    const top = 20;
+    const top = 34;
     const bottom = 258;
-    const min = Math.min(0, ...rows.map(row => row.total));
-    const max = Math.max(min === 0 ? 1 : 0, ...rows.map(row => row.total));
+    const lyValues = comparison ? rows.map(row => row.ly?.total).filter(Number.isFinite) : [];
+    const targetValues = target ? [...target.perDay.values()] : [];
+    const min = Math.min(0, ...rows.map(row => row.total), ...lyValues);
+    const max = Math.max(min === 0 ? 1 : 0, ...rows.map(row => row.total), ...lyValues, ...targetValues);
     const range = max - min || 1;
     const y = value => top + (max - value) / range * (bottom - top);
     const zero = y(0);
@@ -2932,6 +2953,7 @@
       const position = y(value);
       return `<line class="an-grid" x1="100" x2="${width - 10}" y1="${position}" y2="${position}"/><text class="an-axis" x="92" y="${position + 4}" text-anchor="end">${escapeHTML(formatMoney(value))}</text>`;
     }).join("");
+    const linePoints = [], lyPoints = [], targetPoints = [];
     const bars = Array.from({ length: days }, (_, index) => {
       const day = index + 1;
       const date = `${month}-${String(day).padStart(2, "0")}`;
@@ -2940,22 +2962,43 @@
       const weekday = new Date(`${date}T00:00:00`).toLocaleDateString("en-PH", { weekday: "long" });
       const label = `${date} · ${weekday}`;
       const count = future ? "Not yet recorded" : `${row.count} sale${row.count === 1 ? "" : "s"}`;
-      const amount = future ? "Future day · not a forecast" : formatMoney(row.total);
+      const amount = future ? "Future day · not a forecast" : `Sales: ${formatMoney(row.total)}`;
       const traffic = row.traffic;
       const visitors = `${isPs ? "Clients assisted" : "Walk-ins"}: ${future || !traffic?.coveredDays ? "Not recorded" : traffic.visitors}`;
       const conversion = `Conversion rate: ${future || traffic?.conversion == null ? "n/a" : `${(traffic.conversion * 100).toFixed(1)}%`}${!future && traffic?.partial ? " (counted branches only)" : ""}`;
-      const tip = `${label}|${count}|${amount}|${visitors}|${conversion}`;
+      const change = row.ly && Number.isFinite(row.ly.total) && row.ly.total > 0 && !future ? ` (${row.total >= row.ly.total ? "+" : ""}${((row.total - row.ly.total) / row.ly.total * 100).toFixed(1)}%)` : "";
+      const lastYear = comparison ? `Same date last year (${row.ly?.date || "n/a"}): ${row.ly && Number.isFinite(row.ly.total) ? formatMoney(row.ly.total) + change : "No recorded sales"}` : "";
+      const dayTarget = target?.perDay.get(date);
+      const versusTarget = target ? `Daily target: ${dayTarget ? `${formatMoney(dayTarget)}${future ? "" : ` · ${(row.total / dayTarget * 100).toFixed(1)}% achieved`}` : "Non-selling day (no target)"}` : "";
+      const tip = [label, count, amount, versusTarget, visitors, conversion, lastYear].filter(Boolean).join("|");
       const x = 100 + index * 30;
       const valueY = y(row.total);
+      if (!future) linePoints.push([x + 15, valueY]);
+      if (comparison && row.ly && Number.isFinite(row.ly.total)) lyPoints.push([x + 15, y(row.ly.total)]);
+      if (target) targetPoints.push([x + 3, y(dayTarget || 0)], [x + 27, y(dayTarget || 0)]);
       return `<g class="daily-day${future ? " daily-day-future" : ""}">
-        ${future ? "" : `<rect class="daily-bar${row.total < 0 ? " daily-bar-negative" : ""}" x="${x + 5}" y="${Math.min(zero, valueY)}" width="20" height="${Math.max(2, Math.abs(valueY - zero))}"/>`}
-        <rect class="daily-bar-hit" ${future ? "" : `data-daily-sales-date="${date}"`} x="${x}" y="${top}" width="30" height="${bottom - top + 30}" fill="transparent" tabindex="0" role="${desktop && !future ? "button" : "img"}" ${desktop && !future ? 'aria-haspopup="dialog"' : ""} aria-label="${escapeHTML(`${label}: ${count}, ${amount}, ${visitors}, ${conversion}${desktop && !future ? ". Open daily sales log" : ""}`)}" data-tip="${escapeHTML(tip)}"/>
+        ${future ? "" : `<rect class="daily-bar chart-series-bar${row.total < 0 ? " daily-bar-negative" : ""}" x="${x + 5}" y="${Math.min(zero, valueY)}" width="20" height="${Math.max(2, Math.abs(valueY - zero))}"/><circle class="daily-point chart-series-line" cx="${x + 15}" cy="${valueY}" r="3.5"/>`}
+        <rect class="daily-bar-hit" ${future ? "" : `data-daily-sales-date="${date}"`} x="${x}" y="${top}" width="30" height="${bottom - top + 30}" fill="transparent" tabindex="0" role="${desktop && !future ? "button" : "img"}" ${desktop && !future ? 'aria-haspopup="dialog"' : ""} aria-label="${escapeHTML(`${label}: ${count}, ${amount}${versusTarget ? `, ${versusTarget}` : ""}, ${visitors}, ${conversion}${lastYear ? `, ${lastYear}` : ""}${desktop && !future ? ". Open daily sales log" : ""}`)}" data-tip="${escapeHTML(tip)}"/>
         <text class="an-axis daily-day-label" x="${x + 15}" y="${bottom + 22}" text-anchor="middle">${day}</text>
       </g>`;
     }).join("");
-    return `${chartExport(`Daily sales ${month}`, [["Date", "Day", "No. of sales", "Total sales"], ...rows.map(row => [row.date, new Date(`${row.date}T00:00:00`).toLocaleDateString("en-PH", { weekday: "long" }), row.count, row.total])])}<div class="daily-chart-scroll" role="region" aria-label="Daily sales chart; scroll horizontally to see every day" tabindex="0"><svg class="daily-sales-chart" viewBox="0 0 ${width} ${height}" style="min-width:${width}px" role="group" aria-label="Daily sales for ${escapeHTML(monthLabel(month))}; each bar is one day">
-      ${ticks}<line class="an-grid" x1="100" x2="${width - 10}" y1="${zero}" y2="${zero}"/>${bars}
-    </svg></div><p class="an-note">Daily actuals, not cumulative or forecast. On desktop, click a day to open its sales log, then choose a transaction for details. Hover a day, focus it with the keyboard, or long press on mobile for date, weekday, number of sales, total, ${isPs ? "clients assisted" : "walk-ins"} and conversion rate. Conversion uses transactions from branches with recorded traffic only; no count or zero traffic shows n/a. Scroll sideways to see all days. Future days are not recorded.</p>`;
+    const path = points => points.map(([px, py]) => `${px},${py}`).join(" ");
+    const line = linePoints.length > 1 ? `<polyline class="daily-line chart-series-line" points="${path(linePoints)}"/>` : "";
+    const lyLine = lyPoints.length > 1 ? `<polyline class="daily-ly-line" points="${path(lyPoints)}"/>` : "";
+    const targetLine = targetPoints.length > 1 ? `<polyline class="daily-target-line" points="${path(targetPoints)}"/>` : "";
+    const legendTarget = target ? `<line class="daily-target-line" x1="${comparison ? 470 : 200}" x2="${comparison ? 494 : 224}" y1="-3" y2="-3"/><text class="an-axis" x="${comparison ? 500 : 230}" y="1">${escapeHTML(target.label)} (daily)</text>` : "";
+    const legend = `<g class="chart-legend" transform="translate(100 14)"><rect class="daily-bar chart-series-bar" x="0" y="-9" width="12" height="12"/><line class="daily-line chart-series-line" x1="0" x2="14" y1="-3" y2="-3"/><text class="an-axis" x="20" y="1">${escapeHTML(monthLabel(month))} daily sales</text>${comparison ? `<line class="daily-ly-line" x1="200" x2="224" y1="-3" y2="-3"/><text class="an-axis" x="230" y="1">Same date last year (${escapeHTML(comparison)})</text>` : ""}${legendTarget}</g>`;
+    const elapsed = rows.filter(row => row.date <= today);
+    const toDateTarget = target ? elapsed.reduce((sum, row) => sum + (target.perDay.get(row.date) || 0), 0) : 0;
+    const toDateActual = elapsed.reduce((sum, row) => sum + row.total, 0);
+    const targetSummary = target ? `<p class="chart-target-summary" role="status"><strong>Versus target:</strong> ${escapeHTML(formatMoney(toDateActual))} recorded vs ${escapeHTML(formatMoney(toDateTarget))} expected to date (${toDateTarget ? (toDateActual / toDateTarget * 100).toFixed(1) : "n/a"}%) · monthly ${escapeHTML(target.label.toLowerCase())} ${escapeHTML(formatMoney(target.monthly))}${toDateTarget ? ` · ${toDateActual >= toDateTarget ? "ahead by" : "behind by"} ${escapeHTML(formatMoney(Math.abs(toDateActual - toDateTarget)))}` : ""}</p>` : "";
+    const exportRows = [["Date", "Day", "No. of sales", "Total sales", ...(target ? ["Daily target", "Achievement"] : []), ...(comparison ? ["Same date last year", "Same date last year sales"] : [])],
+      ...rows.map(row => [row.date, new Date(`${row.date}T00:00:00`).toLocaleDateString("en-PH", { weekday: "long" }), row.count, row.total,
+        ...(target ? [target.perDay.get(row.date) || 0, target.perDay.get(row.date) ? `${(row.total / target.perDay.get(row.date) * 100).toFixed(1)}%` : "Non-selling day"] : []),
+        ...(comparison ? [row.ly?.date || "", row.ly && Number.isFinite(row.ly.total) ? row.ly.total : "No recorded sales"] : [])])];
+    return `<div class="chart-toolbar">${chartTypeToggle("dailysum")}${chartExport(`Daily sales ${month}`, exportRows)}</div>${targetSummary}<div class="daily-chart-scroll" role="region" aria-label="Daily sales chart; scroll horizontally to see every day" tabindex="0" data-chart-type="${chartTypeOf("dailysum")}"><svg class="daily-sales-chart" viewBox="0 0 ${width} ${height}" style="min-width:${width}px" role="group" aria-label="Daily sales for ${escapeHTML(monthLabel(month))}; each bar or point is one day${target ? ", orange steps are the daily target" : ""}${comparison ? ", dashed line is the same date last year" : ""}">
+      ${legend}${ticks}<line class="an-grid" x1="100" x2="${width - 10}" y1="${zero}" y2="${zero}"/>${targetLine}${lyLine}${line}${bars}
+    </svg></div><p class="an-note">Daily actuals, not cumulative or forecast. Switch between bar and line views above. ${target ? "Orange steps show the daily target: the monthly target spread evenly across selling days (event-calendar closures and holidays have no target). " : "A daily target line appears once a monthly target is set. "}${comparison ? `The dashed line shows recorded sales on the same calendar date in ${escapeHTML(comparison)}; gaps mean no recorded sales that day, not confirmed zero. ` : "Same-date-last-year comparison appears when last year's sales for this month are recorded. "}On desktop, click a day to open its sales log, then choose a transaction for details. Hover a day, focus it with the keyboard, or long press on mobile for date, weekday, number of sales, total, ${target ? "daily target, " : ""}${isPs ? "clients assisted" : "walk-ins"}, conversion rate${comparison ? " and last year's figure" : ""}. Conversion uses transactions from branches with recorded traffic only; no count or zero traffic shows n/a. Scroll sideways to see all days. Future days are not recorded.</p>`;
   }
 
   function openDailySalesLog(date, fromTable = false, executive = false) {
@@ -4143,36 +4186,48 @@
     const from=A.monthStart(month);
     const validPeriod=month<=today.slice(0,7)&&through<=today&&through.slice(0,7)===month;
     const targets=liveData.targets.filter(r=>ids.has(r.branch_id)&&r.month.slice(0,7)===month&&Number(r.amount)>0);
-    const row=validPeriod?recordedPsCoaching({facts:analyticsFacts(ids,"price",true),targets,ids,from,to:through}).find(r=>r.id===psId):null;
+    const teamRows=validPeriod?recordedPsCoaching({facts:analyticsFacts(ids,"price",true),targets,ids,from,to:through}).filter(r=>r.branchId===liveData.profiles.find(person=>person.id===psId)?.branch_id):[];
+    const row=teamRows.find(r=>r.id===psId)||null;
     if (!row) {
       openModal({title:"PS Performance Scorecard",readOnly:true,body:'<p role="alert">No active Product Specialist scorecard is available for this authorized scope and elapsed month.</p>'});
       return;
     }
     const money=v=>v==null?"Unavailable":formatMoney(v);
     const rate=v=>v==null?"Unavailable":(v*100).toFixed(1)+"%";
+    const median=values=>{
+      const sorted=values.filter(Number.isFinite).sort((a,b)=>a-b);
+      return sorted.length?sorted.length%2?sorted[Math.floor(sorted.length/2)]:(sorted[sorted.length/2-1]+sorted[sorted.length/2])/2:null;
+    };
+    const teamMedian=key=>median(teamRows.map(person=>person[key]));
+    const interpretation=(value,comparison)=>value==null?"Unavailable from recorded evidence":comparison==null?"No comparable team value":value===comparison?"At team median":`${value>comparison?"Above":"Below"} team median (descriptive, not a rating)`;
     const metrics=[
-      ["Target achievement",rate(row.achievement)],
-      ["Customer conversion on counted days",rate(row.conversion)],
-      ["Average purchase",money(row.avgPurchase)],
-      ["Purchase sales per recorded purchase day",money(row.purchaseSalesPerPurchaseDay)],
-      ["Recorded purchase days",row.recordedPurchaseDays],
-      ["Counted days with no recorded purchase",row.countedNoPurchaseDays??"Unavailable"],
-      ["Longest consecutive counted no-purchase days",row.longestCountedNoPurchaseRun??"Unavailable"],
-      ["Multi-product invoice proxy",rate(row.multiProductRate)],
-      ["Repeat purchase share (same PS / period)",rate(row.repeatCustomerShare)],
-      ["Top recorded purchase category",row.topCategory||"Unavailable"],
-      ["Sales consistency","Verified attendance required"],
-      ["Reporting compliance","Verified reporting schedule required"],
-      ["Composite score","Unavailable — approved benchmarks and complete evidence required"],
+      ["Target achievement",rate(row.achievement),rate(teamMedian("achievement")),interpretation(row.achievement,teamMedian("achievement"))],
+      ["Customer conversion on counted days",rate(row.conversion),rate(teamMedian("conversion")),interpretation(row.conversion,teamMedian("conversion"))],
+      ["Average purchase",money(row.avgPurchase),money(teamMedian("avgPurchase")),interpretation(row.avgPurchase,teamMedian("avgPurchase"))],
+      ["Purchase sales per recorded purchase day",money(row.purchaseSalesPerPurchaseDay),money(teamMedian("purchaseSalesPerPurchaseDay")),interpretation(row.purchaseSalesPerPurchaseDay,teamMedian("purchaseSalesPerPurchaseDay"))],
+      ["Recorded purchase days",row.recordedPurchaseDays,teamMedian("recordedPurchaseDays")??"Unavailable",interpretation(row.recordedPurchaseDays,teamMedian("recordedPurchaseDays"))],
+      ["Counted days with no recorded purchase",row.countedNoPurchaseDays??"Unavailable",teamMedian("countedNoPurchaseDays")??"Unavailable",interpretation(row.countedNoPurchaseDays,teamMedian("countedNoPurchaseDays"))],
+      ["Longest consecutive counted no-purchase days",row.longestCountedNoPurchaseRun??"Unavailable",teamMedian("longestCountedNoPurchaseRun")??"Unavailable",interpretation(row.longestCountedNoPurchaseRun,teamMedian("longestCountedNoPurchaseRun"))],
+      ["Multi-product invoice proxy",rate(row.multiProductRate),rate(teamMedian("multiProductRate")),interpretation(row.multiProductRate,teamMedian("multiProductRate"))],
+      ["Repeat purchase share (same PS / period)",rate(row.repeatCustomerShare),rate(teamMedian("repeatCustomerShare")),interpretation(row.repeatCustomerShare,teamMedian("repeatCustomerShare"))],
+      ["Top recorded purchase category",row.topCategory||"Unavailable","Not applicable","Descriptive category only"],
+      ["Sales consistency","Verified attendance required","Unavailable","Attendance is not available; no interpretation"],
+      ["Reporting compliance","Verified reporting schedule required","Unavailable","Reporting schedule is not available; no interpretation"],
+      ["Composite score","Unavailable — approved benchmarks and complete evidence required","Not calculated","No personnel rating is produced"],
     ];
     const progress=Number.isFinite(row.achievement)?Math.max(0,Math.min(100,row.achievement*100)):null;
-    const table=`<div class="connected-table-wrap"><table class="connected-table" data-ps-scorecard-metrics><thead><tr><th>Metric</th><th>Recorded indicator</th></tr></thead><tbody>${metrics.map(r=>`<tr>${r.map(v=>`<td>${escapeHTML(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    const table=`<div class="connected-table-wrap"><table class="connected-table" data-ps-scorecard-metrics><thead><tr><th>Metric</th><th>Recorded indicator</th><th>Branch team median</th><th>Interpretation</th></tr></thead><tbody>${metrics.map(r=>`<tr>${r.map(v=>`<td>${escapeHTML(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
     openModal({
       title:row.name+" · Performance scorecard",wide:true,readOnly:true,
       intro:branchName(row.branchId)+" · "+from+" to "+through+" · Selling price basis. Monthly target rounded up to ₱50,000. Recorded indicators are not an approved personnel rating.",
-      body:`<p>${progress===null?"Target unavailable":`<progress max="100" value="${progress}" aria-label="Recorded target achievement" style="width:100%"></progress> ${escapeHTML(rate(row.achievement))}`}</p>${table}<p class="an-note">Purchase days are not verified attendance. Missing counted days break no-purchase streaks. Repeat purchase shares for small cohorts are withheld. These indicators do not establish complete sales recording.</p><button type="button" class="button button-outline button-small" data-scorecard-evidence="${escapeHTML(row.id)}">View recorded sales for ${escapeHTML(row.name)}</button> <button type="button" class="button button-outline button-small" data-ps-scorecard-back>Back to PS sales</button>`,
+      body:`<p>${progress===null?"Target unavailable":`<progress max="100" value="${progress}" aria-label="Recorded target achievement" style="width:100%"></progress> ${escapeHTML(rate(row.achievement))}`}</p>${table}<p class="an-note">Branch team medians use active PS records in the same branch and elapsed month; comparisons are descriptive, not ratings. Purchase days are not verified attendance. Missing counted days break no-purchase streaks. Repeat purchase shares for small cohorts are withheld. These indicators do not establish complete sales recording.</p><button type="button" class="button button-outline button-small" data-scorecard-export>Export scorecard</button> <button type="button" class="button button-outline button-small" data-scorecard-evidence="${escapeHTML(row.id)}">View recorded sales for ${escapeHTML(row.name)}</button> <button type="button" class="button button-outline button-small" data-ps-scorecard-back>Back to PS sales</button>`,
       onReady:form=>{
         window.BranchlineTableUI?.enhance(form);
+        const download=form.querySelector("[data-scorecard-export]");
+        download.addEventListener("click",()=>chooseExportFormat(download,format=>exportWorkbook(
+          [{name:"PS Performance scorecard",rows:[["Metric","Recorded indicator","Branch team median","Interpretation"],...metrics]}],
+          `branchline-ps-scorecard-${row.name.toLowerCase().replace(/[^a-z0-9]+/g,"-")}-${month}`,
+          false,format),false,true));
         form.querySelector("[data-ps-scorecard-back]").addEventListener("click",()=>openPsDetailModal(psId));
         form.querySelector("[data-scorecard-evidence]").addEventListener("click",()=>openExecutiveDrilldown({psId}));
       },
@@ -4234,10 +4289,15 @@
     ];
     const cards=kpiCards.slice(0,6).join("");
     const financialCards=kpiCards.slice(6).join("");
-    const scaleMax=Math.max(1,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value),...m.expectedSeries.map(p=>p.value));
+    const scaleMax=Math.max(1,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value),...m.expectedSeries.map(p=>p.value),Number(m.target)||0);
     const scaleMin=Math.min(0,...m.series.actual.map(p=>p.value),...m.series.forecast.map(p=>p.value));
     const pts=points=>points.map(p=>`${40+(p.day-1)*680/Math.max(1,m.series.days-1)},${185-(p.value-scaleMin)*155/(scaleMax-scaleMin)}`).join(" ");
-    const chart=m.series.actual.length?`<div class="connected-table-wrap"><svg role="img" aria-label="Monthly cumulative net sales, expected pace and forecast" viewBox="0 0 760 220" style="width:100%;min-width:300px;max-height:300px"><line x1="40" y1="185" x2="720" y2="185" stroke="#cbd5e1"/><polyline points="${pts(m.expectedSeries)}" fill="none" stroke="#64748b" stroke-width="2"/><polyline points="${pts(m.series.actual)}" fill="none" stroke="#1457c8" stroke-width="3"/><polyline points="${pts(m.series.forecast)}" fill="none" stroke="#0e9688" stroke-width="3" stroke-dasharray="7 5"/><text x="40" y="208" font-size="12" fill="currentColor">Day 1</text><text x="720" y="208" text-anchor="end" font-size="12" fill="currentColor">Day ${m.series.days}</text></svg><p class="an-note">Blue: recorded cumulative sales (not a confirmation of zero on unrecorded days) · Gray: expected target pace · Dashed teal: forecast</p></div>`:"";
+    const targetY=m.target>0?185-(m.target-scaleMin)*155/(scaleMax-scaleMin):null;
+    const lastActual=m.series.actual.at(-1)?.value??0,expectedNow=m.expectedSeries.find(p=>p.day===m.series.actual.at(-1)?.day)?.value;
+    const paceGap=Number.isFinite(expectedNow)&&m.target>0?`<p class="chart-target-summary" role="status"><strong>Versus target:</strong> ${escapeHTML(formatMoney(lastActual))} recorded vs ${escapeHTML(formatMoney(expectedNow))} expected pace to date (${expectedNow?(lastActual/expectedNow*100).toFixed(1):"n/a"}%) · ${escapeHTML(formatMoney(lastActual))} of ${escapeHTML(formatMoney(m.target))} monthly target (${(lastActual/m.target*100).toFixed(1)}%)${Number.isFinite(m.forecast?.value)?` · forecast ${escapeHTML(formatMoney(m.forecast.value))} (${(m.forecast.value/m.target*100).toFixed(1)}% of target)`:""}</p>`:"";
+    const paceRows=[["Day","Recorded cumulative","Expected target pace","Forecast","Monthly target"],...Array.from({length:m.series.days},(_,k)=>{const d=k+1,v=s=>s.find(p=>p.day===d)?.value??"";return [d,v(m.series.actual),v(m.expectedSeries),v(m.series.forecast),m.target||""];})];
+    const paceLegend=`<g font-size="11" fill="currentColor" transform="translate(40 12)"><line x1="0" x2="18" y1="-3" y2="-3" stroke="#1457c8" stroke-width="3"/><text x="22" y="1">Recorded</text><line x1="90" x2="108" y1="-3" y2="-3" stroke="#64748b" stroke-width="2"/><text x="112" y="1">Expected pace</text><line x1="210" x2="228" y1="-3" y2="-3" stroke="#0e9688" stroke-width="3" stroke-dasharray="7 5"/><text x="232" y="1">Forecast</text>${targetY!==null?`<line x1="300" x2="318" y1="-3" y2="-3" stroke="#f97316" stroke-width="2" stroke-dasharray="3 3"/><text x="322" y="1">Monthly target ${escapeHTML(formatMoney(m.target))}</text>`:""}</g>`;
+    const chart=m.series.actual.length?`<div data-chart-scope><div class="chart-toolbar">${chartExport("Sales pace versus target",paceRows)}</div>${paceGap}<div class="connected-table-wrap"><svg data-export-chart role="img" aria-label="Monthly cumulative net sales versus monthly target, expected pace and forecast" viewBox="0 0 760 220" style="width:100%;min-width:300px;max-height:300px">${paceLegend}<line x1="40" y1="185" x2="720" y2="185" stroke="#cbd5e1"/>${targetY!==null?`<line x1="40" x2="720" y1="${targetY}" y2="${targetY}" stroke="#f97316" stroke-width="2" stroke-dasharray="3 3"/>`:""}<polyline points="${pts(m.expectedSeries)}" fill="none" stroke="#64748b" stroke-width="2"/><polyline points="${pts(m.series.actual)}" fill="none" stroke="#1457c8" stroke-width="3"/><polyline points="${pts(m.series.forecast)}" fill="none" stroke="#0e9688" stroke-width="3" stroke-dasharray="7 5"/><text x="40" y="208" font-size="12" fill="currentColor">Day 1</text><text x="720" y="208" text-anchor="end" font-size="12" fill="currentColor">Day ${m.series.days}</text></svg><p class="an-note">Blue: recorded cumulative sales (not a confirmation of zero on unrecorded days) · Gray: expected target pace across selling days · Dashed teal: forecast · Dotted orange: full monthly target${targetY===null?" (not set for this scope)":""}</p></div></div>`:"";
     const qualityRows=[["Missing city/barangay",quality.missingAddress],["Missing invoice numbers",quality.missingInvoice],["Potential duplicate invoice groups",quality.duplicateInvoiceGroups],["Unassigned invoices",quality.unassignedInvoices],["Unclassified product lines",quality.unclassifiedLines],["Invalid line amounts",quality.invalidLineAmounts],["Branches missing a target",quality.missingTargets]];
     const qualityInput={sales:visibleSales().filter(s=>!isTestSale(s,liveData.testPsIds)),facts,branchIds:[...ids],targetBranchIds:targets.map(row=>row.branch_id),from:A.monthStart(month),to:through};
     const qualityRecords=[...A.executiveQualityRecords(qualityInput),...A.executiveQualityExtended({...qualityInput,targets:liveData.targets,month,stock:liveData.inventoryPending||liveData.inventoryError?null:liveData.inventoryStock,serials:liveData.inventoryPending||liveData.inventoryError?null:liveData.inventorySerials,history:liveData.exportWarnings?.includes("Imported daily history")?null:liveData.dailyHistory})];
@@ -4255,11 +4315,17 @@
     const coaching=recordedPsCoaching({facts,targets,ids,from,to:through});
     const customers=A.executiveCustomers({sales:eligibleSales,facts,branchIds:[...ids],from,to:through});
     const reportTable=(headers,rows)=>`<div class="connected-table-wrap"><table class="connected-table"><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`).join(""):`<tr><td colspan="${headers.length}">No records available.</td></tr>`}</tbody></table></div>`;
+    const exportSection=(html,key,title,headers,rows,chartRows=null)=>{
+      const dataButton=manualExport(key,title,headers,rows,row=>`<tr>${row.map(value=>`<td>${esc(value)}</td>`).join("")}</tr>`);
+      const chartButton=chartRows?chartExport(`${title} chart`,chartRows,true):"";
+      const actions=`<div class="section-export">${dataButton}${chartButton}</div>`;
+      return html.replace("<details","<details data-chart-scope").replace("</summary>",`</summary>${actions}`);
+    };
     const coachingHeaders=["Branch","PS","Recorded net sales","Monthly target","Achievement","Recorded purchase days","Purchase invoices","Avg. purchase","Purchase sales / purchase day","Multi-product invoices","Counted days","Counted days with no recorded purchase","Longest consecutive counted no-purchase days","Conversion on counted days","Repeat purchase share (same PS / period)","Top category"];
     const coachingRows=coaching.map(r=>[branchName(r.branchId),r.name,money(r.net),money(r.target),rate(r.achievement),r.recordedPurchaseDays,r.purchaseInvoices,money(r.avgPurchase),money(r.purchaseSalesPerPurchaseDay),rate(r.multiProductRate),r.assistDays,r.countedNoPurchaseDays??"Unavailable",r.longestCountedNoPurchaseRun??"Unavailable",rate(r.conversion),rate(r.repeatCustomerShare),r.topCategory||"Unavailable"]);
     const scoreLabels={achievement:"Target achievement",conversion:"Customer conversion",average:"Average transaction value",attachment:"Product attachment",consistency:"Sales consistency",compliance:"Reporting compliance"};
     const scorecardHTML=`<section id="r6-ps-scorecard" aria-label="PS Performance Scorecard"><details><summary>PS Performance Scorecard tools</summary><p class="an-note">Open a Product Specialist in the ranking or individual targets table, then select Performance scorecard to review their recorded indicators. Proposed weights · current active PS only · AE excluded. Monthly target rounded up to ₱50,000. Recorded indicators are not an approved personnel rating.</p><details><summary>Preview scorecard weights</summary><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">${Object.entries(A.executiveScorecardWeights).map(([key,w])=>`<label>${esc(scoreLabels[key])} (%) <input type="number" min="0" max="100" step="1" value="${w}" data-r6-score-weight="${key}" style="width:100%"/></label>`).join("")}</div><button type="button" class="button button-outline button-small" data-r6-score-preview>Validate draft weights</button><p data-r6-score-status role="status">Proposed total: 100%. Draft only; not saved as management policy.</p><h4>Benchmark calibration sandbox</h4><p class="an-note">Enter proposed benchmarks and fictional sample observations to test the formula. No employee ratings, rankings, attendance assumptions or saved policy are produced. Percentage inputs use 0–100; the average purchase input uses pesos.</p><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Indicator</th><th>Proposed benchmark</th><th>Fictional sample</th></tr></thead><tbody>${Object.keys(A.executiveScorecardWeights).map(key=>`<tr><td>${esc(scoreLabels[key])} (${key==="average"?"₱":"%"})</td><td><input aria-label="${esc(scoreLabels[key])} proposed benchmark" type="number" min="0.01" ${key==="average"||key==="achievement"?"":'max="100"'} step="0.01" data-score-benchmark="${key}"></td><td><input aria-label="${esc(scoreLabels[key])} fictional sample" type="number" min="0" ${key==="average"||key==="achievement"?"":'max="100"'} step="0.01" data-score-sample="${key}"></td></tr>`).join("")}</tbody></table></div><button type="button" class="button button-outline button-small" data-score-sandbox>Test fictional score</button><p data-score-sandbox-status role="status">Enter benchmarks and sample observations for weighted indicators.</p></details></details></section>`;
-    const coachingHTML=`<details><summary>PS coaching indicators</summary>${reportTable(coachingHeaders,coachingRows)}<p class="an-note">Current active PS roster only; AE excluded. Monthly targets use the branch target divided by active PS count, rounded upward to ₱50,000. Purchase days are not verified attendance; counted no-purchase days are based only on recorded assisted-count dates and observed purchases. Missing dates break the streak. These indicators do not prove attendance or complete sales recording. Repeat purchases use identified name/location groups for the same PS and period; small cohorts are withheld. This does not measure customer retention across employees. No composite score is published without validated attendance, reporting coverage and approved scoring benchmarks.</p></details>`;
+    const coachingHTML=`<details id="r6-ps-coaching"><summary>PS coaching indicators</summary>${reportTable(coachingHeaders,coachingRows)}<p class="an-note">Current active PS roster only; AE excluded. Monthly targets use the branch target divided by active PS count, rounded upward to ₱50,000. Purchase days are not verified attendance; counted no-purchase days are based only on recorded assisted-count dates and observed purchases. Missing dates break the streak. These indicators do not prove attendance or complete sales recording. Repeat purchases use identified name/location groups for the same PS and period; small cohorts are withheld. This does not measure customer retention across employees. No composite score is published without validated attendance, reporting coverage and approved scoring benchmarks.</p></details>`;
     const customerHTML=`<details id="customer-intelligence-review"><summary>Recorded customer retention and purchase frequency</summary><div class="connected-metrics">${card("Active customer groups",customers.active??"Unavailable","Same normalized name, city and barangay within a branch")}${card("Repeat purchase share",rate(customers.repeatRate),"More than one recorded purchase invoice through cutoff")}${card("First recorded purchase in period",customers.firstObserved??"Unavailable","Active groups with no earlier recorded purchase")}${card("Returning from prior periods",customers.returningFromPrior??"Unavailable","Active groups with an earlier recorded purchase")}${card("Purchase frequency",customers.frequency==null?"Unavailable":customers.frequency.toFixed(2),"Invoices per active group in period")}${card("Average recorded lifetime net sales",money(customers.averageRecordedLifetime),"Available transaction history only")}${card("No recorded purchase in 90+ days",customers.inactive90??"Unavailable","Historical customer groups; not confirmed inactivity")}</div><h3>Recorded purchase recency</h3>${customers.recency?reportTable(["Days since last recorded purchase","Customer groups","Share"],customers.recency.map(r=>[r.label,r.count,rate(r.share)])):"<p>Recency distribution unavailable or withheld to protect small groups.</p>"}<p class="an-note">Recency is measured from the selected reporting cutoff using available historical purchase invoices, not confirmed inactivity. Groups below five are withheld; ${customers.unidentified} purchase invoice(s) lack identity/address fields. No cross-branch identity matching, marketing consent inference or individual customer information.</p></details>`;
     const previousMonth = A.shiftMonth(month, -1);
     const previousFrom = A.monthStart(previousMonth);
@@ -4286,7 +4352,8 @@
           money(priorDriverInputs ? priorDriverInputs.sales / priorDriverInputs.purchases : null)],
       ],
     );
-    const driverBars=drivers?(()=>{const values=[["Traffic",drivers.traffic],["Conversion",drivers.conversion],["Net sales per purchase",drivers.ticket]];const max=Math.max(1,...values.map(([,v])=>Math.abs(v)));return `<svg role="img" aria-label="Positive and negative contributions to recorded sales change" viewBox="0 0 680 150" style="width:100%;max-height:220px"><line x1="400" x2="400" y1="10" y2="130" stroke="#94a3b8"/>${values.map(([label,v],i)=>{const w=Math.abs(v)/max*220,y=17+i*38;return `<text x="8" y="${y+15}" fill="currentColor" font-size="13">${esc(label)}</text><rect x="${v<0?400-w:400}" y="${y}" width="${w}" height="22" fill="${v<0?"#b45309":"#187d73"}"><title>${esc(label+": "+money(v))}</title></rect>`;}).join("")}<text x="400" y="145" font-size="12" fill="currentColor" text-anchor="middle">0 · negative left / positive right</text></svg>`;})():"";
+    const driverValues=drivers?[["Traffic",drivers.traffic],["Conversion",drivers.conversion],["Net sales per purchase",drivers.ticket]]:[];
+    const driverBars=drivers?(()=>{const values=driverValues;const max=Math.max(1,...values.map(([,v])=>Math.abs(v)));return `<svg data-export-chart role="img" aria-label="Positive and negative contributions to recorded sales change" viewBox="0 0 680 150" style="width:100%;max-height:220px"><line x1="400" x2="400" y1="10" y2="130" stroke="#94a3b8"/>${values.map(([label,v],i)=>{const w=Math.abs(v)/max*220,y=17+i*38;return `<text x="8" y="${y+15}" fill="currentColor" font-size="13">${esc(label)}</text><rect x="${v<0?400-w:400}" y="${y}" width="${w}" height="22" fill="${v<0?"#b45309":"#187d73"}"><title>${esc(label+": "+money(v))}</title></rect>`;}).join("")}<text x="400" y="145" font-size="12" fill="currentColor" text-anchor="middle">0 · negative left / positive right</text></svg>`;})():"";
     const driverHTML=`<details id="r6-sales-diagnostic"><summary>Sales change diagnostic</summary>${driverEvidence}${through === today ? '<p class="an-note">Today’s sales and store counts are in progress.</p>' : ""}${driverBars}${drivers?reportTable(["Measured contribution","Amount"],[["Traffic",money(drivers.traffic)],["Conversion",money(drivers.conversion)],["Net sales per purchase",money(drivers.ticket)],["Total recorded change",money(drivers.change)]]):'<p>Comparable full-period recorded sales and store counts are required before attributing the change.</p>'}<h3>Evidence-based review priorities</h3>${driverReview?.length?reportTable(["Measured contributor","Contribution","Suggested review"],driverReview.map(r=>[r.label,money(r.amount),r.review])):driverReview?"<p>No measured negative contribution; review the comparison inputs before making changes.</p>":"<p>Review priorities unavailable without a reconciled comparison.</p>"}<p class="an-note">Sequential mathematical decomposition, not evidence of causation. Compare customer objections, availability and financing separately.</p></details>`;
     const campaignComparisons = A.executiveCampaigns({events:liveData.calendar?.error?[]:liveData.calendar?.events||[],
       facts:reconciled,branchIds:[...ids],through,rulesByBranch});
@@ -4303,30 +4370,56 @@
       </select></label><div class="management-report-center"><button class="button button-outline" type="button" data-campaign-evidence-open="before">View invoices before campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="during">View invoices during campaign</button><button class="button button-outline" type="button" data-campaign-evidence-open="after">View invoices after campaign</button></div><button class="button button-outline" type="button" data-campaign-reference-download>Download campaign reference packet</button><p data-campaign-evidence-status role="status"></p>${window.BranchlineCampaignAttributionEnabled===true&&window.BranchlineCampaignAttribution?`<section data-campaign-attribution><h3>Record-backed campaign attribution</h3><div class="management-report-center"><button class="button button-outline" type="button" data-campaign-attribution-load>Load attribution and gaps</button></div><label class="field"><span>Promoted product barcodes</span><textarea data-campaign-link-barcodes rows="2" maxlength="4000"></textarea></label><button class="button button-outline" type="button" data-campaign-link-products>Link products</button><fieldset><legend>Link campaign asset</legend><label class="field"><span>App</span><select data-campaign-asset-app><option value="megaframe">MegaFrame</option><option value="flyer">Flyer</option><option value="megapost">MegaPost</option></select></label><label class="field"><span>Asset reference</span><input data-campaign-asset-ref maxlength="300"></label><label class="field"><span>SHA-256 checksum</span><input data-campaign-asset-sha maxlength="64" spellcheck="false"></label><label class="field"><span>Asset barcodes</span><input data-campaign-asset-barcodes maxlength="2000"></label><button class="button button-outline" type="button" data-campaign-link-asset>Link asset to campaign branches</button></fieldset><div data-campaign-attribution-result role="status"></div></section>`:""}` : ""}
       <p class="an-note">Compares equal-length calendar periods within the authorized campaign branches. Calendar overlap alone does not prove that an invoice or artwork belongs to a campaign. Gross profit and cross-app asset attribution remain unavailable without verified links.</p></details>`;
     const stockRows=liveData.inventoryPending||liveData.inventoryError?[]:A.executiveInventory({products:A.inventorySummary({catalog:liveData.inventoryCatalog||[],stock:liveData.inventoryStock||[],serials:liveData.inventorySerials||[],facts:[],branchIds:ids,today,from:today,to:today}).products,facts,coverageFacts:reconciled,rulesByBranch,branchIds:[...ids],today});
+    const health=A.executiveInventoryHealth(stockRows);
+    const transferRows=A.executiveTransferReview(stockRows);
     const actions=A.executiveReviewActions({metrics:m,coverage:currentCoverage,quality,inventory:stockRows,coaching});
     const attention=(actions.map(a=>a.title+": "+a.detail).join(" ")||"No review prompt triggered. This does not certify complete data.");
+    const remainingSellingDays=A.countSellingDays(A.addDays(through,1),A.monthEnd(month),calendarForecastRules(ids));
+    const expectedToDate=m.target!==null&&m.expected!==null?m.target*m.expected:null;
+    const targetGap=expectedToDate!==null&&m.actual!==null?expectedToDate-m.actual:null;
+    const targetPaceEvidence=targetGap===null
+      ?"Target pace is unavailable because target, coverage or recorded sales evidence is incomplete."
+      :`${money(m.actual)} recorded versus ${money(expectedToDate)} expected to date; ${targetGap>0?`${money(targetGap)} behind`:`${money(Math.abs(targetGap))} ahead`}. ${remainingSellingDays?`To reach the monthly target, average ${money(Math.max(0,m.target-m.actual)/remainingSellingDays)} per remaining selling day across ${remainingSellingDays} selling day(s).`:"No remaining selling days this month."} Current coverage: ${evidence(currentCoverage)}.`;
+    const weakestPs=coaching.filter(person=>Number.isFinite(person.achievement))
+      .sort((a,b)=>a.achievement-b.achievement).slice(0,3)
+      .map(person=>`${person.name} · ${branchName(person.branchId)} · ${rate(person.achievement)} (${money(person.net)} / ${money(person.target)})`);
+    const stockoutCandidates=stockRows.filter(row=>row.review==="Stockout candidate").slice(0,5)
+      .map(row=>`${row.product} (${row.barcode}) · ${branchName(row.branchId)} · ${row.stock??"stock unavailable"} units · ${row.netUnits??"sales unavailable"} net units in 90 days`);
+    const promotionCandidates=["Overstock","Slow-moving inventory"].flatMap(label=>health.find(group=>group.label===label)?.rows||[])
+      .slice(0,5).map(row=>`${row.product} (${row.barcode}) · ${branchName(row.branchId)} · ${row.stock} units · ${row.daysSupply==null?"days supply unavailable":`${row.daysSupply.toFixed(1)} days supply`}`);
+    const topGeography=ops.geography.slice(0,5).map(row=>`${row.barangay}, ${row.city} · ${row.count} purchase invoices · ${money(row.amount)}`);
+    const transferEvidence=transferRows.slice(0,5).map(({donor,receiver})=>`${receiver.product} (${receiver.barcode}) · demand branch ${branchName(receiver.branchId)} (${receiver.netUnits} recent net units; zero stock) · branch to check ${branchName(donor.branchId)} (${donor.stock} units; ${donor.daysSupply.toFixed(1)} days supply)`);
+    const campaignEvidence=campaignComparisons.filter(row=>Number.isFinite(row.difference)).sort((a,b)=>b.difference-a.difference);
+    const campaignOutcome=campaignEvidence.length
+      ?`Largest recorded during-versus-before increase: ${campaignEvidence[0].title} (${money(campaignEvidence[0].difference)}). ${campaignEvidence.length>1?`Smallest: ${campaignEvidence[campaignEvidence.length-1].title} (${money(campaignEvidence[campaignEvidence.length-1].difference)}).`:""} Comparisons require complete coverage and do not establish attribution.`
+      :"No campaign has complete before/during coverage for a recorded difference.";
     const questions=[
-      ["Why are we behind our monthly target?",!currentCoverage.complete||m.achievement==null||m.expected==null?"Target pace cannot be established with the available coverage and target records.":m.achievement<m.expected?"Recorded achievement "+rate(m.achievement)+" is below expected pace "+rate(m.expected)+". Review comparable traffic, conversion and transaction value; the decomposition does not establish causation.":"Recorded achievement is on or above expected pace.","r6-sales-diagnostic"],
+      ["Why are we behind our monthly target?",targetPaceEvidence,"r6-sales-diagnostic"],
       ["Are we likely to achieve our target?",m.forecast.value==null||m.target==null?"A comparable projection or complete target is unavailable.":`Recorded projection ${money(m.forecast.value)} versus target ${money(m.target)} (${rate(m.forecast.value/m.target)}). Projection is not a commitment.`,"r6-executive-kpis"],
-      ["Which PS needs coaching?",coaching.length?`${coaching.length} active PS record(s) available for coaching review. Composite rankings are withheld without validated benchmarks and coverage. Compare recorded achievement and counted-day conversion.`:"No active PS records available.","r6-ps-scorecard"],
-      ["What stocks should we replenish?",stockRows.length?`${stockRows.filter(r=>r.review==="Stockout candidate").length} stockout candidate position(s); verify available balances, lead times and demand before ordering.`:"Inventory snapshot unavailable.","r6-inventory-health"],
-      ["Which products should we promote?",stockRows.length?"Review inventory health and verified approved promotional prices before selecting products. Stock conditions alone are not proof of promotional suitability.":"Inventory evidence unavailable.","r6-inventory-health"],
+      ["Which PS needs coaching?",weakestPs.length?`Lowest recorded achievement indicators in this scope: ${weakestPs.join("; ")}. Review source coverage and counted-day conversion before coaching; this is not a performance rating.`:"No comparable recorded PS target indicators are available.","r6-ps-scorecard"],
+      ["What stocks should we replenish?",stockoutCandidates.length?`Stockout candidates to verify: ${stockoutCandidates.join("; ")}. Confirm physical balances, open orders and lead times before ordering.`:stockRows.length?"No position currently meets the recorded stockout-candidate rule.":"Inventory snapshot unavailable.","r6-inventory-health"],
+      ["Which products should we promote?",promotionCandidates.length?`Recorded overstock/slow-moving positions to review: ${promotionCandidates.join("; ")}. These are review candidates, not approved promotions; verify stock age, margins and authorized prices first.`:"No overstock or slow-moving candidate is supported by the current inventory evidence.","r6-inventory-health"],
       ["Which promotions are expiring?","This dashboard does not have an authorized complete PTG price registry. Open PTG and review the applicable branch prices and selling periods.",null],
-      ["Which barangays generate the highest sales?",ops.geography.length?`${ops.geography.length} location group(s) meet the privacy threshold. Review recorded purchase sales, not inferred market penetration.`:"No barangay group meets the reporting threshold or detail is missing.","r6-geography"],
-      ["Which products should be transferred to other branches?","Review matching barcodes at stockout and high-supply branches. Confirm current stock and transfer constraints.","inventory-transfer-review"],
+      ["Which barangays generate the highest sales?",topGeography.length?`Highest recorded purchase activity meeting the privacy threshold: ${topGeography.join("; ")}. This is recorded activity, not market share; small groups are withheld.`:"No barangay group meets the reporting threshold or detail is missing.","r6-geography"],
+      ["Which products should be transferred to other branches?",transferEvidence.length?`Matching barcode review pairs: ${transferEvidence.join("; ")}. Confirm the latest physical stock and transfer constraints before moving anything.`:"No matching position pair meets the complete-history, demand and stock criteria.","inventory-transfer-review"],
       ["Which records require correction?",attention,"r6-quality"],
-      ["How did our campaign perform?",campaignComparisons.length?`${campaignComparisons.length} calendar campaign comparison(s) available. Review equal-length before, during and after sales windows and coverage; these are not campaign-attributed sales.`:"No campaign comparison is available for the selected scope.","campaign-evidence-review"],
+      ["How did our campaign perform?",campaignOutcome,"campaign-evidence-review"],
       ["Are customers returning?",customers.active==null?"Recorded customer groups are unavailable or withheld for privacy.":customers.returningFromPrior==null?"Review customer purchase frequency; small return cohorts are withheld.":`${customers.returningFromPrior} recorded customer group(s) had earlier purchases. This is recorded activity, not confirmed retention across branches.`,"customer-intelligence-review"],
       ["Where can I download management reports?","Download recorded PS, inventory and campaign evidence for the selected scope. For daily, weekly, monthly or YTD reports use Management Report Center; financial data remains unavailable.","management-evidence-downloads"]
     ];
     const questionKeys=["target-pace","projection","ps-coaching","replenishment","promotion-products","expiring-promotions","barangays","transfers","data-quality","campaign-evidence","customer-intelligence","management-reports"];
-    const questionsHTML=`<div aria-label="Suggested management questions">${questions.map(([q,a,target],index)=>`<details data-r6-management-question="${questionKeys[index]}"><summary>${esc(q)}</summary><p>${esc(a)}</p>${target?`<button type="button" class="button button-outline button-small" data-r6-evidence="${esc(target)}">View supporting analysis</button>`:""}</details>`).join("")}</div>`;
-    const actionHTML=`<section aria-label="Management review assistant"><details><summary>Management review assistant</summary><p class="an-note">Rule-based review suggestions from currently recorded evidence. No records are modified, no paid AI service is used, and no cause is assumed.</p>${questionsHTML}${actions.length?reportTable(["Priority","Suggested action","Reason"],actions.map(r=>[r.priority,r.title,r.detail])):'<p>No review prompts triggered by the available indicators. This does not certify data completeness.</p>'}</details></section>`;
-    const health=A.executiveInventoryHealth(stockRows);
+    const questionHTML=key=>{
+      const index=questionKeys.indexOf(key),entry=questions[index];
+      return `<details class="review-question" data-r6-management-question="${key}"><summary>${esc(entry[0])}</summary><p>${esc(entry[1])}</p>${entry[2]?`<button type="button" class="button button-outline button-small" data-r6-evidence="${esc(entry[2])}">View supporting analysis</button>`:""}</details>`;
+    };
+    const withQuestions=(html,...keys)=>{
+      const at=html.lastIndexOf("</details>");
+      return at<0?html:`${html.slice(0,at)}${keys.map(questionHTML).join("")}${html.slice(at)}`;
+    };
+    const actionHTML=`<section aria-label="Management review assistant"><details><summary>Management review assistant</summary><p class="an-note">Rule-based review actions use currently recorded evidence. Individual questions and supporting evidence are in their related dashboard sections. No records are modified, no paid AI service is used, and no cause is assumed.</p>${actions.length?reportTable(["Priority","Suggested action","Reason"],actions.map(r=>[r.priority,r.title,r.detail])):'<p>No review prompts triggered by the available indicators. This does not certify data completeness.</p>'}</details></section>`;
     const healthByPosition=new Map(health.flatMap(g=>g.rows.map(r=>[JSON.stringify([r.branchId,r.barcode]),g.label])));
     const stockHeaders=["Branch","Barcode","Product","Inventory health","Current units","90-day recorded net units","90-day recorded net sales","ABC (recorded positive net sales)","XYZ (weekly purchase variability)","Days of supply","Detail coverage","Known 90+ day serials","Review signal"];
     const stockData=stockRows.map(r=>[branchName(r.branchId),r.barcode,r.product,healthByPosition.get(JSON.stringify([r.branchId,r.barcode]))||"Unclassified",r.stock??"Unavailable",r.netUnits??"Unavailable",money(r.netSales),r.abc||"Unavailable",r.xyz||"Unavailable",r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1),r.detailCoverage,r.oldSerials,r.review]);
-    const transferRows = A.executiveTransferReview(stockRows);
     const transferHTML = `<details id="inventory-transfer-review"><summary>Stock transfer review</summary>${transferRows.length
       ? reportTable(["Product", "Barcode", "Stockout branch", "Recent net units", "Branch to check", "Recorded stock", "Days of supply"],
         transferRows.slice(0, 100).map(({ donor, receiver }) => [receiver.product, receiver.barcode, branchName(receiver.branchId),
@@ -4337,21 +4430,107 @@
     const healthColors=["#187d73","#d97706","#2563eb","#b91c1c","#94a3b8","#64748b"];
     const healthTotal=health.reduce((sum,g)=>sum+g.count,0);
     let healthOffset=0;
-    const healthChart=healthTotal?`<svg viewBox="0 0 220 220" role="group" aria-label="Inventory health distribution by branch and barcode" style="width:100%;max-width:240px;display:block;margin:0 auto"><circle cx="110" cy="110" r="79" fill="none" stroke="#e2e8f0" stroke-width="25"/>${health.map((g,i)=>{const offset=healthOffset;healthOffset+=g.count/healthTotal*100;if(!g.count)return "";return `<a href="#r6-inventory-group-${i}" aria-label="${esc(g.label+": "+g.count+" positions")}" tabindex="0"><circle cx="110" cy="110" r="79" fill="none" stroke="${healthColors[i]}" stroke-width="25" pathLength="100" stroke-dasharray="${g.count/healthTotal*100} ${100-g.count/healthTotal*100}" stroke-dashoffset="${-offset}" transform="rotate(-90 110 110)"><title>${esc(g.label+": "+g.count)}</title></circle></a>`;}).join("")}<text x="110" y="105" font-size="26" font-weight="bold" fill="currentColor" text-anchor="middle">${healthTotal}</text><text x="110" y="125" font-size="12" fill="currentColor" text-anchor="middle">stock positions</text></svg>`:"<p>No inventory positions available.</p>";
+    const healthChart=healthTotal?`<svg data-export-chart viewBox="0 0 220 220" role="group" aria-label="Inventory health distribution by branch and barcode" style="width:100%;max-width:240px;display:block;margin:0 auto"><circle cx="110" cy="110" r="79" fill="none" stroke="#e2e8f0" stroke-width="25"/>${health.map((g,i)=>{const offset=healthOffset;healthOffset+=g.count/healthTotal*100;if(!g.count)return "";return `<a href="#r6-inventory-group-${i}" aria-label="${esc(g.label+": "+g.count+" positions")}" tabindex="0"><circle cx="110" cy="110" r="79" fill="none" stroke="${healthColors[i]}" stroke-width="25" pathLength="100" stroke-dasharray="${g.count/healthTotal*100} ${100-g.count/healthTotal*100}" stroke-dashoffset="${-offset}" transform="rotate(-90 110 110)"><title>${esc(g.label+": "+g.count)}</title></circle></a>`;}).join("")}<text x="110" y="105" font-size="26" font-weight="bold" fill="currentColor" text-anchor="middle">${healthTotal}</text><text x="110" y="125" font-size="12" fill="currentColor" text-anchor="middle">stock positions</text></svg>`:"<p>No inventory positions available.</p>";
     const historyGaps=[...new Map(stockRows.filter(r=>!r.historyComplete).map(r=>[r.branchId,r.detailCoverage])).entries()];
     const historyGapHTML=historyGaps.length?`<div class="an-note" role="note"><strong>Why positions are unclassified:</strong> classification needs recorded sales on every selling day of the last 90 days for the branch. Branches without that history:<ul>${historyGaps.map(([id,c])=>`<li>${esc(branchName(id))}: ${esc(c)}</li>`).join("")}</ul>Record the missing sales days, or add closures in the Event Calendar for days the branch did not sell.</div>`:"";
-    const healthHTML=`<section id="r6-inventory-health" aria-label="Inventory Health Analysis"><details class="inventory-health-panel" open><summary><h3 style="display:inline">Inventory Health Analysis</h3></summary>${healthChart}<p class="an-note">Advisory classifications by branch/barcode, not inventory value. At least 90 days of detail-day evidence required. Slow-moving: at most 3 purchase days; overstock: more than 90 days of supply after the slow-moving check; dead stock candidate: no purchases and zero net movement. Verify stock age before liquidation. Unknown or insufficient evidence and zero balances are separate.</p>${historyGapHTML}${health.map((g,i)=>`<details class="inventory-health-group"><summary><span aria-hidden="true" style="display:inline-block;width:.75em;height:.75em;border-radius:50%;background:${healthColors[i]}"></span> ${esc(g.label)} · ${g.count} (${healthTotal?(g.count/healthTotal*100).toFixed(1):"0"}%)</summary><div id="r6-inventory-group-${i}">${reportTable(["Branch","Barcode","Product","Stock","Purchase days","Days of supply","Sales history"],g.rows.slice(0,100).map(r=>[branchName(r.branchId),r.barcode,r.product,r.stock??"Unavailable",r.purchaseDays,r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1),r.detailCoverage]))}${g.rows.length?`<label class="field"><span>Recorded product sales evidence</span><select data-inventory-evidence-select><option value="">Select a branch and barcode</option>${g.rows.slice(0,100).map(r=>`<option value="${esc(JSON.stringify([r.branchId,String(r.barcode)]))}">${esc(branchName(r.branchId)+" · "+r.barcode+" · "+r.product)}</option>`).join("")}</select></label><button type="button" class="button button-outline button-small" data-inventory-evidence-open>View 90-day recorded invoices</button>`:""}${g.count>100?'<p class="an-note">First 100 positions shown. The full inventory report is available in Management report downloads.</p>':""}</div></details>`).join("")}</details></section>`;
+    const healthMeaning={
+      "Healthy inventory":"Selling activity and stock evidence support this label.",
+      Overstock:"Recorded supply exceeds 90 days.",
+      "Slow-moving inventory":"Three or fewer recorded purchase days in 90 days.",
+      "Dead stock candidate":"No recorded purchases or net movement; verify before action.",
+      Unclassified:"Stock or 90-day selling history is insufficient.",
+      "Zero stock":"The latest snapshot records zero units."
+    };
+    const healthActions={
+      "Healthy inventory":"Monitor against demand.",
+      Overstock:"Check transfer opportunities and future demand.",
+      "Slow-moving inventory":"Review demand and approved offers.",
+      "Dead stock candidate":"Verify stock age and physical balance.",
+      Unclassified:"Complete or verify stock and sales history.",
+      "Zero stock":"Check replenishment need and incoming orders."
+    };
+    const unconfirmedStockCount=stockRows.filter(row=>row.stock==null).length;
+    const zeroBalanceCount=stockRows.filter(row=>row.stock===0).length;
+    const healthSummary=reportTable(["Classification","Positions","Share","What it means","Suggested review"],health.map(g=>[
+      g.label,g.count,healthTotal?`${(g.count/healthTotal*100).toFixed(1)}%`:"0%",healthMeaning[g.label],healthActions[g.label]
+    ]));
+    const healthDetails=`<details><summary>How inventory health and missing data are handled</summary><p class="an-note">These are advisory position counts by branch/barcode, not inventory value. Classification requires at least 90 days of recorded selling-day detail. Slow-moving means at most 3 purchase days; overstock means more than 90 days of supply after the slow-moving check; dead stock candidate means no purchases and zero net movement. Verify stock age before liquidation.</p><p class="an-note">Latest stock is unconfirmed for ${unconfirmedStockCount} position(s); ${zeroBalanceCount} position(s) have a recorded zero balance. Unclassified positions may also lack complete 90-day history. Zero stock is shown separately from missing stock.</p>${historyGapHTML}</details>`;
+    const healthHTML=`<section id="r6-inventory-health" aria-label="Inventory Health Analysis"><details class="inventory-health-panel" open><summary><h3 style="display:inline">Inventory Health Analysis</h3></summary>${healthChart}${healthSummary}${healthDetails}${health.map((g,i)=>`<details class="inventory-health-group"><summary><span aria-hidden="true" style="display:inline-block;width:.75em;height:.75em;border-radius:50%;background:${healthColors[i]}"></span> ${esc(g.label)} · ${g.count} (${healthTotal?(g.count/healthTotal*100).toFixed(1):"0"}%)</summary><div id="r6-inventory-group-${i}">${reportTable(["Branch","Barcode","Product","Stock","Purchase days","Days of supply","Sales history"],g.rows.slice(0,100).map(r=>[branchName(r.branchId),r.barcode,r.product,r.stock??"Unavailable",r.purchaseDays,r.daysSupply==null?"Unavailable":r.daysSupply.toFixed(1),r.detailCoverage]))}${g.rows.length?`<label class="field"><span>Recorded product sales evidence</span><select data-inventory-evidence-select><option value="">Select a branch and barcode</option>${g.rows.slice(0,100).map(r=>`<option value="${esc(JSON.stringify([r.branchId,String(r.barcode)]))}">${esc(branchName(r.branchId)+" · "+r.barcode+" · "+r.product)}</option>`).join("")}</select></label><button type="button" class="button button-outline button-small" data-inventory-evidence-open>View 90-day recorded invoices</button>`:""}${g.count>100?'<p class="an-note">First 100 positions shown. The full inventory report is available in Management report downloads.</p>':""}</div></details>`).join("")}</details></section>`;
     const stockHTML=`<details><summary>Inventory review · current stock, last 90 days</summary>${reportTable(stockHeaders,stockData.slice(0,100))}<p class="an-note">Showing up to 100 recorded products, sorted by net sales. ABC is an advisory recorded-sales contribution classification, not profit. XYZ describes 12 weekly gross purchase buckets (X: CV ≤ 0.5, Y: CV ≤ 1, Z: CV > 1). XYZ and days of supply are withheld where complete detail-day evidence is absent. Missing activity is not proof of dead stock. Serial aging covers known receipt dates only. Current stock is not a historical snapshot.</p></details>`;
     const exportAction=(key,title,headers,rows)=>manualExport(key,title,headers,rows,row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`);
     const reports=`<details id="management-evidence-downloads"><summary>Management report downloads</summary><p class="an-note">Recorded data · ${esc(from)} to ${esc(through)} · ${ids.size} authorized branch(es). Stock report is a current snapshot. Download buttons use existing export controls.</p>${exportAction("r6-coaching","R6 PS coaching "+month,coachingHeaders,coachingRows)}${exportAction("r6-inventory","R6 inventory review "+today,stockHeaders,stockData)}${exportAction("r6-campaign","Campaign review "+through,campaignHeaders,campaignRows)}</details>`;
+    const periodHeaders=["Period","Current dates","Current coverage","Recorded sales","Prior dates","Prior coverage","Prior sales","Growth"];
+    const periodRows=periods.map(p=>[p.name,`${p.from} to ${p.to}`,evidence(p.current),money(p.current.amount),`${p.priorFrom} to ${p.priorTo}`,evidence(p.prior),money(p.prior.amount),rate(p.growth)]);
+    const operationRows=[
+      ["Recorded purchase sales","All",ops.purchases,money(ops.purchases?ops.gross:null)],
+      ["Recorded return value","All",ops.returnInvoices,money(ops.returnInvoices?ops.returned:ops.purchases?0:null)],
+      ...ops.staff.map(row=>["Staff sales",row.key,row.count,money(row.amount)]),
+      ...ops.fulfillment.map(row=>["Fulfillment",row.key,row.count,money(row.amount)])
+    ];
+    const customerRows=[
+      ["Active customer groups",customers.active??"Unavailable","Recorded identity/address groups"],
+      ["Repeat purchase share",rate(customers.repeatRate),"Same PS and period; small groups withheld"],
+      ["First recorded purchase",customers.firstObserved??"Unavailable","No earlier purchase observed in available history"],
+      ["Returning from prior periods",customers.returningFromPrior??"Unavailable","Recorded activity, not cross-branch retention"],
+      ["Purchase frequency",customers.frequency==null?"Unavailable":customers.frequency.toFixed(2),"Invoices per active group"],
+      ...(customers.recency||[]).map(row=>[`Recency: ${row.label}`,row.count,rate(row.share)])
+    ];
+    const healthHeaders=["Classification","Branch","Barcode","Product","Current units","Purchase days","Days of supply","Sales history"];
+    const healthRows=health.flatMap(group=>group.rows.map(row=>[
+      group.label,branchName(row.branchId),row.barcode,row.product,row.stock??"Unavailable",row.purchaseDays??"Unavailable",
+      row.daysSupply==null?"Unavailable":row.daysSupply.toFixed(1),row.detailCoverage
+    ]));
+    const transferHeaders=["Product","Barcode","Demand branch","Recent net units","Branch to check","Recorded stock","Days of supply"];
+    const transferExportRows=transferRows.map(({donor,receiver})=>[
+      receiver.product,receiver.barcode,branchName(receiver.branchId),receiver.netUnits,branchName(donor.branchId),donor.stock,donor.daysSupply.toFixed(1)
+    ]);
+    const qualityHeaders=["Severity","Issue","Branch","Date","Invoice","Evidence","Source record"];
+    const qualityExportRows=qualityRecords.map(row=>[row.severity,row.kind,branchName(row.branchId),row.date||"—",row.invoice||"—",row.detail,row.saleId||"—"]);
+    const periodView=exportSection(periodTable,"r6-period-comparisons","Period comparisons",periodHeaders,periodRows);
+    const driverView=withQuestions(exportSection(driverHTML,"r6-sales-diagnostic","Sales change diagnostic",
+      ["Measured contribution","Amount"],driverValues.map(([label,value])=>[label,money(value)]),driverValues.map(([label,value])=>[label,money(value)])),
+      "target-pace","projection");
+    const operationsView=exportSection(operations,"r6-operations","Returns, fulfillment and staff sales",
+      ["Measure","Group","Purchase invoices","Recorded amount"],operationRows);
+    const campaignView=withQuestions(exportSection(campaignHTML,"r6-campaign-comparison","Campaign comparison",campaignHeaders,campaignRows),
+      "expiring-promotions","campaign-evidence");
+    const coachingView=withQuestions(exportSection(coachingHTML,"r6-coaching-indicators","PS coaching indicators",coachingHeaders,coachingRows),"ps-coaching");
+    const customerView=withQuestions(exportSection(customerHTML,"r6-customer-intelligence","Customer purchase activity",
+      ["Metric or period","Recorded value","Definition"],customerRows),"customer-intelligence");
+    const geographyView=withQuestions(exportSection(geography,"r6-geography","Geographical purchase activity",
+      ["City / Municipality","Barangay","Purchase invoices","Recorded purchase sales"],
+      ops.geography.map(row=>[row.city,row.barangay,row.count,money(row.amount)])),"barangays");
+    const healthView=withQuestions(exportSection(healthHTML,"r6-inventory-health","Inventory Health Analysis",
+      healthHeaders,healthRows,health.map(group=>[group.label,group.count,healthTotal?`${(group.count/healthTotal*100).toFixed(1)}%`:"0%"])),
+      "replenishment","promotion-products");
+    const transferView=withQuestions(exportSection(transferHTML,"r6-transfer-review","Stock transfer review",
+      transferHeaders,transferExportRows),"transfers");
+    const stockView=exportSection(stockHTML,"r6-inventory-review","Inventory review",stockHeaders,stockData);
+    const qualityView=withQuestions(exportSection(qualityHTML,"r6-data-quality","Data quality signals",qualityHeaders,qualityExportRows),"data-quality");
+    const reportsView=withQuestions(exportSection(reports,"r6-management-download-index","Management report downloads",
+      ["Report","Records available"],[["PS coaching",coachingRows.length],["Inventory review",stockData.length],["Campaign review",campaignRows.length]]),
+      "management-reports");
     const dayRows=[];
+    const dailyExportRows=[];
     for(let date=A.monthStart(month);date<=through;date=A.addDays(date,1)){
       const c=coverage(date,date);
       dayRows.push(`<tr><td>${esc(date)}</td><td>${esc(money(c.amount))}</td><td>${esc(evidence(c))}</td><td><button class="button button-outline button-small" type="button" data-executive-day="${esc(date)}">View recorded invoices</button></td></tr>`);
+      dailyExportRows.push([date,money(c.amount),evidence(c)]);
     }
-    const dailyDetail=`<details><summary>Daily source breakdown and transaction drill-down</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Date</th><th>Recorded net sales</th><th>Coverage</th><th>Details</th></tr></thead><tbody>${dayRows.join("")}</tbody></table></div><p class="an-note">Invoice details use recorded transaction data, which may differ from authoritative historical summary amounts. Existing authorization and transaction actions are preserved.</p></details>`;
+    const dailyDetail=exportSection(`<details><summary>Daily source breakdown and transaction drill-down</summary><div class="connected-table-wrap"><table class="connected-table"><thead><tr><th>Date</th><th>Recorded net sales</th><th>Coverage</th><th>Details</th></tr></thead><tbody>${dayRows.join("")}</tbody></table></div><p class="an-note">Invoice details use recorded transaction data, which may differ from authoritative historical summary amounts. Existing authorization and transaction actions are preserved.</p></details>`,
+      "r6-daily-breakdown","Daily source breakdown",["Date","Recorded net sales","Coverage"],dailyExportRows);
     const status=m.achievement==null||m.expected==null?"Target pace cannot be evaluated with the available records.":m.achievement>=m.expected?"Recorded sales are on or above expected pace.":"Recorded sales are behind expected pace. Review the existing traffic and brand insights.";
-    return `<section class="connected-panel executive-overview" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p><details id="r6-executive-kpis" open><summary>Key sales indicators</summary><div class="connected-metrics">${cards}</div><details><summary>Financial indicators · verified cost records required</summary><div class="connected-metrics">${financialCards}</div></details></details><details><summary>Sales pace chart</summary>${chart||'<p>No recorded sales series available.</p>'}</details><p><button type="button" class="button button-outline" data-r6-drill-open>Explore company-to-transaction drill-down</button></p><p role="status">${escapeHTML(status)}</p><div class="overview-section-list"><h3>Sales and campaign performance</h3>${periodTable}${driverHTML}${operations}${campaignHTML}${dailyDetail}<h3>People and customers</h3>${scorecardHTML}${coachingHTML}${customerHTML}${geography}<h3>Inventory</h3>${healthHTML}${transferHTML}${stockHTML}<h3>Management and data quality</h3>${actionHTML}${qualityHTML}${reports}</div><p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
+    const kpiRows=[
+      ["Recorded sales",money(m.actual)],["Monthly target",money(m.target)],["Target achievement",rate(m.achievement)],
+      ["Expected pace",rate(m.expected)],["Projected monthly sales",money(m.forecast.value)],["Projected achievement",rate(m.forecast.rate)],
+      ["Recorded purchase invoices",m.transactions??"Unavailable"],["Store visitors",m.visitors??"Unavailable"]
+    ];
+    const kpiView=exportSection(`<details id="r6-executive-kpis" open><summary>Key sales indicators</summary><div class="connected-metrics">${cards}</div><details><summary>Financial indicators · verified cost records required</summary><div class="connected-metrics">${financialCards}</div></details></details>`,
+      "r6-executive-kpis-export","Key sales indicators",["Metric","Recorded value"],kpiRows);
+    const actionView=exportSection(actionHTML,"r6-management-actions","Management review actions",
+      ["Priority","Suggested action","Reason"],actions.map(row=>[row.priority,row.title,row.detail]));
+    const paceView=`<details><summary>Sales pace chart</summary>${chart||'<p>No recorded sales series available.</p>'}</details>`;
+    return `<section class="connected-panel executive-overview" aria-label="Executive Management Dashboard"><h2>Executive Management Dashboard</h2><p class="an-note">Monthly view · ${escapeHTML(monthLabel(month))} · Through ${escapeHTML(through)} · ${ids.size} authorized branch(es) · Selling price basis · Recorded data only; completeness not certified.</p>${kpiView}${paceView}<p><button type="button" class="button button-outline" data-r6-drill-open>Explore company-to-transaction drill-down</button></p><p role="status">${escapeHTML(status)}</p><div class="overview-section-list"><h3>Sales and campaign performance</h3>${periodView}${driverView}${operationsView}${campaignView}${dailyDetail}<h3>People and customers</h3>${scorecardHTML}${coachingView}${customerView}${geographyView}<h3>Inventory</h3>${healthView}${transferView}${stockView}<h3>Management and data quality</h3>${actionView}${qualityView}${reportsView}</div><p class="an-note">Historical summary totals are reconciled using existing source rules. Conversion uses recorded store counts only; missing days are not estimated. Full historical coverage and financial cost data are not yet verified.</p></section>`;
   }
 
   function renderOverview() {
@@ -4485,12 +4664,33 @@
         const storeCounts = storeCountsFor(dailyIds, isPs);
         const psCounts = liveData.psWalkins.filter(row => dailyIds.has(row.branch_id) && (!isPs || row.ps_id === currentProfile.id));
         const transactions = withHistoryTransactions(analyticsFacts(dailyIds), dailyIds, isPs);
+        const lyPrefix = `${Number(dsYear) - 1}-${dsMonth}`;
+        const lyRecorded = allSaleFacts.some(f => f.date.startsWith(lyPrefix) && dailyIds.has(f.branchId));
+        const lyComparison = lyRecorded ? monthLabel(lyPrefix) : null;
         const dayRows = [];
         for (let day = new Date(Number(dsYear), Number(dsMonth), 0).getDate(); day >= 1; day -= 1) {
           const date = `${dsPrefix}-${String(day).padStart(2, "0")}`;
           if (date > todayISO) continue;
           const traffic = window.BranchlineAnalytics.walkInSummary({ from: date, to: date, storeCounts, psCounts, transactions });
-          dayRows.push({ date, ...totalOf(date, date, dailyIds), traffic: { ...traffic, partial: traffic.coveredDays > 0 && traffic.coveredDays < dailyIds.size } });
+          const lyDate = window.BranchlineAnalytics.sameDayPriorYear(date);
+          const lyTotal = lyRecorded ? totalOf(lyDate, lyDate, dailyIds) : null;
+          const ly = lyRecorded ? { date: lyDate, total: lyTotal.total || lyTotal.count ? lyTotal.total : null } : null;
+          dayRows.push({ date, ...totalOf(date, date, dailyIds), ly, traffic: { ...traffic, partial: traffic.coveredDays > 0 && traffic.coveredDays < dailyIds.size } });
+        }
+        const storeMonthTarget = liveData.targets
+          .filter(row => dailyIds.has(row.branch_id) && String(row.month).slice(0, 7) === dsPrefix)
+          .reduce((sum, row) => sum + Number(row.amount || 0), 0);
+        const monthlyTarget = isPs ? roundedPsTarget(storeMonthTarget, Number(liveData.psDashboard?.ps_count) || 0) : storeMonthTarget;
+        let dailyTarget = null;
+        if (monthlyTarget > 0) {
+          const rules = calendarForecastRules(dailyIds);
+          const lastDay = new Date(Number(dsYear), Number(dsMonth), 0).getDate();
+          const dates = Array.from({ length: lastDay }, (_, i) => `${dsPrefix}-${String(i + 1).padStart(2, "0")}`);
+          const selling = dates.filter(date => window.BranchlineAnalytics.countSellingDays(date, date, rules) > 0);
+          if (selling.length) {
+            const perDay = new Map(dates.map(date => [date, selling.includes(date) ? monthlyTarget / selling.length : 0]));
+            dailyTarget = { monthly: monthlyTarget, label: isPs ? "Equal PS target" : "Store target", perDay };
+          }
         }
         const monthTotal = totalOf(`${dsPrefix}-01`, `${dsPrefix}-31` > todayISO ? todayISO : `${dsPrefix}-31`, dailyIds);
         const monthOptions = Array.from({ length: 12 }, (_, index) => {
@@ -4499,11 +4699,16 @@
         }).join("");
         const dailyControls = `${panelBranchSelect("dsBranch", ids)}<label class="field an-inline"><span class="visually-hidden">Month</span><select data-filter="dsMonth">${monthOptions}</select></label><label class="field an-inline"><span class="visually-hidden">Year</span><select data-filter="dsYear">${yearList.map(value =>
           `<option value="${value}" ${value === dsYear ? "selected" : ""}>${value}</option>`).join("")}</select></label>`;
+        const lyCell = row => row.ly?.total == null ? "No recorded sales" : `${formatMoney(row.ly.total)}${row.ly.total > 0 ? ` (${row.total >= row.ly.total ? "+" : ""}${((row.total - row.ly.total) / row.ly.total * 100).toFixed(1)}%)` : ""}`;
         const dailyContent = dailyTable
-          ? tableBlock("dailysum", ["Date", "Day", "No. of sales", "Total sales"], dayRows,
-            row => `<tr class="sale-summary-row" data-daily-sales-table-date="${escapeHTML(row.date)}" tabindex="0"><td>${escapeHTML(row.date)}</td><td>${escapeHTML(new Date(`${row.date}T00:00:00`).toLocaleDateString("en-PH", { weekday: "long" }))}</td><td>${row.count}</td><td>${formatMoney(row.total)}</td></tr>`,
+          ? tableBlock("dailysum", ["Date", "Day", "No. of sales", "Total sales", ...(dailyTarget ? ["Daily target", "Versus target"] : []), ...(lyComparison ? ["Same date last year"] : [])], dayRows,
+            row => {
+              const dayTarget = dailyTarget?.perDay.get(row.date) || 0;
+              const targetCells = dailyTarget ? `<td>${dayTarget ? formatMoney(dayTarget) : "Non-selling day"}</td><td>${dayTarget ? `${(row.total / dayTarget * 100).toFixed(1)}%` : "—"}</td>` : "";
+              return `<tr class="sale-summary-row" data-daily-sales-table-date="${escapeHTML(row.date)}" tabindex="0"><td>${escapeHTML(row.date)}</td><td>${escapeHTML(new Date(`${row.date}T00:00:00`).toLocaleDateString("en-PH", { weekday: "long" }))}</td><td>${row.count}</td><td>${formatMoney(row.total)}</td>${targetCells}${lyComparison ? `<td>${escapeHTML(lyCell(row))}</td>` : ""}</tr>`;
+            },
             "No days to show for this month yet.", 31)
-          : `${dailySalesChart(dayRows, dsPrefix, todayISO, isPs)}<div class="daily-table-action"><button class="button button-outline button-small" type="button" data-pie-table="dailysum" aria-label="View daily sales summary table">View table</button></div>`;
+          : `${dailySalesChart(dayRows, dsPrefix, todayISO, isPs, lyComparison, dailyTarget)}<div class="daily-table-action"><button class="button button-outline button-small" type="button" data-pie-table="dailysum" aria-label="View daily sales summary table">View table</button></div>`;
         const dailyBranchNote = dailyIds !== ids ? `${branchName([...dailyIds][0])} · ` : "";
         const dailySummary = panel("Daily sales summary", `${isPs ? "Your account's sales only · " : "Database sales; October 2026 uses supplied summary totals. Summary transaction counts where available · "}${dailyBranchNote}${monthLabel(dsPrefix)} · ${formatMoney(monthTotal.total)} · ${monthTotal.count} transaction${monthTotal.count === 1 ? "" : "s"}`,
           dailyContent, dailyControls);
@@ -9359,9 +9564,10 @@
     return `<button class="button button-outline button-small export-icon" type="button" ${attributes} title="${escapeHTML(label)}" aria-label="${escapeHTML(label)}" aria-haspopup="menu" aria-expanded="false"><span class="export-glyph" aria-hidden="true"></span></button>`;
   }
 
-  function chartExport(title, rows) {
+  // Section exports default to Excel, CSV and PDF; PNG is offered only when the section holds a chart.
+  function chartExport(title, rows, image = true) {
     if (ui.salesBasis === "srp") rows = [...rows, ["Comparison basis", salesBasisNote()]];
-    return `<div class="chart-download">${exportButton(`data-chart-download="${escapeHTML(title)}" data-chart-rows="${escapeHTML(JSON.stringify(rows))}"`, `Download ${title}`)}</div>`;
+    return `<div class="chart-download">${exportButton(`data-chart-download="${escapeHTML(title)}" data-chart-rows="${escapeHTML(JSON.stringify(rows))}"${image ? "" : ' data-chart-image="0"'}`, `Download ${title}`)}</div>`;
   }
 
   function exportError(error) {
@@ -9382,7 +9588,7 @@
     if (restoreFocus && trigger.isConnected) trigger.focus({ preventScroll: true });
   }
 
-  function chooseExportFormat(trigger, run, includeImage = false) {
+  function chooseExportFormat(trigger, run, includeImage = false, includeCsv = false) {
     const sameButton = exportMenu?.trigger === trigger;
     closeExportMenu(sameButton);
     if (sameButton) return;
@@ -9398,6 +9604,7 @@
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", "Export formats");
     menu.innerHTML = `<button type="button" role="menuitem" tabindex="-1" value="excel">Excel</button>
+      ${includeCsv ? '<button type="button" role="menuitem" tabindex="-1" value="csv">CSV</button>' : ""}
       <button type="button" role="menuitem" tabindex="-1" value="pdf">PDF</button>
       ${includeImage ? '<button type="button" role="menuitem" tabindex="-1" value="png">PNG</button>' : ""}`;
     const options = [...menu.querySelectorAll("button")];
@@ -9718,15 +9925,18 @@
   }
 
   async function downloadChart(button) {
-    const card = button.closest(".connected-panel");
+    const card = button.closest("[data-chart-scope]") || button.closest(".connected-panel");
     if (!card) throw new Error("This chart is no longer available.");
     const profileId = currentProfile.id;
     const exportClient = client;
     const title = button.dataset.chartDownload;
     const filename = `branchline-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${localISODate()}`;
-    const original = card.querySelector(".pie-body svg, .daily-sales-chart");
+    const original = card.querySelector("svg[data-export-chart]") || card.querySelector(".pie-body svg, .daily-sales-chart");
     const daily = original?.classList.contains("daily-sales-chart");
+    const box = original?.viewBox?.baseVal;
+    const wide = !daily && box?.width > box?.height * 1.3;
     const width = daily ? Math.max(1000, original.viewBox.baseVal.width + 40) : 1000;
+    const graphicHeight = daily ? 320 : wide ? Math.round((width - 48) * box.height / box.width) : 400;
     const textLines = (text, x, y, maxChars, size = 16, weight = 400) => {
       const lines = [];
       for (const word of String(text || "").split(/\s+/)) {
@@ -9736,7 +9946,7 @@
       return { height: lines.length * (size + 7), svg: lines.map((line, index) => `<text x="${x}" y="${y + index * (size + 7)}" font-size="${size}" font-weight="${weight}">${escapeHTML(line)}</text>`).join("") };
     };
     const heading = textLines(title, 24, 34, Math.floor(width / 16), 24, 700);
-    const subtitleText = [card.querySelector(".connected-panel-heading p")?.textContent, ui.salesBasis === "srp" ? salesBasisNote() : ""].filter(Boolean).join(" · ");
+    const subtitleText = [card.dataset.chartSubtitle || card.querySelector(".connected-panel-heading p")?.textContent, ui.salesBasis === "srp" ? salesBasisNote() : ""].filter(Boolean).join(" · ");
     const subtitle = textLines(subtitleText, 24, heading.height + 42, Math.floor(width / 9), 16);
     const chartTop = heading.height + subtitle.height + 60;
     let graphic = "";
@@ -9746,14 +9956,14 @@
       const copies = [clone, ...clone.querySelectorAll("*")];
       originals.forEach((element, index) => {
         const style = getComputedStyle(element);
-        copies[index].setAttribute("style", ["fill", "stroke", "stroke-width", "font-family", "font-size", "font-weight", "text-anchor", "dominant-baseline"]
+        copies[index].setAttribute("style", ["fill", "stroke", "stroke-width", "stroke-dasharray", "display", "opacity", "font-family", "font-size", "font-weight", "text-anchor", "dominant-baseline"]
           .map(key => `${key}:${style.getPropertyValue(key)}`).join(";"));
       });
       clone.querySelectorAll(".daily-bar-hit").forEach(element => element.remove());
       clone.setAttribute("x", "24");
       clone.setAttribute("y", String(chartTop));
-      clone.setAttribute("width", String(daily ? width - 48 : 400));
-      clone.setAttribute("height", String(daily ? 320 : 400));
+      clone.setAttribute("width", String(daily || wide ? width - 48 : 400));
+      clone.setAttribute("height", String(graphicHeight));
       clone.style.minWidth = "0";
       graphic = new XMLSerializer().serializeToString(clone);
     } else {
@@ -9766,7 +9976,7 @@
       graphic += `<rect x="446" y="${legendTop - 13}" width="14" height="14" rx="3" fill="${escapeHTML(color)}"/>${line.svg}`;
       legendTop += line.height + 15;
     });
-    const footerTop = Math.max(chartTop + (daily ? 360 : 430), legendTop + 20);
+    const footerTop = Math.max(chartTop + graphicHeight + 40, legendTop + 20);
     const note = [...card.querySelectorAll(".an-note")].map(element => element.textContent).join(" ");
     const footer = textLines(note, 24, footerTop, Math.floor(width / 9), 15);
     const height = footerTop + footer.height + 28;
@@ -9842,7 +10052,17 @@
     ] };
   }
 
+  function csvSheetBlob(rows) {
+    return new Blob([csvText(rows.map((row, index) => index === 0 ? row : row.map((value, col) => moneyExportColumn(rows[0]?.[col]) && exportMoneyNumber(value) !== null ? exportMoneyNumber(value).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : value)))], { type: "text/csv" });
+  }
+
   function exportWorkbook(sheets, fileName, includeIndex = false, format = "excel") {
+    if (format === "csv") {
+      const basis = ui.salesBasis === "srp" && !["inventory_controller", "stock_custodian"].includes(currentProfile?.role)
+        ? [[], ["Sales comparison basis", salesBasisNote()]] : [];
+      sheets.forEach(sheet => downloadFile(`${fileName}${sheets.length > 1 ? ` - ${sheet.name}` : ""}.csv`, csvSheetBlob([...sheet.rows, ...basis])));
+      return;
+    }
     if (ui.salesBasis === "srp" && !["inventory_controller", "stock_custodian"].includes(currentProfile?.role)) {
       sheets = [{ name: "Comparison basis", rows: [["Sales comparison basis", salesBasisNote()], ["Original records", "Raw unit prices, entry/edit forms, targets and DG fees are unchanged."]] }, ...sheets];
     }
@@ -9886,7 +10106,7 @@
       window.XLSX.writeFile(book, `${fileName}.xlsx`);
     } else {
       // Offline fallback: one CSV per sheet.
-      sheets.forEach(sheet => downloadFile(`${fileName} - ${sheet.name}.csv`, new Blob([csvText(sheet.rows.map((row, index) => index === 0 ? row : row.map((value, col) => moneyExportColumn(sheet.rows[0]?.[col]) && exportMoneyNumber(value) !== null ? exportMoneyNumber(value).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : value)))], { type: "text/csv" })));
+      sheets.forEach(sheet => downloadFile(`${fileName} - ${sheet.name}.csv`, csvSheetBlob(sheet.rows)));
     }
   }
 
@@ -10422,6 +10642,15 @@
     if (event.target.closest("[data-transfer-inbox]")) {
       ui.invView = "transfers"; ui.search = ""; ui.pages = {}; activePage = "inventory"; renderConnected(); return;
     }
+    const chartTypeButton = event.target.closest("[data-chart-type-toggle]");
+    if (chartTypeButton) {
+      const type = chartTypeButton.dataset.chartTypeToggle === "line" ? "line" : "bar";
+      ui.chartTypes = { ...(ui.chartTypes || {}), [chartTypeButton.dataset.chartTypeKey]: type };
+      const scope = chartTypeButton.closest("[data-chart-scope], .connected-panel");
+      scope?.querySelectorAll("[data-chart-type]").forEach(element => { element.dataset.chartType = type; });
+      chartTypeButton.parentElement.querySelectorAll("[data-chart-type-toggle]").forEach(button => button.setAttribute("aria-pressed", String(button === chartTypeButton)));
+      return;
+    }
     const chartButton = event.target.closest("[data-chart-download]");
     if (chartButton) {
       chooseExportFormat(chartButton, format => {
@@ -10429,7 +10658,7 @@
         const title = chartButton.dataset.chartDownload;
         const rows = JSON.parse(chartButton.dataset.chartRows);
         return exportWorkbook([{ name: title, rows }], `branchline-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${localISODate()}`, false, format);
-      }, true);
+      }, chartButton.dataset.chartImage !== "0", true);
       return;
     }
     const awardBatch = event.target.closest("[data-award-top10]");
@@ -10570,7 +10799,7 @@
     const salesExport = event.target.closest("[data-export]");
     if (salesExport) chooseExportFormat(salesExport, exportSales);
     const tableExport = event.target.closest("[data-export-table]");
-    if (tableExport) chooseExportFormat(tableExport, format => exportTable(tableExport.dataset.exportTable, format));
+    if (tableExport) chooseExportFormat(tableExport, format => exportTable(tableExport.dataset.exportTable, format), false, true);
     if (open === "sale") {
       if (currentProfile.role === "admin") openAdminTestSale();
       else if (isSalesStaff(currentProfile.role)) openSaleModal();

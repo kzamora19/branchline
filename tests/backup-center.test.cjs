@@ -51,3 +51,21 @@ test("capacity, retention and next run come from reported metadata", () => {
   assert.equal(summary.activeRequest, "");
   assert.equal(summarizeBackupCenter({}, format).capacity, "Not measured");
 });
+
+test("Google Drive capacity, latest sets, restore dates and sanitized failure steps are summarized",()=>{
+  const summary=summarizeBackupCenter({drive:{
+    updated_at:iso("2026-12-06T14:00:00Z"),used_bytes:9*1024**3,budget_bytes:10*1024**3,
+    latest:{
+      sales:{capture_kind:"full",finished_at:iso("2026-12-06T12:00:00Z"),uploaded_at:iso("2026-12-06T13:00:00Z"),bytes:1000,restore_verified_at:iso("2026-12-05T13:00:00Z")},
+      ptg:{capture_kind:"database",finished_at:iso("2026-12-06T11:00:00Z"),bytes:500,manifest_sha256:"secret"}
+    },
+    failure:{step:"sync",code:"DRIVE_TRANSFER_FAILED",at:iso("2026-12-06T14:00:00Z"),message:"token=secret"}
+  }},format);
+  assert.equal(summary.drive.capacity,"9.0 GiB of 10 GiB (90%)");
+  assert.equal(summary.drive.capacityWarning,true);
+  assert.equal(summary.drive.sources.length,2);
+  assert.equal(summary.drive.sources[0].lastRestore,iso("2026-12-05T13:00:00Z"));
+  assert.deepEqual(summary.drive.failure,{step:"sync",code:"DRIVE_TRANSFER_FAILED",at:iso("2026-12-06T14:00:00Z")});
+  assert.doesNotMatch(JSON.stringify(summary.drive),/secret|token=/);
+  assert.equal(summarizeBackupCenter({},format).drive.capacity,"Not reported");
+});

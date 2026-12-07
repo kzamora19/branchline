@@ -5,10 +5,12 @@ const path = require("node:path");
 const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "auth-app.js"), "utf8");
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+const shared = { isSalesStaff: role => role === "ps" || role === "ae" };
 
 test("sales chart legends show brand shares for PSs and add amounts for management", () => {
   for (const role of ["ps", "manager", "district_manager", "admin"]) {
     const context = vm.createContext({
+      ...shared,
       currentProfile: { role }, escapeHTML: String, PERCENT_DECIMALS: 4,
       PIE_COLORS: ["#355ee8", "#16a34a"], chartExport: () => "",
       formatMoney: value => "₱" + Number(value).toFixed(2),
@@ -37,10 +39,13 @@ test("Overview retains brand charts but does not render the duplicate brand tabl
   for (const role of ["ps", "manager", "district_manager", "admin"]) {
     for (const brands of [[], [{ brand: "TCL", actual: 100 }]]) {
       const context = vm.createContext({
-        currentProfile: { role }, demoStore: null, ui: { month: "2026-11" },
+        ...shared,
+        currentProfile: { role }, demoStore: null, ui: { month: "2026-11" }, liveData: { sales: [] },
         mountPage: (_heading, _actions, _filters, draw) => draw(),
         pageHeading() {}, filterBar() {}, exportButton: () => "", monthLabel: String, anchorMonth: () => "2026-11",
         statusLabel: () => "MTD", scopeBranchIds: () => new Set(["allowed"]),
+        executiveDashboardPanel: () => "", managementAttentionPanel: () => "",
+        psCompositePanel: () => "", psIndividualTargetPanel: () => "", managementReportPanel: () => "",
         panelIds: (_key, ids) => ids, brandRows: () => brands,
         branchRows: () => [{ actual: 100, target: 200, ytd: 1000, ytdTarget: 2000 }],
         psTargetCharts: () => [], progressChart: () => "", brandProgressChart: () => "",
@@ -57,6 +62,7 @@ test("Overview retains brand charts but does not render the duplicate brand tabl
 
 test("brand chart opens the standalone table when no inline source exists, including empty charts", () => {
   const context = vm.createContext({
+    ...shared,
     resultsView: () => "", document: { querySelector: () => null },
     brandPerformancePanel: () => "scoped brand table",
     currentProfile: { role: "ps" },
@@ -70,6 +76,7 @@ test("brand chart opens the standalone table when no inline source exists, inclu
 test("standalone brand table retains the same scoped rows, controls and product drilldown renderer", () => {
   const ids = new Set(["allowed"]), rows = [{ brand: "TCL", actual: 100 }];
   const context = vm.createContext({
+    ...shared,
     scopeBranchIds: () => ids,
     panelIds: (key, scoped) => { assert.equal(key, "brandBranch"); assert.equal(scoped, ids); return scoped; },
     brandRows: scoped => { assert.equal(scoped, ids); return rows; },
@@ -91,6 +98,7 @@ test("standalone brand table retains the same scoped rows, controls and product 
 test("PS contribution chart opens its own authorized brand log directly for all assigned brands", () => {
     for (const assigned_brand of ["TCL", "MIDEA / TOSHIBA", "FUJIDENZO / WHIRLPOOL", "CON-DEVANT"]) {
       const context = vm.createContext({
+        ...shared,
         resultsView: () => "", document: { querySelector: () => null },
         brandLogPanel: () => "authorized price-free branch log",
         currentProfile: { role: "ps", assigned_brand },
@@ -104,6 +112,7 @@ test("PS contribution chart opens its own authorized brand log directly for all 
 
   test("failed brand-log loading retains its popup source and real error instead of looking like a missing table", () => {
     const context = vm.createContext({
+      ...shared,
       currentProfile: { role: "ps", assigned_brand: "MIDEA / TOSHIBA" },
       liveData: { brandSalesError: "Unable to load authorized branch log: fixture failure" },
       escapeHTML: String,

@@ -18,6 +18,7 @@ function fixture() {
   const serials = ["S-001", "S-002", "S-003"];
   const sheets = [];
   const ctx = vm.createContext({
+    isSalesStaff: role => role === "ps" || role === "ae",
     liveData: { profiles: [{ id: "ps", role: "ps", full_name: "Linked PS", salesperson_code: "CHANGED", branch_id: "b" }],
       branches: [{ id: "b", name: "One" }], sales: [sale], brandSales: [] },
     currentProfile: { id: "ps", role: "ps" }, ui: { salesBasis: "price" }, salesLogExport: new Set(["s"]),
@@ -31,6 +32,8 @@ function fixture() {
     addTo: (map, key, amount) => map.set(key, (map.get(key) || 0) + amount),
     salesBasisNote: () => "SRP", Blob, csvText: rows => JSON.stringify(rows), downloadFile: (_name, blob) => sheets.push({ blob }),
   });
+  vm.runInContext(section("  function moneyExportColumn(", "  async function downloadReportPdf("), ctx);
+  vm.runInContext(section("  function csvSheetBlob(", "  function exportWorkbook("), ctx);
   vm.runInContext(section("  function exportPsIdentity(", "  async function fetchExportBrandLog("), ctx);
   vm.runInContext(section("  function psNameOf(", "  // Pop-up with one Product Specialist"), ctx);
   return { ctx, sale, lines, serials, sheets };
@@ -88,11 +91,12 @@ test("sales download repeats transaction fields, exports serials separately, and
     assert.deepEqual(Array.from(rows.slice(1), row => row[at("Serial numbers")]), ["S-001", "S-002", "S-003", "", ""]);
     assert.ok(rows.slice(1).every(row => row[at("Invoice")] === "INV" && row[at("Sales code")] === "001937" && row[at("PS name")] === "Linked PS"));
     assert.equal(rows.slice(1).reduce((sum, row) => sum + row[at("Qty")], 0), 7);
-    assert.ok(sheets.every(sheet => sheet.rows[0].includes("Sales code") && sheet.rows[0].includes("PS name")));
+    assert.ok(sheets.filter(sheet => ["My sales", "Brand branch-wide"].includes(sheet.name))
+      .every(sheet => sheet.rows[0].includes("Sales code") && sheet.rows[0].includes("PS name")));
   }
 });
 
-test("all worksheet and CSV exports include identity columns; unattributed rows remain blank", async () => {
+test("workbook and CSV exports preserve each report's authored columns", async () => {
   const { ctx, sheets } = fixture();
   ctx.input = [
     { name: "Summary", rows: [["Branch", "Total"], ["One", 500]] },
@@ -100,14 +104,17 @@ test("all worksheet and CSV exports include identity columns; unattributed rows 
     { name: "People", rows: [["Name", "Role", "Salesperson Code"], ["Linked PS", "ps", "001937"]] },
   ];
   vm.runInContext('exportWorkbook(input, "fixture", true)', ctx);
-  for (const sheet of sheets) assert.ok(sheet.rows[0].includes("PS name") && sheet.rows[0].some(label => /^(Sales code|Salesperson Code)$/.test(label)));
-  assert.deepEqual(Array.from(sheets.find(sheet => sheet.name === "Summary").rows[1]).slice(-2), ["", ""]);
-  assert.deepEqual(Array.from(sheets.find(sheet => sheet.name === "Clients").rows[1]).slice(-2), ["CHANGED", "Linked PS"]);
+  assert.deepEqual(Array.from(sheets, sheet => Array.from(sheet.rows[0])), [
+    ["Branch", "Total"], ["PS ID", "Clients assisted"], ["Name", "Role", "Salesperson Code"],
+    ["Worksheet", "Full report name"],
+  ]);
+  assert.deepEqual(Array.from(sheets.find(sheet => sheet.name === "Summary").rows[1]), ["One", 500]);
+  assert.deepEqual(Array.from(sheets.find(sheet => sheet.name === "Clients").rows[1]), ["ps", 10]);
   ctx.window.XLSX = null;
   vm.runInContext('exportWorkbook([input[0]], "fixture")', ctx);
   const csv = JSON.parse(await sheets.at(-1).blob.text());
-  assert.deepEqual(csv[0].slice(-2), ["Sales code", "PS name"]);
-  assert.deepEqual(csv[1].slice(-2), ["", ""]);
+  assert.deepEqual(csv[0], ["Branch", "Total"]);
+  assert.deepEqual(csv[1], ["One", "500.00"]);
 });
 
 test("multiple invoices are exported once each rather than multiplying all detail rows", () => {
@@ -138,8 +145,8 @@ test("brand-log sheets itemize serials and identity but never export peer prices
     quantity: 3, serial_numbers: ["A", "B"], selling_price: 999, customer_name: "Hidden" }];
   const result = vm.runInContext("brandLogExportSheet(rows)", ctx);
   assert.equal(result.rows.length, 4);
-  assert.deepEqual(Array.from(result.rows.slice(1), row => row[9]), ["A", "B", ""]);
-  assert.ok(result.rows.slice(1).every(row => row[7] === 1 && row[10] === "0007" && row[11] === "Peer"));
+  assert.deepEqual(Array.from(result.rows.slice(1), row => row[8]), ["A", "B", ""]);
+  assert.ok(result.rows.slice(1).every(row => row[6] === 1 && row[9] === "0007" && row[10] === "Peer"));
   assert.doesNotMatch(JSON.stringify(result), /999|Hidden|selling_price|customer_name/);
 });
 
@@ -168,10 +175,10 @@ test("historical returns retain signed quantities and amounts with blank or reco
   assert.deepEqual(Array.from(rows,row=>[row.serial,row.line.quantity]),[["",-2],["",-2]]);
   ctx.rows=[{invoice_number:"00025392",quantity:-1,serial_numbers:[]}];
   const sheet=vm.runInContext("brandLogExportSheet(rows)",ctx);
-  assert.equal(sheet.rows[1][7],-1);assert.equal(sheet.rows[1][9],"");
+  assert.equal(sheet.rows[1][6],-1);assert.equal(sheet.rows[1][8],"");
   ctx.rows[0].serial_numbers=["OLD","EXCESS"];
   const excess=vm.runInContext("brandLogExportSheet(rows)",ctx);
-  assert.equal(excess.rows.length,2);assert.equal(excess.rows[1][7],-1);assert.equal(excess.rows[1][9],"");
+  assert.equal(excess.rows.length,2);assert.equal(excess.rows[1][6],-1);assert.equal(excess.rows[1][8],"");
 });
 
 test("invoice 00025392-style return downloads with blank serial and negative 17330 total",()=>{

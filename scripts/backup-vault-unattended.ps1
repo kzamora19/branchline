@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("Enroll", "Scheduled", "PreRelease", "ProcessRequests", "SelfTest")]
+    [ValidateSet("Enroll", "EnrollDrive", "Scheduled", "PreRelease", "ProcessRequests", "SelfTest", "DriveSync")]
     [string] $Mode,
     [ValidateSet("all", "sales", "ptg", "megaframe", "flyer")]
     [string] $Scope = "all",
@@ -50,7 +50,9 @@ foreach ($group in $script:Groups) {
 $script:RetryDelaysSeconds = @(300, 900)
 $script:PreReleaseProtectDays = 30
 $script:PostgresBin = "C:\Program Files\PostgreSQL\17\bin"
-$script:AlertEventIds = @(1100, 1102, 1103, 1104, 1105, 1106, 1107)
+$script:AlertEventIds = @(1100, 1102, 1103, 1104, 1105, 1106, 1107, 1108)
+$script:DriveAccount = "kennethalvinzamora19@gmail.com"
+$script:DriveRemote = "branchline-gdrive"
 $script:AlertsEnabled = $Mode -ne "SelfTest"
 
 function Get-RunnerPaths([string] $Root) {
@@ -63,6 +65,7 @@ function Get-RunnerPaths([string] $Root) {
         Secrets = Join-Path $Root "secrets"
         Logs    = Join-Path $Root "logs"
         Config  = Join-Path $Root "config\runner.json"
+        Rclone  = Join-Path $Root "config\rclone.conf"
         Key     = Join-Path $Root "recovery-public.pem"
     }
 }
@@ -105,7 +108,7 @@ function Unprotect-SecretToEnvironment([string] $File, [string] $Name) {
 }
 
 function Clear-RunnerEnvironment {
-    foreach ($name in @($script:SecretPrompts.Keys) + @("SUPABASE_ACCESS_TOKEN", "BRANCHLINE_BACKUP_WORK_DIR", "BRANCHLINE_BACKUP_OUTPUT_DIR", "BRANCHLINE_BACKUP_PUBLIC_KEY_FILE", "BRANCHLINE_BACKUP_PUBLIC_KEY_SHA256", "BRANCHLINE_BACKUP_ENABLE", "BRANCHLINE_BACKUP_PROTECT_DAYS", "BRANCHLINE_CENTER_ENABLE")) {
+    foreach ($name in @($script:SecretPrompts.Keys) + @("SUPABASE_ACCESS_TOKEN", "BRANCHLINE_BACKUP_WORK_DIR", "BRANCHLINE_BACKUP_OUTPUT_DIR", "BRANCHLINE_BACKUP_PUBLIC_KEY_FILE", "BRANCHLINE_BACKUP_PUBLIC_KEY_SHA256", "BRANCHLINE_BACKUP_ENABLE", "BRANCHLINE_BACKUP_PROTECT_DAYS", "BRANCHLINE_CENTER_ENABLE", "RCLONE_CONFIG", "RCLONE_CONFIG_PASS", "BRANCHLINE_DRIVE_CONFIG_PASS", "BRANCHLINE_DRIVE_LEDGER")) {
         [Environment]::SetEnvironmentVariable($name, $null, "Process")
     }
 }
@@ -138,6 +141,7 @@ function Get-FailureCode([string] $Message) {
     switch -Regex ($Message) {
         "BITLOCKER_NOT_READY|BitLocker" { return "BITLOCKER_NOT_READY" }
         "capacity" { return "VAULT_CAPACITY_GUARD" }
+        "full baseline|backup-vault-retention\.sql" { return "BACKUP_BASE_UNAVAILABLE" }
         "inventory changed|size changed|content length changed" { return "STORAGE_CHANGED_DURING_CAPTURE" }
         "storage download" { return "SOURCE_STORAGE_DOWNLOAD_FAILED" }
         "upload|read-?back|manifest" { return "VAULT_UPLOAD_FAILED" }
@@ -424,7 +428,10 @@ function Write-GuardedRun($Paths, [string] $RunKind, [string] $Trigger, [string]
 function Update-SchedulePlan($Paths, [string] $Node) {
     $planFile = Join-Path (Split-Path -Parent $Paths.Config) "schedule-plan.json"
     $file = Join-Path $Paths.Logs "measurements.jsonl"
-    if (-not (Test-Path -LiteralPath $planFile -PathType Leaf) -or -not (Test-Path -LiteralPath $file -PathType Leaf)) { return }
+    if (-not (Test-Path -LiteralPath $planFile -PathType Leaf) -or -not (Test-Path -LiteralPath $file -PathType Leaf)) {
+        Write-RunnerEvent 1107 Warning "Schedule plan or measurements missing; retention is disabled for this run." (Join-Path $Paths.Logs "retention.log")
+        return $false
+    }
     $ErrorActionPreference = "Continue"
     $text = (& $Node (Join-Path $Paths.Scripts "backup-vault-schedule-plan.mjs") $file 2>$null | Out-String)
     $code = $LASTEXITCODE
@@ -435,10 +442,12 @@ function Update-SchedulePlan($Paths, [string] $Node) {
     if ($plan -and $plan.ok) {
         Set-Content -LiteralPath $planFile -Value $text -Encoding UTF8
         Write-RunnerEvent 1004 Information "Schedule plan recomputed (provisional=$($plan.provisional); projected production egress $($plan.projectedMonthlySourceEgressBytes) of $($plan.egressBudgetBytes) bytes)." $log
+        return ($plan.provisional -eq $false)
     }
     else {
         $why = if ($plan) { $plan.reasons -join "; " } else { "planner failed" }
-        Write-RunnerEvent 1107 Warning "Measured sizes no longer fit the free-plan plan: $why. The egress guard keeps protecting production; review the schedule." $log
+        Write-RunnerEvent 1107 Warning "Measured sizes no longer fit the free-plan plan: $why. Retention is disabled for this run; the egress guard remains active." $log
+        return $false
     }
 }
 
@@ -446,6 +455,7 @@ function Invoke-Retention($Paths, [string] $Node) {
     $planFile = Join-Path (Split-Path -Parent $Paths.Config) "schedule-plan.json"
     if (-not (Test-Path -LiteralPath $planFile -PathType Leaf)) { return }
     $logFile = Join-Path $Paths.Logs "retention.log"
+    $env:BRANCHLINE_DRIVE_LEDGER = Join-Path $Paths.Logs "drive-ledger.json"
     $ErrorActionPreference = "Continue"
     $lines = @(& $Node (Join-Path $Paths.Scripts "backup-vault-retention.mjs") apply $planFile 2>&1 | ForEach-Object { "$_" })
     $code = $LASTEXITCODE
@@ -458,7 +468,159 @@ function Invoke-Retention($Paths, [string] $Node) {
     }
     Add-Content -LiteralPath $logFile -Value ("{0} {1}" -f (Get-Date).ToString("o"), $json) -Encoding UTF8
     $r = $json | ConvertFrom-Json
-    Write-RunnerEvent 1003 Information "Retention kept $($r.kept) set(s) and removed $(@($r.pruned).Count); vault holds $($r.vaultUsedBytes) bytes." $logFile
+    Write-RunnerEvent 1003 Information "Retention kept $($r.kept) set(s), held $($r.heldUntilDriveCopy) awaiting a verified Drive copy, and removed $(@($r.pruned).Count); vault holds $($r.vaultUsedBytes) bytes." $logFile
+}
+
+function Test-DriveEnrolled($Paths) {
+    return (Test-Path -LiteralPath $Paths.Rclone -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $Paths.Secrets "BRANCHLINE_DRIVE_CONFIG_PASS.dpapi") -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $Paths.Bin "rclone.exe") -PathType Leaf)
+}
+
+# One-time Google Drive enrollment. The browser sign-in grants rclone the
+# drive.file scope only (files this runner creates); the rclone config holding the
+# OAuth token is encrypted with a random password protected by DPAPI.
+function Invoke-EnrollDrive($Paths) {
+    $node = Assert-RunnerTools $Paths
+    # rclone writes notices to stderr; success is decided by exit codes below.
+    $ErrorActionPreference = "Continue"
+    $rclone = Join-Path $Paths.Bin "rclone.exe"
+    if (-not (Test-Path -LiteralPath $rclone -PathType Leaf)) { throw "Copy rclone.exe into $($Paths.Bin) first." }
+    $bytes = New-Object byte[] 32
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $pass = [Convert]::ToBase64String($bytes)
+    $secure = ConvertTo-SecureString -String $pass -AsPlainText -Force
+    $staged = "$($Paths.Rclone).new"
+    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+    try {
+        $env:RCLONE_CONFIG = $staged
+        Write-Host "A browser window will open. Sign in as $script:DriveAccount and allow access."
+        & $rclone config create $script:DriveRemote drive scope=drive.file 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Google sign-in did not complete. Nothing was stored." }
+        $tokenLine = Get-Content -LiteralPath $staged | Where-Object { $_ -match "^token\s*=" } | Select-Object -First 1
+        $email = $null
+        if ($tokenLine) {
+            $access = ((($tokenLine -replace "^token\s*=\s*", "") | ConvertFrom-Json).access_token)
+            try { $email = (Invoke-RestMethod -Uri "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)" -Headers @{ Authorization = "Bearer $access" }).user.emailAddress }
+            catch { $email = $null }
+            finally { Remove-Variable access -ErrorAction SilentlyContinue }
+        }
+        if ($email -ne $script:DriveAccount) { throw "Signed in as a different or unverifiable Google account. Nothing was stored; run EnrollDrive again." }
+        & $rclone mkdir "$($script:DriveRemote):Branchline Backup Vault" 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not create the Drive backup folder." }
+        $env:BRANCHLINE_DRIVE_CONFIG_PASS = $pass
+        & $rclone config encryption set --password-command "$node $(Join-Path $Paths.Scripts 'backup-vault-drive-pass.mjs')" 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not encrypt the Drive configuration. Nothing was stored." }
+        Set-PrivateAcl (Split-Path -Parent $Paths.Rclone)
+        Move-Item -LiteralPath $staged -Destination $Paths.Rclone -Force
+        Protect-SecretValue $secure (Join-Path $Paths.Secrets "BRANCHLINE_DRIVE_CONFIG_PASS.dpapi")
+        Write-Host "Google Drive enrolled for $email (drive.file scope, encrypted configuration)."
+    }
+    finally {
+        Remove-Item -Path "$staged*" -Force -ErrorAction SilentlyContinue
+        $secure.Dispose()
+        Remove-Variable pass -ErrorAction SilentlyContinue
+    }
+}
+
+# Primary copy: upload every verified local set that is not yet on Drive, then
+# apply Drive retention. A Drive failure never removes a vault or local set.
+function Invoke-DriveSync($Paths, [string] $Node, [bool] $CenterReporting = $false, [bool] $AllowRetention = $false) {
+    if (-not (Test-DriveEnrolled $Paths)) { return $false }
+    $log = Join-Path $Paths.Logs "drive.log"
+    Unprotect-SecretToEnvironment (Join-Path $Paths.Secrets "BRANCHLINE_DRIVE_CONFIG_PASS.dpapi") "RCLONE_CONFIG_PASS"
+    $env:RCLONE_CONFIG = $Paths.Rclone
+    $env:BRANCHLINE_DRIVE_LEDGER = Join-Path $Paths.Logs "drive-ledger.json"
+    $script_ = Join-Path $Paths.Scripts "backup-vault-drive.mjs"
+    $failure = $null
+    $runStep = {
+        param([string] $step)
+        $ErrorActionPreference = "Continue"
+        $lines = @(& $Node $script_ $step 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        $json = $lines | Where-Object { $_ -match "^\{" } | Select-Object -Last 1
+        $message = $null
+        if ($code -ne 0 -or -not $json) {
+            $message = $lines | Where-Object { $_ -notmatch "^\{" } | Select-Object -Last 1
+            if (-not $message) { $message = "No successful Drive result was returned." }
+        }
+        elseif ($step -eq "sync" -and ($json | ConvertFrom-Json).skipped) {
+            $message = "Drive sync skipped at least one set that did not match its registry checksum."
+        }
+        if ($message) {
+            return @{ step = $step; message = $message; code = $(if ($message -match "DRIVE_CAPACITY_GUARD") { "DRIVE_CAPACITY_GUARD" } else { "DRIVE_TRANSFER_FAILED" }); at = (Get-Date).ToUniversalTime().ToString("o") }
+        }
+        Add-Content -LiteralPath $log -Value ("{0} {1} {2}" -f (Get-Date).ToString("o"), $step, $json) -Encoding UTF8
+        return $null
+    }
+    try {
+        $failure = & $runStep "sync"
+        # A full Drive must not block the retention that would free it: prune
+        # Drive by policy once, then retry the upload.
+        if ($failure -and $failure.code -eq "DRIVE_CAPACITY_GUARD" -and $AllowRetention) {
+            Write-RunnerEvent 1108 Warning "Google Drive budget reached; applying Drive retention before retrying the upload. $($failure.message)" $log
+            $failure = & $runStep "retention"
+            if (-not $failure) { $failure = & $runStep "sync" }
+        }
+        elseif (-not $failure -and $AllowRetention) { $failure = & $runStep "retention" }
+        if ($failure) {
+            Write-RunnerEvent 1108 Error "Google Drive $($failure.step) failed; Vault retention is disabled for this run. $($failure.message)" $log
+            $failure.Remove("message")
+        }
+        if (-not $failure) { Write-RunnerEvent 1006 Information "Google Drive copy is up to date." $log }
+        $ErrorActionPreference = "Continue"
+        $statusLines = @(& $Node $script_ status 2>&1 | ForEach-Object { "$_" })
+        $statusCode = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        $statusJson = $statusLines | Where-Object { $_ -match "^\{" } | Select-Object -Last 1
+        if ($statusCode -ne 0 -or -not $statusJson) {
+            Write-RunnerEvent 1108 Error "Google Drive status could not be measured; Vault retention is disabled for this run." $log
+            return $false
+        }
+        $driveStatus = $statusJson | ConvertFrom-Json
+        if ($failure) { $driveStatus | Add-Member -NotePropertyName failure -NotePropertyValue $failure -Force }
+        if ($CenterReporting) {
+            $statusFile = Join-Path $Paths.Logs ("drive-center-status-" + [guid]::NewGuid().ToString("N") + ".json")
+            try {
+                Set-Content -LiteralPath $statusFile -Value ($driveStatus | ConvertTo-Json -Depth 6) -Encoding UTF8
+                $env:BRANCHLINE_CENTER_ENABLE = "OWNER_APPROVED_CENTER_REPORTING"
+                $ErrorActionPreference = "Continue"
+                & $Node (Join-Path $Paths.Scripts "backup-vault-center.mjs") drive-status $statusFile 2>&1 | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "Backup Management Center Drive status update failed" }
+            }
+            catch { Write-RunnerEvent 1102 Warning "Backup Management Center Drive status update failed; the local Drive ledger remains available." $log }
+            finally {
+                $env:BRANCHLINE_CENTER_ENABLE = $null
+                Remove-Item -LiteralPath $statusFile -Force -ErrorAction SilentlyContinue
+            }
+        }
+        return ($null -eq $failure)
+    }
+    finally {
+        foreach ($name in @("RCLONE_CONFIG", "RCLONE_CONFIG_PASS", "BRANCHLINE_DRIVE_LEDGER", "BRANCHLINE_CENTER_ENABLE")) { [Environment]::SetEnvironmentVariable($name, $null, "Process") }
+    }
+}
+
+function Complete-BackupRun($Paths, [string] $Node, [bool] $CenterReporting, [bool] $AllowRetention) {
+    $driveReady = Invoke-DriveSync $Paths $Node $CenterReporting $AllowRetention
+    if ($AllowRetention -and $driveReady) { Invoke-Retention $Paths $Node }
+}
+
+function Get-RecentlyVerifiedGroups($Paths, [string] $CaptureKind, [string[]] $Groups, [DateTime] $NowUtc, [double] $WindowHours = 12) {
+    $file = Join-Path $Paths.Logs "measurements.jsonl"
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return @() }
+    $recent = @()
+    foreach ($line in (Get-Content -LiteralPath $file -Encoding UTF8)) {
+        $text = $line.TrimStart([char]0xFEFF).Trim()
+        if (-not $text) { continue }
+        try { $m = $text | ConvertFrom-Json } catch { continue }
+        if (-not $m.PSObject.Properties["group"] -or -not $m.PSObject.Properties["finished"] -or $m.verification -ne "checksum_verified") { continue }
+        # A verified full set also satisfies a database-only request; never the reverse.
+        if ($m.captureKind -ne "full" -and $m.captureKind -ne $CaptureKind) { continue }
+        $finished = [DateTime]::Parse($m.finished, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal)
+        $age = ($NowUtc - $finished).TotalHours
+        if ($age -ge 0 -and $age -lt $WindowHours -and $m.group -in $Groups) { $recent += $m.group }
+    }
+    return @($recent | Sort-Object -Unique)
 }
 
 function Invoke-Unattended($Paths, [string] $RequestedMode, [string] $RequestedScope, [string] $RequestedKind) {
@@ -494,6 +656,11 @@ function Invoke-Unattended($Paths, [string] $RequestedMode, [string] $RequestedS
         $report = New-CenterReporter $Paths $node
         $sleep = { param([int] $Seconds) Start-Sleep -Seconds $Seconds }
         $groups = if ($RequestedScope -eq "all") { $script:Groups } else { @($RequestedScope) }
+        if ($RequestedMode -eq "DriveSync") {
+            if (-not (Test-DriveEnrolled $Paths)) { throw "DRIVE_NOT_ENROLLED" }
+            if (Invoke-DriveSync $Paths $node ([bool]$config.centerReporting)) { return 0 }
+            return 1
+        }
         if ($RequestedMode -eq "ProcessRequests") {
             if (-not $config.centerReporting) { return 0 }
             $env:BRANCHLINE_CENTER_ENABLE = "OWNER_APPROVED_CENTER_REPORTING"
@@ -517,12 +684,22 @@ function Invoke-Unattended($Paths, [string] $RequestedMode, [string] $RequestedS
         else {
             $captureKind = Resolve-CaptureKind $RequestedKind (Get-Date)
             $runKind = if ($captureKind -eq "full") { "weekly_full" } else { "daily_database" }
+            # Duplicate prevention: a set verified in the last 12 hours is not recaptured
+            # (saves production egress and vault capacity); explicit runs are never skipped.
+            $fresh = @(Get-RecentlyVerifiedGroups $Paths $captureKind $groups (Get-Date).ToUniversalTime())
+            if ($fresh.Count) {
+                Write-RunnerEvent 1005 Information "Skipped $($fresh -join ', '): a verified $captureKind-or-better set finished within 12 hours." (Join-Path $Paths.Logs "retention.log")
+                $groups = @($groups | Where-Object { $_ -notin $fresh })
+            }
+            if ($groups.Count -eq 0) { [void](Invoke-DriveSync $Paths $node ([bool]$config.centerReporting)); return 0 }
             if (-not (Test-EgressGuard $Paths $node $captureKind $groups)) { return (Write-GuardedRun $Paths $runKind "scheduled" $captureKind $groups $null $config $report) }
             $exitCode = Invoke-CaptureRun $Paths $runKind "scheduled" $captureKind $groups $null $capture $config $report $sleep
         }
         $env:BRANCHLINE_BACKUP_PROTECT_DAYS = $null
-        Update-SchedulePlan $Paths $node
-        Invoke-Retention $Paths $node
+        $planApproved = Update-SchedulePlan $Paths $node
+        $allowRetention = $exitCode -eq 0 -and $planApproved
+        # Drive (primary) first, so Vault retention sees which sets have a verified Drive copy.
+        Complete-BackupRun $Paths $node ([bool]$config.centerReporting) $allowRetention
         return $exitCode
     }
     finally {
@@ -609,6 +786,73 @@ function Invoke-SelfTest {
         $ok = { param([string] $g, [string] $k) $script:calls[$g] = 1; [pscustomobject]@{ group = $g; captureKind = $k; verification = "checksum_verified"; finished = (Get-Date).ToUniversalTime().ToString("o"); durationMs = 1000; vaultBytes = 10 } }
         $exit = Invoke-CaptureRun $paths "weekly_full" "scheduled" "full" @("sales", "ptg", "megaframe", "flyer") $null $ok ([pscustomobject]@{ centerReporting = $false }) $reporter $sleep
         Check ($exit -eq 0 -and $script:calls.Count -eq 4 -and $script:reports.Count -eq 0) "Successful run reports nothing when center reporting is off"
+
+        $planDir = Split-Path -Parent $paths.Config
+        New-Item -ItemType Directory -Path $planDir -Force | Out-Null
+        $planFile = Join-Path $planDir "schedule-plan.json"
+        $savedPlan = '{"ok":true,"provisional":false}'
+        Set-Content -LiteralPath $planFile -Value $savedPlan -Encoding UTF8
+        Set-Content -LiteralPath (Join-Path $paths.Logs "measurements.jsonl") -Value "" -Encoding UTF8
+        $paths.Scripts = $PSScriptRoot
+        $nodePath = Join-Path $script:RunnerRoot "bin\node.exe"
+        if (-not (Test-Path -LiteralPath $nodePath -PathType Leaf)) {
+            $nodePath = (Get-Command node -CommandType Application -ErrorAction Stop).Source
+        }
+        $approved = Update-SchedulePlan $paths $nodePath
+        $retentionLog = Get-Content -LiteralPath (Join-Path $paths.Logs "retention.log") -Raw
+        Check (($approved -eq $false) -and ((Get-Content -LiteralPath $planFile -Raw).Trim() -eq $savedPlan) -and ($retentionLog -match "Measured sizes no longer fit")) "Rejected recomputation keeps the saved plan without authorizing pruning"
+
+        & {
+            $driveCalls = New-Object Collections.Generic.List[string]
+            function Test-DriveEnrolled($Paths) { return $true }
+            function Unprotect-SecretToEnvironment([string] $File, [string] $Name) { }
+            function Invoke-Retention($Paths, [string] $Node) { $driveCalls.Add("vault-retention") }
+            function Invoke-SyntheticDrive([string] $ScriptPath, [string] $Step) {
+                $driveCalls.Add($Step)
+                $global:LASTEXITCODE = 0
+                if ($Step -eq "sync" -and $capacityFailures.Value -gt 0) {
+                    $capacityFailures.Value--
+                    $global:LASTEXITCODE = 1
+                    return "DRIVE_CAPACITY_GUARD: synthetic"
+                }
+                if ($Step -eq $failureStep) {
+                    $global:LASTEXITCODE = 1
+                    return "Synthetic Drive failure"
+                }
+                if ($Step -eq "sync") {
+                    if ($skipSet) { return '{"skipped":[{}]}' }
+                    return '{"skipped":[]}'
+                }
+                return '{}'
+            }
+            $capacityFailures = [ref] 0
+            $skipSet = $false
+            $failureStep = "sync"
+            Complete-BackupRun $paths "Invoke-SyntheticDrive" $false $true
+            Check (($driveCalls -join ",") -eq "sync,status") "Drive sync failure prevents both retention passes"
+            $driveCalls.Clear()
+            $failureStep = $null
+            $skipSet = $true
+            Complete-BackupRun $paths "Invoke-SyntheticDrive" $false $true
+            Check (($driveCalls -join ",") -eq "sync,status") "A set skipped because of a checksum mismatch prevents both retention passes"
+            $driveCalls.Clear()
+            $skipSet = $false
+            $failureStep = "status"
+            Complete-BackupRun $paths "Invoke-SyntheticDrive" $false $true
+            Check (($driveCalls -join ",") -eq "sync,retention,status") "Failed Drive status prevents Vault retention"
+            $driveCalls.Clear()
+            $failureStep = $null
+            Complete-BackupRun $paths "Invoke-SyntheticDrive" $false $true
+            Check (($driveCalls -join ",") -eq "sync,retention,status,vault-retention") "Vault retention runs only after successful Drive operations"
+            $driveCalls.Clear()
+            $capacityFailures.Value = 1
+            Complete-BackupRun $paths "Invoke-SyntheticDrive" $false $true
+            Check (($driveCalls -join ",") -eq "sync,retention,sync,status,vault-retention") "A full Drive applies Drive retention, then retries the upload"
+            $driveCalls.Clear()
+            $capacityFailures.Value = 2
+            Complete-BackupRun $paths "Invoke-SyntheticDrive" $false $true
+            Check (($driveCalls -join ",") -eq "sync,retention,sync,status") "A Drive still full after retention keeps Vault retention disabled"
+        }
     }
     finally {
         Clear-RunnerEnvironment
@@ -623,6 +867,7 @@ $paths = Get-RunnerPaths $script:RunnerRoot
 switch ($Mode) {
     "SelfTest" { exit (Invoke-SelfTest) }
     "Enroll" { try { Invoke-Enroll $paths } finally { Clear-RunnerEnvironment } }
+    "EnrollDrive" { try { Invoke-EnrollDrive $paths } finally { Clear-RunnerEnvironment } }
     default {
         try { exit (Invoke-Unattended $paths $Mode $Scope $Kind) }
         catch {

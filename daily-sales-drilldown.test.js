@@ -20,6 +20,7 @@ function fixture({ desktop = true, role = "ps", branch = "" } = {}) {
   ];
   const context = vm.createContext({
     window:{ matchMedia:()=>({matches:desktop}) }, currentProfile:{id:"self",role}, ui:{salesBasis:"price",search:"unrelated",logFrom:"2026-10-01",logTo:"2026-10-31"},
+    chartTypeToggle:()=>"",chartTypeOf:()=>"bar",
     liveData:{testPsIds:new Set(),profiles:[{id:"self",full_name:"Original PS"}]},
     panelIds:(_key,ids)=>branch ? new Set([...ids].filter(id=>id===branch)) : ids,
     scopeBranchIds:()=>new Set(["one","two"]),

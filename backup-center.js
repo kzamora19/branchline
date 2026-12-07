@@ -14,6 +14,8 @@ const STATUS_LABELS = Object.freeze({
 });
 const KIND_LABELS = Object.freeze({ daily_database: "Daily database", weekly_full: "Weekly complete set", pre_release: "Pre-release", manual: "Backup Now", restore_verification: "Restore verification" });
 const OUTCOME_LABELS = Object.freeze({ running: "Running", succeeded: "Succeeded", failed: "Failed", skipped_overlap: "Skipped (another run active)" });
+const DRIVE_KIND_LABELS = Object.freeze({ full: "Complete set", database: "Database set" });
+const DRIVE_FAILURE_STEPS = new Set(["sync", "retention", "status"]);
 
 function bytes(value) {
   const n = Number(value);
@@ -69,10 +71,32 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
     .sort((a, b) => a.at - b.at);
   const failures = runs.filter(run => run.outcome === OUTCOME_LABELS.failed);
   const request = payload?.request && ["pending", "claimed"].includes(payload.request.state) ? payload.request : null;
+  const drivePayload = payload?.drive || {};
+  const driveUsed = Number(drivePayload.used_bytes), driveLimit = Number(drivePayload.budget_bytes);
+  const driveSources = Object.entries(drivePayload.latest || {}).filter(([group, row]) =>
+    SOURCE_LABELS[group] && row && DRIVE_KIND_LABELS[row.capture_kind]).map(([group, row]) => ({
+    source: SOURCE_LABELS[group],
+    kind: DRIVE_KIND_LABELS[row.capture_kind],
+    capture: when(row.finished_at, format),
+    uploaded: when(row.uploaded_at, format),
+    size: bytes(row.bytes),
+    lastRestore: when(row.restore_verified_at, format),
+  }));
+  const driveFailure = drivePayload.failure && DRIVE_FAILURE_STEPS.has(drivePayload.failure.step)
+    && /^[A-Z][A-Z0-9_]{2,63}$/.test(drivePayload.failure.code || "")
+    ? { step: drivePayload.failure.step, code: drivePayload.failure.code, at: when(drivePayload.failure.at, format) } : null;
   const allHealthy = sources.length > 0 && sources.every(row => row.healthy);
   const anyCapture = sources.some(row => row.lastCapture !== "Never");
   return {
     sources, runs, schedule, failures,
+    drive: {
+      capacity: Number.isFinite(driveUsed) && Number.isFinite(driveLimit) && driveLimit > 0
+        ? bytes(driveUsed) + " of " + bytes(driveLimit) + " (" + Math.round(driveUsed / driveLimit * 100) + "%)" : "Not reported",
+      capacityWarning: Number.isFinite(driveUsed) && Number.isFinite(driveLimit) && driveLimit > 0 && driveUsed / driveLimit >= 0.8,
+      updated: when(drivePayload.updated_at, format),
+      sources: driveSources,
+      failure: driveFailure,
+    },
     capacity: Number.isFinite(used) && Number.isFinite(limit) && limit > 0
       ? bytes(used) + " of " + bytes(limit) + " (" + Math.round(used / limit * 100) + "%)" : "Not measured",
     capacityWarning: Number.isFinite(used) && Number.isFinite(limit) && limit > 0 && used / limit >= 0.8,

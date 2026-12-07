@@ -39,6 +39,7 @@ jobs:
         run: |
           docker exec "$QA_CONTAINER" mkdir -p /qa/scripts /qa/tests
           docker cp scripts/backup-vault-registry-kinds.sql "$QA_CONTAINER":/qa/scripts/
+          docker cp scripts/backup-vault-retention.sql "$QA_CONTAINER":/qa/scripts/
           docker cp tests/backup-vault-registry-kinds.test.sql "$QA_CONTAINER":/qa/tests/
           docker exec "$QA_CONTAINER" createdb -U postgres registry_kinds_test
           out=$(docker exec "$QA_CONTAINER" psql -U postgres -X -v ON_ERROR_STOP=1 -At -d registry_kinds_test -f /qa/tests/backup-vault-registry-kinds.test.sql)
