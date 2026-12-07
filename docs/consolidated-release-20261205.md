@@ -227,3 +227,18 @@ Rollback:
    3. Rehearse with `test_send` to the owner's test inbox.
    4. Configure the approved recipient accounts, then enable `live_send` only after a successful test.
 8. The free-plan schedule remains provisional: the current monthly source-egress projection is 7,230,596,601 bytes versus a 3,221,225,472-byte guard budget. The guard prevents exceeding the budget but may skip scheduled runs. Sunday's full capture finished at 09:16 PHT, so Monday's scheduled 01:00 set is less than the planner's required 20 hours after its base full set and is not representative. If the schedule remains unchanged, reassess after the first eligible daily set on Tuesday 2026-12-08 01:00 Philippine time. The daily cadence is not yet demonstrated within the free-plan budget.
+
+## Deployment 2026-12-07 — Web release 2026.12.07.1
+
+- Commit `88c9601` was pushed to `main` (fast-forward from `c02e634`). `qa/verify-hosted-updates.mjs` passed for Sales 2026120701, PTG 2026120608, MegaFrame 2026120202 and Flyer 2026120202. The hosted shell serves `styles.css`, `auth-app.js` and `backup-center.js` at the 2026120701 stamps, and the service-worker cache is `branchline-shell-v203-web-2026120701`.
+- Pre-deploy validation:
+  - Full `node --test` regression: 469 tests, 449 passed, 0 failed, 20 skipped. It ran against the isolated lab origin with temporary Playwright, pdfmake and Poppler test dependencies, which were removed afterward.
+  - `tests/official-analytics-browser.cjs` passed in both default and `--overview-scorecards` modes, including the Comparison-input checks.
+  - Release checks (`web-release`, `executive-dashboard-r6`, `ps-ranking-table`, `table-ui`) passed 48/48. `node --check auth-app.js` and `git diff --check` passed.
+  - Backup suites passed 36/36, and the runner self-test passed.
+- Backup Vault:
+  - `scripts/backup-vault-retention.sql` was applied to the Backup Vault in one transaction. The 51 registry rows (40 active) have an identical before/after fingerprint, and every project remains `VERIFIED_WITHIN_POLICY`.
+  - The private runner scripts were updated from the reviewed release. The previous scripts are kept in `scripts-backup-20261207-142035` under the runner folder. The scheduled task is unchanged.
+  - Fixes from review: a set removed by Drive retention is never uploaded to Drive again. When Drive is full, the runner applies Drive retention once and retries the upload; otherwise Vault pruning stays disabled.
+- Not changed: production application data, staging, P&L, Center reporting (still disabled), and existing backups. No set was pruned.
+- Schedule: the Dec 7 pre-release full sets finished about 10:31 PHT, so the Dec 8 01:00 set is less than 20 hours after its base and is not representative. The first representative daily set is **Dec 9 01:00 PHT**. Recompute the plan then. If the representative four-source database run is above 36,097,244 bytes, reduce the cadence; do not raise the guard.
