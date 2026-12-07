@@ -1,11 +1,59 @@
 // Focused adapter for the existing branch inventory dialog. Use the same
 // workbook detection, footer recognition, date parsing and matrix quantities
 // as Inventory Counts & Serials / the unified importer.
-import { extractSheet, text } from "./import-engine/core.mjs";
+import { extractSheet, text, barcode, key } from "./import-engine/core.mjs";
+
+// Some report exporters visually group barcode cells but omit or misplace the
+// XLSX merge range. Never fill down arbitrary blank codes automatically.
+// Show the exact preceding product and continuation row for operator review.
+export function stockBarcodeContinuations(sheet) {
+  const { header, cols, locationCols = [] } = sheet.config;
+  if (sheet.config.role !== "inventory" || cols.barcode < 0 || cols.description < 0) return [];
+  const covered = new Map();
+  for (const m of sheet.merges || []) {
+    if (m.s.r <= header || m.s.c !== cols.barcode || m.e.c !== cols.barcode || m.e.r <= m.s.r ||
+        !barcode(sheet.rows[m.s.r]?.[cols.barcode])) continue;
+    for (let i=m.s.r+1;i<=m.e.r;i++) covered.set(i,m.s.r);
+  }
+  const result = [];
+  let anchor = -1;
+  const footer = value => /^(?:grand\s+total|total(?:\s+qty)?\s*:?)$/i.test(text(value));
+  for (let i=header+1;i<sheet.rows.length;i++) {
+    const row=sheet.rows[i]||[], code=barcode(row[cols.barcode]), desc=text(row[cols.description]);
+    if (!row.some(v=>text(v)) || footer(code) || footer(desc) || key(code)===key(sheet.rows[header]?.[cols.barcode])) {
+      anchor=-1; continue;
+    }
+    if (code) { anchor=desc ? i : -1; continue; }
+    if (covered.has(i)) { anchor=covered.get(i); continue; }
+    if (anchor<0 || !desc || ![cols.total,...locationCols.map(l=>l.index)].some(c=>c>=0 && text(row[c]))) {
+      anchor=-1; continue;
+    }
+    const previous=sheet.rows[anchor]||[];
+    result.push({row:i+1,anchor:anchor+1,barcode:barcode(previous[cols.barcode]),
+      previousDescription:text(previous[cols.description]),description:desc});
+  }
+  return result;
+}
+
+export function confirmStockBarcodeContinuations(sheet, approved = []) {
+  const candidates=stockBarcodeContinuations(sheet);
+  if (!Array.isArray(approved) || approved.length!==candidates.length ||
+      JSON.stringify(approved)!==JSON.stringify(candidates))
+    throw Error("Review and confirm the actual missing-barcode continuation rows before validating.");
+  if (!candidates.length) return sheet;
+  const col=sheet.config.cols.barcode, groups=new Map();
+  for (const item of candidates) groups.set(item.anchor-1,Math.max(groups.get(item.anchor-1)??0,item.row-1));
+  const merges=(sheet.merges||[]).filter(m=>!(m.s.c===col && m.e.c===col && groups.has(m.s.r)));
+  for (const [anchor,end] of groups) {
+    const originalEnd=Math.max(anchor,...(sheet.merges||[]).filter(m=>m.s.c===col&&m.e.c===col&&m.s.r===anchor).map(m=>m.e.r));
+    merges.push({s:{r:anchor,c:col},e:{r:Math.max(end,originalEnd),c:col}});
+  }
+  return {...sheet,merges};
+}
 
 export function prepareBranchInventoryReports(stockSheet, serialSheet, options, inventoryApi) {
   const { branches, selectedBranch, allLocations = false, blankZero = false,
-    reportedAt, today, knownStock = [], knownCatalog = [] } = options;
+    reportedAt, today, knownStock = [], knownCatalog = [], confirmedContinuations = [] } = options;
   if (!Number.isFinite(Date.parse(reportedAt)) || reportedAt.slice(0, 10) > today ||
       Date.parse(reportedAt) > Date.now()) throw Error("Choose a nonfuture report date/time.");
   if (stockSheet.config.role !== "inventory" || serialSheet.config.role !== "serials")
@@ -15,11 +63,14 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
     { ...sheet, rows: sheet.rows.map(row => [...row]) },
     { ...sheet.config, role, complete: true, blankZero: role === "inventory" && blankZero, reportDate: reportedAt }
   );
-  const stock = read(stockSheet, "inventory");
+  const candidates=stockBarcodeContinuations(stockSheet);
+  const reviewedStock=candidates.length && confirmedContinuations.length
+    ? confirmStockBarcodeContinuations(stockSheet,confirmedContinuations) : stockSheet;
+  const stock = read(reviewedStock, "inventory");
   const serials = read(serialSheet, "serials");
   const errors = [...stock.issues, ...serials.issues].filter(issue => issue.severity === "ERROR");
   if (errors.length) throw Error(errors.slice(0, 5).map(issue =>
-    [issue.source_row ? "Row " + issue.source_row + ":" : "", issue.message, issue.details || ""].filter(Boolean).join(" ")
+    [issue.source_row ? "Row " + issue.source_row + ":" : "", issue.message, issue.issue === "MISSING_BARCODE" ? "" : issue.details || ""].filter(Boolean).join(" ")
   ).join(" "));
   if (!stock.inventory.length) throw Error("The stock report contains no items.");
   const match = location => {
@@ -94,5 +145,5 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
       serialQuantity: branchSerials.length });
   }
   const mergedBarcodes = [...new Set(stock.inventory.filter(row => row.merged_source_rows?.length > 1).map(row => row.barcode))];
-  return { replacements, excluded, reportedAt, mergedBarcodes };
+  return { replacements, excluded, reportedAt, mergedBarcodes, confirmedContinuations: confirmedContinuations.length };
 }

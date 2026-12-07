@@ -5472,7 +5472,7 @@
   }
 
   function openInventoryImport(inline = false) {
-    let preview = null, generation = 0, saving = false;
+    let preview = null, generation = 0, saving = false, approvedContinuations = [];
     const importClient = client, actor = currentProfile?.id, role = currentProfile?.role;
     const isCurrent = () => client === importClient && currentProfile?.id === actor &&
       currentProfile?.role === role && managesInventory();
@@ -5493,7 +5493,7 @@
         const button = form.querySelector("[data-inventory-preview]");
         form.addEventListener("change", event => {
           if (!["branch", "all_locations", "blank_zero", "stock", "serials", "reported"].includes(event.target.name)) return;
-          generation++; preview = null; form.elements.complete.checked = false;
+          generation++; preview = null; approvedContinuations = []; form.elements.complete.checked = false;
           form.elements.branch.disabled = Boolean(form.elements.all_locations?.checked);
           result.textContent = "Files or scope changed. Preview again before saving.";
         });
@@ -5511,7 +5511,7 @@
             const selectedBranch = form.elements.branch.value;
             const allLocations = role === "admin" && Boolean(form.elements.all_locations?.checked);
             const blankZero = form.elements.blank_zero.checked;
-            const [{ inspectWorkbook }, { prepareBranchInventoryReports }] = await Promise.all([
+            const [{ inspectWorkbook }, { prepareBranchInventoryReports, stockBarcodeContinuations }] = await Promise.all([
               import("./unified-import.mjs"), import("./branch-inventory-import.mjs")
             ]);
             const read = async (file, expected) => {
@@ -5522,14 +5522,32 @@
             };
             const [stock, serials] = await Promise.all([read(stockFile, "inventory"), read(serialFile, "serials")]);
             if (!isCurrent() || !form.isConnected || attempt !== generation) return;
+            const candidates = stockBarcodeContinuations(stock);
+            if (candidates.length && JSON.stringify(candidates)!==JSON.stringify(approvedContinuations)) {
+              approvedContinuations = [];
+              result.innerHTML = '<p><strong>' + candidates.length + ' blank barcode continuation row(s) require confirmation.</strong> This export did not supply usable barcode merge ranges. Compare each preceding product with the continuation below. Confirm only if every pair belongs to the same barcode.</p>' +
+                '<ul>' + candidates.map(c=>'<li><strong>Row '+c.row+' → '+escapeHTML(c.barcode)+'</strong><br>Row '+c.anchor+': '+escapeHTML(c.previousDescription)+'<br>Row '+c.row+': '+escapeHTML(c.description)+'</li>').join('') + '</ul>' +
+                '<label class="check-row"><input type="checkbox" data-confirm-stock-continuations> I checked each row; all listed continuations belong to their displayed barcodes.</label>' +
+                '<button type="button" class="button button-outline" data-validate-stock-continuations disabled>Confirm continuations and validate</button>';
+              const accept = result.querySelector("[data-validate-stock-continuations]");
+              const check = result.querySelector("[data-confirm-stock-continuations]");
+              check.addEventListener("change",()=>{accept.disabled=!check.checked;});
+              accept.addEventListener("click",()=>{
+                if(!check.checked || !isCurrent() || attempt!==generation || !form.isConnected) return;
+                approvedContinuations=candidates;
+                button.click();
+              });
+              return;
+            }
             const review = prepareBranchInventoryReports(stock, serials, {
               branches: liveData.branches, selectedBranch, allLocations, blankZero, reportedAt,
               today: window.BranchlineDemo.philippineDate(), knownStock: liveData.inventoryStock,
-              knownCatalog: liveData.inventoryCatalog,
+              knownCatalog: liveData.inventoryCatalog, confirmedContinuations: approvedContinuations,
             }, window.BranchlineInventory);
             preview = { ...review, files: stockFile.name + " + " + serialFile.name, completed: new Set() };
             result.innerHTML = '<p><strong>' + review.replacements.length + ' location(s) validated.</strong> Serial counts are included in stock, not added.</p><ul>' +
               review.replacements.map(entry => '<li><strong>' + escapeHTML(entry.name) + '</strong> — ' + entry.items.length + ' products, ' + entry.quantity + ' units, ' + entry.serialQuantity + ' serialized.</li>').join("") + '</ul>' +
+              (review.confirmedContinuations ? '<p>Confirmed blank barcode continuation rows: '+review.confirmedContinuations+'.</p>' : '') +
               (review.mergedBarcodes?.length ? '<p>Merged barcode groups combined: ' + review.mergedBarcodes.length + ' (' + escapeHTML(review.mergedBarcodes.join(", ")) + '). Each row quantity is counted once per location.</p>' : '') +
               (review.excluded.length ? '<p>Excluded from stock replacement: ' + escapeHTML(review.excluded.join(", ")) + '.</p>' : '') +
               '<p>Existing stock replacement and catalog/SRP rules apply separately to each confirmed branch. Each branch saves independently; a later failure does not undo an earlier confirmed snapshot.</p>';
