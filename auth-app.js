@@ -6509,7 +6509,8 @@
     const promotionHeader = (item, group) => `<div data-promotion-header="${group}" class="field">
       <strong>Promotion barcode ${escapeHTML(item.barcode)} · ${escapeHTML(item.description)}</strong>
       <span>${item.tag_price == null ? "Enter the amount charged." : `Memo offer ${escapeHTML(formatMoney(item.tag_price))}`}</span>
-      <input name="bundle_price" aria-label="Bundle selling price (PHP)" placeholder="Enter bundle selling price (PHP)" type="number" min="0" step="0.01" value="${escapeHTML(item.savedTotal ?? "")}" ${item.centralOffer?"readonly":""} required>
+      <label class="field"><span>Bundle quantity</span><input name="bundle_quantity" aria-label="Bundle quantity" type="number" min="1" max="1000" step="1" value="${escapeHTML(item.savedQuantity ?? 1)}" ${item.centralOffer?"readonly":""} required></label>
+      <label class="field"><span>Selling price per bundle (PHP)</span><input name="bundle_price" aria-label="Bundle selling price (PHP)" placeholder="Enter selling price per bundle (PHP)" type="number" min="0" step="0.01" value="${escapeHTML(item.savedTotal == null ? "" : (Number(item.savedTotal) / Number(item.savedQuantity ?? 1)).toFixed(2))}" ${item.centralOffer?"readonly":""} required></label>
       ${!item.savedGroupId && (!item.valid_from || !item.valid_to || item.price_conflict) ? '<label class="check-row"><input type="checkbox" name="confirm_promotion_warning" required> I checked the incomplete dates or conflicting prices against the source.</label>' : ""}
       ${item.centralOffer?'<p>Central price is fixed for this pilot. New invoices; straight credit card only, no installment.</p><label class="check-row"><input type="checkbox" name="confirm_central_card_straight" required> I verified the printed Tag This amount and confirm this is a straight credit-card transaction, not cash or installment.</label>':'<button type="button" class="button button-outline button-small" data-remove-promotion>Remove bundle</button>'}</div>`;
     let lines = sale ? linesForSale(sale.id) : [{}];
@@ -6526,7 +6527,7 @@
     const savedLineIds = new Set();
     const savedBundleRows = savedPromotions.map(saved => {
       const item = { ...saved.source_snapshot, id: saved.promotion_id, barcode: saved.barcode,
-        description: saved.description, savedGroupId: saved.id, savedTotal: saved.bundle_total };
+        description: saved.description, savedGroupId: saved.id, savedTotal: saved.bundle_total, savedQuantity: Number(saved.source_snapshot?.bundle_quantity ?? 1) };
       const quantities = new Map();
       for (const { line_id } of saved.sale_promotion_lines) {
         const line = lines.find(entry => entry.id === line_id);
@@ -6551,7 +6552,7 @@
     };
     openModal({
       title: test ? "Record a test sale" : sale ? `Edit sale · ${sale.invoice_number}` : promotion ? "Record a promotion sale" : "Record a sale",
-      intro: test ? `${test.branch.name} · Test only` : sale ? "Corrections are saved with the previous values kept in the edit history." : promotion ? "The bundle price is counted once. Included products are used for inventory and serial tracking; their prices are allocated for reporting." : "",
+      intro: test ? `${test.branch.name} · Test only` : sale ? "Corrections are saved with the previous values kept in the edit history." : promotion ? "The price per bundle is multiplied by bundle quantity. Included products and freebies scale together for inventory and serial tracking." : "",
       submitLabel: test ? "Validate test sale" : sale ? "Save changes" : "Save sale",
       wide: true,
       body: `<div class="dlg-grid">
@@ -6623,7 +6624,7 @@
         const serialOptions = (barcode, selected) => `<option value="">Select serial for this sale...</option>${inventorySaleUnitsFor(saleBranch, barcode, sale?.id)
           .map(item => `<option value="${escapeHTML(item.serial)}" ${item.serial === selected ? "selected" : ""}>${escapeHTML(item.serial)} · ${escapeHTML(item.received_on || "date unknown")}${item.status === "absent" ? " · Not in latest inventory" : ""}</option>`).join("")}`;
         const eligibleStockEntryException = (stock, row) =>
-          !sale && !promotion && !promotionGroups.size && !row.dataset.promotionGroup &&
+          !sale && !centralSale &&
           form.elements.show_unavailable.checked && stock?.serialized === false && stock.quantity === 0;
         const showSerialFields = () => {
           const groups = new Map(saleGroups().map(group => [group.barcode, group]));
@@ -6723,6 +6724,7 @@
         });
         cityBox.addEventListener("change", fillBarangays);
         form.addEventListener("change", event => {
+          if (event.target.name === "show_unavailable") { showSerialFields(); return; }
           if (event.target.matches("[data-manual-mode]")) {
             const code = event.target.dataset.manualMode;
             if (event.target.checked) manualModes.add(code); else manualModes.delete(code);
@@ -6771,6 +6773,17 @@
         };
         form.querySelectorAll(".sale-row").forEach(enableCurrencyInput);
         const recalc = () => {
+          for (const header of form.querySelectorAll("[data-promotion-header]")) {
+            const count = Number(header.querySelector('[name="bundle_quantity"]').value);
+            const item = promotionGroups.get(Number(header.dataset.promotionHeader));
+            const valid = Number.isSafeInteger(count) && count >= 1 && count <= 1000;
+            for (const row of form.querySelectorAll(`[data-promotion-group="${header.dataset.promotionHeader}"]`)) {
+              const product = resolve(row.querySelector('[name="product"]').value);
+              const base = (item?.components || []).filter(c => c.barcode === product?.barcode)
+                .reduce((sum, c) => sum + Number(c.quantity), 0);
+              row.querySelector('[name="quantity"]').value = valid && base > 0 && base * count <= 1000 ? base * count : "";
+            }
+          }
           let grand = 0;
           form.querySelectorAll(".sale-row").forEach(row => {
             const product = resolve(row.querySelector('[name="product"]').value);
@@ -6786,7 +6799,12 @@
             row.querySelector('[name="linetotal"]').value = price !== null && total ? formatMoney(total) : "";
             grand += total;
           });
-          const bundlePrices = [...form.querySelectorAll('[name="bundle_price"]')].map(input => parseCurrency(input.value));
+          const bundlePrices = [...form.querySelectorAll("[data-promotion-header]")].map(header => {
+            const price = parseCurrency(header.querySelector('[name="bundle_price"]').value);
+            const count = Number(header.querySelector('[name="bundle_quantity"]').value);
+            return price === null || !Number.isSafeInteger(count) || count < 1 || count > 1000
+              ? null : Math.round(price * 100) * count / 100;
+          });
           form.querySelector("#sale-total").textContent = bundlePrices.includes(null)
             ? "Enter bundle price" : formatMoney(grand + bundlePrices.reduce((sum, price) => sum + price, 0));
           showSerialFields();
@@ -6984,6 +7002,7 @@
         const feeText = form.elements.dg_amount.value.trim();
         const fee = method === "delivery" && feeText !== "" ? Number(feeText) : null;
         window.BranchlineDelivery.validate(method, fee, !!sale && !sale.fulfillment_method);
+        const lateBarcodes = new Set(form.saleGroups().filter(group => group.row.querySelector("[data-stock-entry-exception]")?.checked).map(group => group.barcode));
         const rows = [...form.querySelectorAll(".sale-row")].map(row => {
           const product = resolve(row.querySelector('[name="product"]').value);
           if (!product) throw new Error("Pick each product from the suggestions (or type its exact barcode).");
@@ -6995,7 +7014,7 @@
             srp,
             selling_price: parseCurrency(row.querySelector('[name="price"]').value),
             quantity: Number(row.querySelector('[name="quantity"]').value),
-            ...(row.querySelector("[data-stock-entry-exception]")?.checked ? { received_and_sold_before_stock_entry: true } : {}),
+            ...(lateBarcodes.has(product.barcode) ? { received_and_sold_before_stock_entry: true } : {}),
             promotion_component: Boolean(row.dataset.promotionGroup),
           };
         });
@@ -7010,9 +7029,9 @@
         for (const { barcode, qty } of groups) {
           const stock = inventoryStockFor(saleBranch, barcode);
           const manual = form.manualModes.has(barcode);
-          if (regularLines.some(line => line.barcode === barcode && line.received_and_sold_before_stock_entry)) {
-            if (sale || promotion || promotionGroups.size || stock?.serialized !== false || stock.quantity !== 0 || manual)
-              throw new Error("The received-and-sold option requires a new regular sale for a zero-stock item without a serial.");
+          if (lateBarcodes.has(barcode)) {
+            if (sale || centralSale || stock?.serialized !== false || stock.quantity !== 0 || manual)
+              throw new Error("The received-and-sold option requires a new sale for a zero-stock item without a serial.");
             continue;
           }
           if (manual || stock?.serialized) {
@@ -7043,9 +7062,15 @@
           if ((item.valid_from && common.p_sold_on < item.valid_from) || (item.valid_to && common.p_sold_on > item.valid_to)) {
             throw new Error(`Promotion ${item.barcode} is unavailable on the sale date.`);
           }
-          const total = parseCurrency(header.querySelector('[name="bundle_price"]').value);
-          if (total === null || total < 0) throw new Error("Enter a valid non-negative selling price for each bundle.");
-          return { promotion: item.id, bundle_total: total, ...(item.savedGroupId ? { group_id: item.savedGroupId } : {}),
+          const price = parseCurrency(header.querySelector('[name="bundle_price"]').value);
+          const count = Number(header.querySelector('[name="bundle_quantity"]').value);
+          if (!Number.isSafeInteger(count) || count < 1 || count > 1000)
+            throw new Error("Enter a whole-number bundle quantity between 1 and 1000.");
+          if (price === null || price < 0) throw new Error("Enter a valid non-negative selling price per bundle.");
+          const total = Math.round(price * 100) * count / 100;
+          const late = [...new Set((item.components || []).filter(c => lateBarcodes.has(c.barcode)).map(c => c.barcode))];
+          return { promotion: item.id, bundle_total: total, ...(count !== 1 || item.savedQuantity > 1 ? { bundle_quantity: count } : {}),
+            ...(late.length ? { late_sale_barcodes: late } : {}), ...(item.savedGroupId ? { group_id: item.savedGroupId } : {}),
             acknowledge_warnings: Boolean(header.querySelector('[name="confirm_promotion_warning"]')?.checked) };
         });
         if (test) {
@@ -7103,7 +7128,7 @@
             p_reconcile: Boolean(form.elements.reconcile.checked),
           }, saleBranch, sale.updated_at ?? null);
         } else if (bundles.length) {
-          if (bundles.length === 1) {
+          if (bundles.length === 1 && !bundles[0].bundle_quantity && !bundles[0].late_sale_barcodes) {
             const [bundle] = bundles;
             await guardedSaleWrite("Promotion sale", "save_promotion_sale", {
               ...common, p_promotion: bundle.promotion, p_bundle_total: bundle.bundle_total,
