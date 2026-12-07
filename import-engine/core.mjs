@@ -212,6 +212,30 @@ export function extractSheet(sheet, config = {}) {
     out.sources.push({ ...source, status: "NEEDS_MAPPING", records: 0 });
     return out;
   }
+  // Only explicit Excel merge ranges prove that stock rows share an identity.
+  // Quantities remain independent physical cells; never fill down a quantity.
+  const mergedStockAnchors = new Map();
+  if (role === "inventory") {
+    const quantityCols = new Set([cols.total, ...(mapping.locationCols || []).map(loc => loc.index)].filter(c => c >= 0));
+    for (const range of sheet.merges || []) {
+      if (range.s.r <= header || range.e.r <= range.s.r) continue;
+      const anchor = range.s.r;
+      if ([...quantityCols].some(c => c >= range.s.c && c <= range.e.c)) {
+        issue(out.issues, "ERROR", "MERGED_QUANTITY_AMBIGUOUS", "A quantity cell spans multiple stock rows. Confirm the original row quantities before importing.", sourceOf(sheet,anchor));
+      }
+      if (range.s.c !== cols.barcode || range.e.c !== cols.barcode) continue;
+      const code = barcode(sheet.rows[anchor]?.[cols.barcode]);
+      if (!code) continue;
+      for (let index = anchor; index <= range.e.r; index++) {
+        const actual = barcode(sheet.rows[index]?.[cols.barcode]);
+        if (mergedStockAnchors.has(index) || (actual && identity(actual) !== identity(code))) {
+          issue(out.issues,"ERROR","MERGED_BARCODE_CONFLICT","Merged barcode range contains conflicting identities.",sourceOf(sheet,index),code);
+          continue;
+        }
+        mergedStockAnchors.set(index,anchor);
+      }
+    }
+  }
   expandMerges(sheet.rows, role === "forecast" ? classificationMerges(sheet, header, cols, out.issues, source) : sheet.merges, header, cols);
   let currentBarcode = "";
   let currentDescription = "";
@@ -300,6 +324,33 @@ export function extractSheet(sheet, config = {}) {
   if (blankQuantities) issue(out.issues, "ERROR", "UNKNOWN_QUANTITIES", `${blankQuantities} quantities are blank/invalid. Blank is not assumed to mean zero.`, source);
   for (const [location, value] of declared) {
     if (value !== (totals.get(location) || 0)) issue(out.issues, "ERROR", "LOCATION_TOTAL_MISMATCH", "Calculated quantity differs from the location footer total.", source, "", `${location}: calculated ${totals.get(location) || 0}; reported ${value}`);
+  }
+  if (role === "inventory" && mergedStockAnchors.size) {
+    const combined = [], positions = new Map(), productsByRow = new Map(out.products.map(p => [p.source_row,p]));
+    for (const row of out.inventory) {
+      const anchor = mergedStockAnchors.get(row.source_row - 1);
+      if (anchor === undefined) { combined.push(row); continue; }
+      const id = anchor + "\\0" + identity(row.barcode) + "\\0" + identity(row.location);
+      const previous = positions.get(id);
+      if (!previous) {
+        const first = {...row, merged_source_rows:[row.source_row]};
+        positions.set(id,first); combined.push(first); continue;
+      }
+      const a = productsByRow.get(previous.source_row), b = productsByRow.get(row.source_row);
+      if (["brand","category","subcategory","srp"].some(k => a?.[k] != null && b?.[k] != null && text(a[k]) && text(b[k]) && identity(a[k]) !== identity(b[k]))) {
+        issue(out.issues,"ERROR","MERGED_STOCK_METADATA_CONFLICT","Merged stock rows disagree on explicit product classification or SRP.",row,row.barcode);
+      }
+      if (text(a?.description) && text(b?.description) && identity(a.description) !== identity(b.description)) {
+        issue(out.issues,"WARNING","MERGED_STOCK_DESCRIPTION_VARIANT","Merged barcode rows have different descriptions; the first row describes the combined stock.",row,row.barcode);
+      }
+      previous.quantity = previous.quantity === null || row.quantity === null ? null : previous.quantity + row.quantity;
+      previous.merged_source_rows.push(row.source_row);
+      if (previous.quantity !== null && (!Number.isSafeInteger(previous.quantity) || previous.quantity > 2147483647))
+        issue(out.issues,"ERROR","QUANTITY_OUT_OF_RANGE","Combined merged stock quantity exceeds the integer range.",row,row.barcode);
+    }
+    out.inventory=combined;
+    for (const row of combined.filter(r=>r.merged_source_rows?.length>1))
+      issue(out.issues,"INFO","MERGED_STOCK_ROWS_COMBINED","Explicitly merged barcode rows combined per location; each quantity counted once.",row,row.barcode,row.merged_source_rows.join(", "));
   }
   const records = role === "inventory" ? out.inventory.length : role === "serials" ? out.serials.length : out.products.length;
   if (!records) issue(out.issues, "WARNING", "EMPTY_TABLE", "No usable records found beneath this header.", source);

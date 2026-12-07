@@ -93,5 +93,6 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
       quantity: [...items.values()].reduce((sum, item) => sum + item.quantity, 0),
       serialQuantity: branchSerials.length });
   }
-  return { replacements, excluded, reportedAt };
+  const mergedBarcodes = [...new Set(stock.inventory.filter(row => row.merged_source_rows?.length > 1).map(row => row.barcode))];
+  return { replacements, excluded, reportedAt, mergedBarcodes };
 }

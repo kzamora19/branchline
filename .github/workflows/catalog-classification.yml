@@ -1,0 +1,34 @@
+name: Catalog classification metadata repair
+on:
+  pull_request:
+    paths:
+      - 'supabase/catalog-classification-repair.sql'
+      - 'supabase/tests/catalog-classification-*.sql'
+      - '.github/workflows/catalog-classification.yml'
+permissions:
+  contents: read
+jobs:
+  classification:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: classification_test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: disposable_ci_only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test classification plan, authorization and audited correction
+        run: |
+          psql -h 127.0.0.1 -U postgres -d classification_test -v ON_ERROR_STOP=1 \
+            -f supabase/tests/catalog-classification-fixture.sql \
+            -f supabase/catalog-classification-repair.sql \
+            -f supabase/catalog-classification-repair.sql \
+            -f supabase/tests/catalog-classification-repair.test.sql
