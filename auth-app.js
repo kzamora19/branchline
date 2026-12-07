@@ -5472,47 +5472,98 @@
   }
 
   function openInventoryImport(inline = false) {
-    let preview = null;
+    let preview = null, generation = 0, saving = false;
+    const importClient = client, actor = currentProfile?.id, role = currentProfile?.role;
+    const isCurrent = () => client === importClient && currentProfile?.id === actor &&
+      currentProfile?.role === role && managesInventory();
     openModal({
       inline,
-      title: "Import branch inventory", wide: true, submitLabel: "Replace branch stock",
-      intro: "Choose both original reports—do not combine them. This replaces stock at confirmation, preserves all sales, and deducts only subsequent sales. Resolve in-transit transfers first.",
-      body: `${inventoryBranchField("branch", "Branch")}${fieldHTML("Stock quantities report", "stock", '<input name="stock" type="file" accept=".xlsx,.xls" required>')}
-        ${fieldHTML("Serialized items report", "serials", '<input name="serials" type="file" accept=".xlsx,.xls" required>')}
+      title: "Import branch inventory", wide: true, submitLabel: "Replace confirmed stock",
+      intro: "Choose both original reports—single or multiple locations. Preview confirms which locations will be replaced. Existing sales are preserved; resolve in-transit transfers first.",
+      body: `${inventoryBranchField("branch", "Branch (single-location scope)")}
+        ${role === "admin" ? '<label class="check-row"><input name="all_locations" type="checkbox"> Import all mapped locations in the quantity report</label>' : ""}
+        ${fieldHTML("Stock quantities report (single or multiple locations)", "stock", '<input name="stock" type="file" accept=".xlsx,.xls" required>')}
+        ${fieldHTML("Serialized items report (matching locations)", "serials", '<input name="serials" type="file" accept=".xlsx,.xls" required>')}
         ${fieldHTML("Report date/time (Philippine time)", "reported", `<input name="reported" type="datetime-local" required value="${new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date()).replace(" ", "T")}">`)}
-        <button class="button button-outline" type="button" data-inventory-preview>Preview and validate</button><div data-inventory-preview-result></div>
-        <label class="check-row"><input name="complete" type="checkbox" required> These are complete reports for the selected branch; absent catalog items should have zero stock. I checked that they reflect current availability.</label>`,
+        <label class="check-row"><input name="blank_zero" type="checkbox"> The original quantity report uses blank location quantities to mean zero stock.</label>
+        <button class="button button-outline" type="button" data-inventory-preview>Preview and validate</button><div data-inventory-preview-result role="status"></div>
+        <label class="check-row"><input name="complete" type="checkbox" required> I confirm complete quantity and serialized reports for every location listed in the preview; absent catalog items should have zero stock. Locations outside the preview will not have their stock replaced.</label>`,
       onReady: form => {
+        const result = form.querySelector("[data-inventory-preview-result]");
+        const button = form.querySelector("[data-inventory-preview]");
         form.addEventListener("change", event => {
-          if (!["branch", "stock", "serials", "reported"].includes(event.target.name)) return;
-          preview = null;
-          form.querySelector("[data-inventory-preview-result]").textContent = "Files or branch changed. Preview again before saving.";
+          if (!["branch", "all_locations", "blank_zero", "stock", "serials", "reported"].includes(event.target.name)) return;
+          generation++; preview = null; form.elements.complete.checked = false;
+          form.elements.branch.disabled = Boolean(form.elements.all_locations?.checked);
+          result.textContent = "Files or scope changed. Preview again before saving.";
         });
-        form.querySelector("[data-inventory-preview]").addEventListener("click", async () => {
-          const result = form.querySelector("[data-inventory-preview-result]");
+        button.addEventListener("click", async () => {
+          const attempt = ++generation;
+          preview = null; form.elements.complete.checked = false;
+          button.disabled = true;
+          result.textContent = "Reading reports…";
           try {
-            if (!window.XLSX) throw new Error("Excel reading is unavailable. Connect and reload.");
-            if (!form.elements.stock.files[0] || !form.elements.serials.files[0]) throw new Error("Select both reports.");
-            const read = async file => {
+            if (!isCurrent()) throw Error("Account or inventory permission changed. Reopen the importer.");
+            if (!window.XLSX) throw Error("Excel reading is unavailable. Connect and reload.");
+            const stockFile = form.elements.stock.files[0], serialFile = form.elements.serials.files[0];
+            if (!stockFile || !serialFile) throw Error("Select both reports.");
+            const reportedAt = `${form.elements.reported.value}:00+08:00`;
+            const selectedBranch = form.elements.branch.value;
+            const allLocations = role === "admin" && Boolean(form.elements.all_locations?.checked);
+            const blankZero = form.elements.blank_zero.checked;
+            const [{ inspectWorkbook }, { prepareBranchInventoryReports }] = await Promise.all([
+              import("./unified-import.mjs"), import("./branch-inventory-import.mjs")
+            ]);
+            const read = async (file, expected) => {
               const book = window.XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
-              return window.XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1, raw: true, defval: "" });
+              const sheets = inspectWorkbook(book, file.name, expected, window.XLSX).filter(sheet => sheet.config.role === expected);
+              if (sheets.length !== 1) throw Error("Expected one " + expected + " worksheet in " + file.name + ".");
+              return sheets[0];
             };
-            const [stock, serials] = await Promise.all([read(form.elements.stock.files[0]), read(form.elements.serials.files[0])]);
-            preview = window.BranchlineInventory.parseReports(stock, serials, liveData.inventoryCatalog.filter(item => item.branch_id === form.elements.branch.value), window.BranchlineDemo.philippineDate());
-            window.BranchlineInventory.assertReportBranch(preview.location, liveData.branches.find(branch => branch.id === form.elements.branch.value));
-            result.innerHTML = `<p><strong>${preview.items.length} products · ${preview.quantity} units</strong> (${preview.serialQuantity} serialized; these are included, not added). Report location: <strong>${escapeHTML(preview.location)}</strong>. Confirm this matches your selected branch. ${preview.newProducts} new catalog items; ${preview.sharedSerials.length} serial value(s) shared across different barcodes.</p>
-              <p>Admin imports apply nonblank Category/Subcategory columns; blanks and non-Admin imports preserve existing classifications. Brand is retained. New products with blank/absent SRP stay in Missing SRP for Admin completion; supplied SRP is used. Existing products with blank/absent SRP become 0, except non-Admin imports leave an Admin-pending SRP untouched.</p>`;
-          } catch (error) { preview = null; result.innerHTML = `<p class="connected-error">${escapeHTML(error.message)}</p>`; }
+            const [stock, serials] = await Promise.all([read(stockFile, "inventory"), read(serialFile, "serials")]);
+            if (!isCurrent() || !form.isConnected || attempt !== generation) return;
+            const review = prepareBranchInventoryReports(stock, serials, {
+              branches: liveData.branches, selectedBranch, allLocations, blankZero, reportedAt,
+              today: window.BranchlineDemo.philippineDate(), knownStock: liveData.inventoryStock,
+              knownCatalog: liveData.inventoryCatalog,
+            }, window.BranchlineInventory);
+            preview = { ...review, files: stockFile.name + " + " + serialFile.name, completed: new Set() };
+            result.innerHTML = '<p><strong>' + review.replacements.length + ' location(s) validated.</strong> Serial counts are included in stock, not added.</p><ul>' +
+              review.replacements.map(entry => '<li><strong>' + escapeHTML(entry.name) + '</strong> — ' + entry.items.length + ' products, ' + entry.quantity + ' units, ' + entry.serialQuantity + ' serialized.</li>').join("") + '</ul>' +
+              (review.excluded.length ? '<p>Excluded from stock replacement: ' + escapeHTML(review.excluded.join(", ")) + '.</p>' : '') +
+              '<p>Existing stock replacement and catalog/SRP rules apply separately to each confirmed branch. Each branch saves independently; a later failure does not undo an earlier confirmed snapshot.</p>';
+          } catch (error) {
+            if (attempt === generation && form.isConnected) { preview = null; result.innerHTML = '<p class="connected-error">' + escapeHTML(error.message) + '</p>'; }
+          } finally { if (form.isConnected) button.disabled = false; }
         });
       },
       onSubmit: async form => {
-        if (!preview) throw new Error("Preview and validate both reports before replacing inventory.");
-        window.BranchlineInventory.assertReportBranch(preview.location, liveData.branches.find(branch => branch.id === form.elements.branch.value));
-        await guardedBusinessWrite("Inventory replacement", () => inventoryWriteRpc(client, "import_inventory", { p_branch: form.elements.branch.value, p_reported_at: `${form.elements.reported.value}:00+08:00`,
-          p_files: `${form.elements.stock.files[0].name} + ${form.elements.serials.files[0].name}`,
-          p_items: preview.items.map(item => ({ ...item, source_location: preview.location, description: uppercaseEntry(item.description),
-            category: uppercaseEntry(item.category), sub_category: uppercaseEntry(item.sub_category) })) }));
-        await refreshConfirmedWrite("Inventory replacement");
+        if (saving) throw Error("An inventory import is already saving.");
+        if (!preview || !form.elements.complete.checked) throw Error("Preview, validate and confirm both reports before replacing inventory.");
+        if (!isCurrent()) throw Error("Account or inventory permission changed. Reopen the importer.");
+        const review = preview;
+        saving = true;
+        const status = form.querySelector("[data-inventory-preview-result]");
+        try {
+          for (const entry of review.replacements) {
+            if (!isCurrent() || preview !== review || !form.elements.complete.checked ||
+                !liveData.branches.some(branch => branch.id === entry.branch)) throw Error("Account or import scope changed. No further locations were started.");
+            if (review.completed.has(entry.branch)) continue;
+            window.BranchlineInventory.assertReportBranch(entry.location, liveData.branches.find(branch => branch.id === entry.branch));
+            if (role !== "admin" && review.replacements.length !== 1) throw Error("Multiple-location replacement requires an administrator.");
+            await guardedBusinessWrite("Inventory replacement for " + entry.name, () => inventoryWriteRpc(importClient, "import_inventory", {
+              p_branch: entry.branch, p_reported_at: review.reportedAt, p_files: review.files,
+              p_items: entry.items.map(item => ({ ...item, source_location: entry.location, description: uppercaseEntry(item.description),
+                category: uppercaseEntry(item.category), sub_category: uppercaseEntry(item.sub_category) })),
+            }));
+            review.completed.add(entry.branch);
+            status.textContent = review.completed.size + "/" + review.replacements.length + " location snapshots confirmed.";
+          }
+          await refreshConfirmedWrite("Inventory replacement");
+        } catch (error) {
+          status.textContent = review.completed.size + "/" + review.replacements.length + " location snapshots confirmed. " + error.message;
+          throw error;
+        } finally { saving = false; }
       },
     });
   }
