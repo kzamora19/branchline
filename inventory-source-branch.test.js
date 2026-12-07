@@ -76,3 +76,50 @@ test("real PostgreSQL validates both APIs atomically, preserves old clients and 
     assert.equal(permission.rows[0].allowed, false);
   } finally { await db.close(); }
 });
+
+
+test("branch import reuses all-location layout and retains per-branch quantities", async () => {
+  const { inspectWorkbook } = await import("./unified-import.mjs");
+  const { prepareBranchInventoryReports } = await import("./branch-inventory-import.mjs");
+  const read = (rows, file) => inspectWorkbook({ SheetNames: ["Data"], Sheets: { Data: { rows } } }, file, file,
+    { utils: { sheet_to_json: sheet => sheet.rows } })[0];
+  const stock = read([["Item Code", "Item Name", "Santiago", "Tuguegarao", "Total", "EK-017"],
+    ["101", "TCL TV", 1, 2, 3, 4], ["102", "Kettle", 5, "", 5, 1],
+    ["", "Total Qty :", 6, 2, 8, 5]], "stock.xlsx");
+  const serials = read([["Item Code","Item Name","Loc Code","serial No","tran Date"],
+    ["101","TCL TV","STG - Santiago","A","2026-01-01"],
+    ["101","TCL TV","TUG - Tuguegarao","B","2026-01-02"],
+    ["101","TCL TV","TUG - Tuguegarao","C","2026-01-03"]], "serials.xlsx");
+  const opts = { branches, selectedBranch: "one", reportedAt: "2026-11-02T08:00:00+08:00", today: "2026-11-02", blankZero: true };
+  const all = prepareBranchInventoryReports(stock, serials, { ...opts, allLocations: true }, inventory);
+  assert.deepEqual(all.replacements.map(r => [r.branch,r.quantity,r.serialQuantity]), [["one",6,1],["two",2,2]]);
+  assert.equal(all.replacements[1].items[0].quantity, 2);
+  const single = prepareBranchInventoryReports(stock, serials, opts, inventory);
+  assert.deepEqual(single.replacements.map(r => r.branch), ["one"]);
+  assert.deepEqual(single.excluded, ["Tuguegarao"]);
+  assert.throws(() => prepareBranchInventoryReports(stock, serials, { ...opts, blankZero: false }, inventory), /blank|invalid/i);
+  const incomplete = { ...serials, rows: serials.rows.slice(0, 2) };
+  assert.throws(() => prepareBranchInventoryReports(stock, incomplete, { ...opts, allLocations: true }, inventory), /coverage|serials/);
+  const wrong = { ...stock, rows: stock.rows.map((r, i) => i === 1 ? ["101","TCL TV",1,2,99,4] : [...r]) };
+  assert.throws(() => prepareBranchInventoryReports(wrong, serials, opts, inventory), /total/i);
+  const malformed = { ...stock, rows: stock.rows.map((r, i) => i === 1 ? ["","TCL TV",1,2,3,4] : [...r]) };
+  assert.throws(() => prepareBranchInventoryReports(malformed, serials, opts, inventory), /barcode/i);
+  const mismatch = { ...serials, rows: [serials.rows[0], ...serials.rows.slice(2)] };
+  assert.throws(() => prepareBranchInventoryReports(stock, mismatch, opts, inventory), /coverage/);
+});
+
+test("branch import accepts original single-location stock with an identified matching serial report", async () => {
+  const { inspectWorkbook } = await import("./unified-import.mjs");
+  const { prepareBranchInventoryReports } = await import("./branch-inventory-import.mjs");
+  const read = (rows, file) => inspectWorkbook({ SheetNames: ["Data"], Sheets: { Data: { rows } } }, file, file,
+    { utils: { sheet_to_json: sheet => sheet.rows } })[0];
+  const stock = read([["Item Code","Item Name","Santiago","Total"],["101","TCL TV",1,1],["Total Qty :","",1,1]],"stock.xlsx");
+  const serials = read([["Item Code","Item Name","Loc Code","serial No","tran Date"],
+    ["101","TCL TV","STG - Santiago","UNIT","2026-01-01"]],"serials.xlsx");
+  const opts = { branches, selectedBranch: "one", reportedAt: "2026-11-02T08:00:00+08:00", today: "2026-11-02" };
+  const result = prepareBranchInventoryReports(stock, serials, opts, inventory);
+  assert.equal(result.replacements[0].items[0].barcode,"00000101");
+  assert.equal(result.replacements[0].items[0].quantity,1);
+  assert.equal(result.replacements[0].items[0].serials[0].serial,"UNIT");
+  assert.throws(() => prepareBranchInventoryReports(stock, serials, { ...opts, selectedBranch: "two" }, inventory), /selected branch/);
+});
