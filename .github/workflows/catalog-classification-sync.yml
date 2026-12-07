@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'scripts/catalog-classification-sync.mjs'
+      - 'scripts/catalog-classification-runner.ps1'
       - 'catalog-classification-sync.test.mjs'
       - '.github/workflows/catalog-classification-sync.yml'
 permissions:
@@ -18,3 +19,18 @@ jobs:
         with:
           node-version: '22'
       - run: node --test catalog-classification-sync.test.mjs
+  windows-runner:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse and test private runner without credentials
+        shell: powershell
+        run: |
+          $errors = $null
+          $tokens = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/catalog-classification-runner.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { $errors | Out-String | Write-Error; exit 1 }
+          & .\scripts\catalog-classification-runner.ps1 -Mode SelfTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
