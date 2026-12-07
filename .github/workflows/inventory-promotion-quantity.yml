@@ -4,6 +4,7 @@ on:
     paths:
       - 'auth-app.js'
       - 'branch-inventory-import.mjs'
+      - 'import-engine/**'
       - 'inventory-source-branch.test.js'
       - 'supabase/promotion-quantity-late-sale-release.sql'
       - 'supabase/tests/promotion-quantity-late-sale.test.sql'
