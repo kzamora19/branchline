@@ -5530,6 +5530,7 @@
             preview = { ...review, files: stockFile.name + " + " + serialFile.name, completed: new Set() };
             result.innerHTML = '<p><strong>' + review.replacements.length + ' location(s) validated.</strong> Serial counts are included in stock, not added.</p><ul>' +
               review.replacements.map(entry => '<li><strong>' + escapeHTML(entry.name) + '</strong> — ' + entry.items.length + ' products, ' + entry.quantity + ' units, ' + entry.serialQuantity + ' serialized.</li>').join("") + '</ul>' +
+              (review.mergedBarcodes?.length ? '<p>Merged barcode groups combined: ' + review.mergedBarcodes.length + ' (' + escapeHTML(review.mergedBarcodes.join(", ")) + '). Each row quantity is counted once per location.</p>' : '') +
               (review.excluded.length ? '<p>Excluded from stock replacement: ' + escapeHTML(review.excluded.join(", ")) + '.</p>' : '') +
               '<p>Existing stock replacement and catalog/SRP rules apply separately to each confirmed branch. Each branch saves independently; a later failure does not undo an earlier confirmed snapshot.</p>';
           } catch (error) {
