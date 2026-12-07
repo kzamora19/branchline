@@ -123,3 +123,40 @@ test("branch import accepts original single-location stock with an identified ma
   assert.equal(result.replacements[0].items[0].serials[0].serial,"UNIT");
   assert.throws(() => prepareBranchInventoryReports(stock, serials, { ...opts, selectedBranch: "two" }, inventory), /selected branch/);
 });
+
+
+test("five explicitly merged barcode groups consolidate quantities in both inventory import paths", async () => {
+  const { inspectWorkbook } = await import("./unified-import.mjs");
+  const { extractSheet } = await import("./import-engine/core.mjs");
+  const { prepareBranchInventoryReports } = await import("./branch-inventory-import.mjs");
+  const read = (rows, file, merges=[]) => inspectWorkbook({SheetNames:["Data"],Sheets:{Data:{rows,"!merges":merges}}},file,file,{utils:{sheet_to_json:s=>s.rows}})[0];
+  const rows=[["Item Code","Item Name","Santiago","Tuguegarao","Total"]];
+  const merges=[], units=[["Item Code","Item Name","Loc Code","serial No","tran Date"]];
+  for(let i=0;i<5;i++){
+    const code=String(601012+i).padStart(8,"0"),desc="DAIKIN AIRCON "+i,start=rows.length;
+    rows.push([code,desc,1,1,2],["",desc+" VARIANT",2,1,3]);
+    merges.push({s:{r:start,c:0},e:{r:start+1,c:0}});
+    for(let j=0;j<3;j++) units.push([code,desc,"STG - Santiago",code+"-S"+j,"2026-01-01"]);
+    for(let j=0;j<2;j++) units.push([code,desc,"TUG - Tuguegarao",code+"-T"+j,"2026-01-01"]);
+  }
+  rows.push(["Total Qty :","",15,10,25]);
+  const stock=read(rows,"stock.xlsx",merges),serials=read(units,"serials.xlsx");
+  const opts={branches,selectedBranch:"one",reportedAt:"2026-11-02T08:00:00+08:00",today:"2026-11-02",allLocations:true};
+  const parsed=extractSheet({...stock,rows:rows.map(r=>[...r])},{...stock.config,reportDate:opts.reportedAt,complete:true});
+  assert.equal(parsed.issues.filter(i=>i.severity==="ERROR").length,0,JSON.stringify(parsed.issues));
+  assert.equal(parsed.inventory.length,10);
+  assert.deepEqual(parsed.inventory[0].merged_source_rows,[2,3]);
+  const plan=prepareBranchInventoryReports(stock,serials,opts,inventory);
+  assert.deepEqual(plan.replacements.map(p=>[p.items.length,p.quantity,p.serialQuantity]),[[5,15,15],[5,10,10]]);
+  const single=prepareBranchInventoryReports(stock,serials,{...opts,allLocations:false},inventory);
+  assert.equal(single.replacements[0].items[0].quantity,3);
+  const unmerged=read(rows.map(r=>[...r]),"stock.xlsx",merges.slice(1));
+  assert.throws(()=>prepareBranchInventoryReports(unmerged,serials,opts,inventory),/barcode/i);
+  const duplicateRows=rows.map(r=>[...r]); duplicateRows[2][0]=duplicateRows[1][0];
+  assert.throws(()=>prepareBranchInventoryReports(read(duplicateRows,"stock.xlsx",merges.slice(1)),serials,opts,inventory),/duplicate stock barcode/i);
+  const conflict=rows.map(r=>[...r]); conflict[2][0]="00000999";
+  assert.throws(()=>prepareBranchInventoryReports(read(conflict,"stock.xlsx",merges),serials,opts,inventory),/conflicting identities/i);
+  assert.throws(()=>prepareBranchInventoryReports(read(rows.map(r=>[...r]),"stock.xlsx",[...merges,{s:{r:1,c:2},e:{r:2,c:2}}]),serials,opts,inventory),/quantity cell spans/i);
+  const missingSerial=read(units.slice(0,-1),"serials.xlsx");
+  assert.throws(()=>prepareBranchInventoryReports(stock,missingSerial,opts,inventory),/serials/i);
+});
