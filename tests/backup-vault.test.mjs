@@ -443,3 +443,18 @@ test("local egress policy is opt-in, validates approval and fails closed on malf
   await assert.rejects(readSourceBudgetPolicy(file));
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test("egress snapshot contains bounded metadata and respects active policy",async()=>{
+ const {buildEgressSnapshot,ORG_BACKUP_CAP}=await import("../scripts/backup-vault-schedule-plan.mjs");
+ const {buildEgressCenterStatus}=await import("../scripts/backup-vault-center.mjs");
+ const now=new Date("2026-12-31T00:00:00Z");
+ const rows=["sales","ptg","megaframe","flyer"].flatMap(group=>["full","database"].map(captureKind=>({group,captureKind,verification:"checksum_verified",finished:"2026-12-20T17:00:00Z",vaultBytes:1000,archiveBytes:1000,durationMs:1000,sourceStorageBytes:2000,databaseExportBytes:10000,baseAgeMs:86400000,privateField:"secret"})));
+ const legacy=buildEgressSnapshot(rows,{now});assert.equal(legacy.mode,"combined");assert.equal(legacy.scopes.length,1);
+ const p=buildEgressSnapshot(rows,{now,sourceBudgets:{productionA:ORG_BACKUP_CAP,productionB:ORG_BACKUP_CAP}});
+ assert.equal(p.mode,"organization");assert.equal(p.scopes.length,2);assert.equal(p.scopes[0].logged_bytes,44000);
+ assert.deepEqual(buildEgressCenterStatus(p),p);
+ assert.doesNotMatch(JSON.stringify(p),/secret|privateField/);
+ assert.throws(()=>buildEgressCenterStatus({...p,scopes:[p.scopes[0],p.scopes[0]]}),/Invalid egress scope/);
+ assert.throws(()=>buildEgressCenterStatus({...p,scopes:[{...p.scopes[0],logged_bytes:-1},p.scopes[1]]}),/Invalid measurement/);
+ assert.throws(()=>buildEgressCenterStatus({...p,token:"secret"}),/Invalid egress report/);
+});
