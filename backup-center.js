@@ -107,6 +107,12 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
   const allHealthy = rawSources.length === Object.keys(SOURCE_LABELS).length &&
     Object.keys(SOURCE_LABELS).every(group => reportedGroups.has(group)) && sources.every(row => row.healthy);
   const anyCapture = sources.some(row => row.lastCapture !== "Never");
+  const ep=payload?.egress;
+  const scopeNames={combined:"Combined production",productionA:"Sales Tracker + PTG",productionB:"MegaFrame + MegaFlyer"};
+  const validBytes=n=>Number.isSafeInteger(n)&&n>=0;
+  const egress=ep&&["combined","organization"].includes(ep.mode)&&Array.isArray(ep.scopes)&&Number.isFinite(Date.parse(ep.updated_at||""))&&typeof ep.plan_ok==="boolean"&&typeof ep.provisional==="boolean"&&validBytes(ep.vault_projected_bytes)&&validBytes(ep.vault_budget_bytes)&&ep.vault_budget_bytes>0
+    &&ep.scopes.length===(ep.mode==="combined"?1:2)&&new Set(ep.scopes.map(s=>s?.name)).size===ep.scopes.length&&ep.scopes.every(s=>(ep.mode==="combined"?s?.name==="combined":["productionA","productionB"].includes(s?.name))&&[s.budget_bytes,s.projected_bytes,s.logged_bytes,s.next_database_bytes].every(validBytes)&&s.budget_bytes>0)
+    ?{mode:ep.mode==="combined"?"Combined safety guard":"Organization-specific safety guards",updated:when(ep.updated_at,format),planOk:ep.plan_ok,provisional:ep.provisional,scopes:ep.scopes.map(s=>({name:scopeNames[s.name],budget:bytes(s.budget_bytes),projected:bytes(s.projected_bytes),logged:bytes(s.logged_bytes),next:bytes(s.next_database_bytes)})),vaultProjected:bytes(ep.vault_projected_bytes),vaultBudget:bytes(ep.vault_budget_bytes)}:null;
   const latestRun=Array.isArray(payload?.runs)?payload.runs[0]:null;
   const started=Date.parse(latestRun?.started_at||"");
   const runGroups=Array.isArray(latestRun?.sources)?[...new Set(latestRun.sources.filter(g=>Object.hasOwn(SOURCE_LABELS,g)))]:[];
@@ -122,7 +128,7 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
   if(progress){progress.completed=progress.projects.filter(row=>row.verified).length;progress.total=progress.projects.length;}
 
   return {
-    sources, runs, schedule, failures, destinations, progress,
+    sources, runs, schedule, failures, destinations, progress, egress,
     matchingDestinationCount: destinations.filter(row=>row.matched).length,
     requestReady: payload?.request_ready === true,
     lastRunnerPoll: when(payload?.last_runner_poll_at, format),
