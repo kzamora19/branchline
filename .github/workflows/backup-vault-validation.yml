@@ -1,4 +1,4 @@
-name: Branchline encrypted backup vault (SYNTHETIC ONLY)
+name: Branchline private backup runner PR (SYNTHETIC ONLY)
 on:
   push:
     branches: [official-improvements-candidate-20261202]
