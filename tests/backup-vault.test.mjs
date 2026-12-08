@@ -397,3 +397,49 @@ test("verified recovery download round-trips ciphertext; rejects tampered remote
  await assert.rejects(()=>downloadVerifiedSet({source:"sales",id:"../../bad",destination:incomplete,serviceKey:mockKey,expectedManifestSha256:f.manifestSha256,request}),/Invalid recovery identity/);
  }finally{await rm(f.root,{recursive:true,force:true});}
 });
+
+test("organization-aware planning and guard cannot borrow headroom from another organization",async()=>{
+ const {planSchedule,egressGuard,sourceBudgetScopes,ORG_BACKUP_CAP}=await import("../scripts/backup-vault-schedule-plan.mjs");
+ const MiB=1048576,now=new Date("2026-12-31T00:00:00Z"),groups=["sales","ptg","megaframe","flyer"];
+ const budgets={productionA:ORG_BACKUP_CAP,productionB:ORG_BACKUP_CAP};
+ const make=(group,kind,bytes,day=20)=>({group,captureKind:kind,verification:"checksum_verified",finished:"2026-12-"+String(day).padStart(2,"0")+"T17:00:00Z",vaultBytes:2*MiB,archiveBytes:2*MiB,durationMs:60000,sourceStorageBytes:0,storageDownloadBytes:0,databaseExportBytes:bytes,baseAgeMs:86400000});
+ const rows=groups.flatMap(g=>[make(g,"full",35*MiB),make(g,"database",14*MiB)]);
+ const legacy=planSchedule(rows,{now}),split=planSchedule(rows,{now,sourceBudgets:budgets});
+ assert.equal(legacy.ok,false);
+ assert.equal(split.ok,true);
+ assert.equal(split.sourceOrganizations.length,2);
+ assert.equal(split.vaultEgressBudgetBytes,legacy.vaultEgressBudgetBytes);
+ assert.equal(split.projectedMonthlyVaultEgressBytes,legacy.projectedMonthlyVaultEgressBytes);
+ assert.deepEqual(split.retention,legacy.retention);
+ const overloaded=rows.map(r=>r.group==="sales"?{...r,databaseExportBytes:150*MiB}:r);
+ assert.equal(planSchedule(overloaded,{now,sourceBudgets:budgets}).ok,false);
+ const history=[...rows,...Array.from({length:20},(_,i)=>make("sales","full",150*MiB,i+5))];
+ const blocked=egressGuard(history,{now,captureKind:"full",groups,sourceBudgets:budgets});
+ assert.equal(blocked.allowed,false);
+ assert.equal(blocked.sourceOrganizations[0].allowed,false);
+ assert.equal(blocked.sourceOrganizations[1].allowed,true);
+ assert.ok(blocked.usedBytes+blocked.nextBytes<blocked.budgetBytes,"aggregate headroom cannot authorize an overloaded organization");
+ assert.equal(egressGuard(history,{now,captureKind:"full",groups:["megaframe","flyer"],sourceBudgets:budgets}).allowed,true);
+ assert.throws(()=>egressGuard([],{now,captureKind:"full",groups:["sales"],sourceBudgets:budgets}),/Missing backup measurement/);
+ assert.throws(()=>sourceBudgetScopes({productionA:ORG_BACKUP_CAP+1,productionB:ORG_BACKUP_CAP}),/Invalid organization backup budget/);
+ assert.throws(()=>sourceBudgetScopes({productionA:ORG_BACKUP_CAP}),/Expected both/);
+});
+test("local egress policy is opt-in, validates approval and fails closed on malformed policy",async()=>{
+ const {readSourceBudgetPolicy,ORG_BACKUP_CAP}=await import("../scripts/backup-vault-schedule-plan.mjs");
+ const {mkdtemp,mkdir,writeFile,rm}=await import("node:fs/promises");
+ const {tmpdir}=await import("node:os");
+ const {join}=await import("node:path");
+ const root=await mkdtemp(join(tmpdir(),"egress-policy-"));
+ try{
+  const file=join(root,"logs","measurements.jsonl"),policy=join(root,"config","source-egress-policy.json");
+  assert.equal(await readSourceBudgetPolicy(file),undefined);
+  await mkdir(join(root,"config"));
+  const budgets={productionA:ORG_BACKUP_CAP,productionB:ORG_BACKUP_CAP};
+  await writeFile(policy,JSON.stringify({format:"branchline-source-egress-policy-v1",approval:"not-approved",budgets}));
+  await assert.rejects(readSourceBudgetPolicy(file),/Unapproved/);
+  await writeFile(policy,JSON.stringify({format:"branchline-source-egress-policy-v1",approval:"OWNER_REVIEWED_ORGANIZATION_USAGE",budgets}));
+  assert.deepEqual(await readSourceBudgetPolicy(file),budgets);
+  await writeFile(policy,"{");
+  await assert.rejects(readSourceBudgetPolicy(file));
+ }finally{await rm(root,{recursive:true,force:true});}
+});
