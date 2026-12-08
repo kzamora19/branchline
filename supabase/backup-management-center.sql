@@ -267,16 +267,7 @@ begin
   or (p->>'updated_at')::timestamptz is null
  then raise exception using errcode='22023',message='Invalid egress report';end if;
  foreach v_key in array array['vault_projected_bytes','vault_budget_bytes'] loop
-  if coalesce(p->>v_key,'') !~ '^[0-9]{1,15}
-revoke all on function branchline_private.backup_runner_drive_status(jsonb) from public, anon, authenticated;
-do $$begin
- if exists(select 1 from pg_roles where rolname='service_role') then
-  grant usage on schema branchline_private to service_role;
-  grant execute on function branchline_private.backup_runner_claim(), branchline_private.backup_runner_report(jsonb),
-   branchline_private.backup_runner_drive_status(jsonb), branchline_private.backup_runner_egress_status(jsonb) to service_role;
- end if;
-end $$;
- then raise exception using errcode='22023',message='Invalid egress measurement';end if;
+  if coalesce(p->>v_key,'') !~ '^[0-9]{1,15}$' then raise exception using errcode='22023',message='Invalid egress measurement';end if;
  end loop;
  if (p->>'vault_budget_bytes')::bigint <= 0 then raise exception using errcode='22023',message='Invalid egress budget';end if;
  for v_scope in select value from jsonb_array_elements(p->'scopes') loop
@@ -286,16 +277,7 @@ end $$;
    or coalesce(v_scope->>'name','') not in ('combined','productionA','productionB')
   then raise exception using errcode='22023',message='Invalid egress scope';end if;
   foreach v_key in array array['budget_bytes','projected_bytes','logged_bytes','next_database_bytes'] loop
-   if coalesce(v_scope->>v_key,'') !~ '^[0-9]{1,15}
-revoke all on function branchline_private.backup_runner_drive_status(jsonb) from public, anon, authenticated;
-do $$begin
- if exists(select 1 from pg_roles where rolname='service_role') then
-  grant usage on schema branchline_private to service_role;
-  grant execute on function branchline_private.backup_runner_claim(), branchline_private.backup_runner_report(jsonb),
-   branchline_private.backup_runner_drive_status(jsonb) to service_role;
- end if;
-end $$;
- then raise exception using errcode='22023',message='Invalid egress measurement';end if;
+   if coalesce(v_scope->>v_key,'') !~ '^[0-9]{1,15}$' then raise exception using errcode='22023',message='Invalid egress measurement';end if;
   end loop;
   if (v_scope->>'budget_bytes')::bigint <= 0 then raise exception using errcode='22023',message='Invalid egress budget';end if;
  end loop;
@@ -313,6 +295,6 @@ do $$begin
  if exists(select 1 from pg_roles where rolname='service_role') then
   grant usage on schema branchline_private to service_role;
   grant execute on function branchline_private.backup_runner_claim(), branchline_private.backup_runner_report(jsonb),
-   branchline_private.backup_runner_drive_status(jsonb) to service_role;
+   branchline_private.backup_runner_drive_status(jsonb), branchline_private.backup_runner_egress_status(jsonb) to service_role;
  end if;
 end $$;
