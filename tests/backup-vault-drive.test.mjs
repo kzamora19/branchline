@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {cpSync,existsSync,mkdirSync,readdirSync,rmSync,statSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {syncToDrive,fetchFromDrive,markRestoreVerified,selectDriveRetention,readLedger,driveStatus,DRIVE_REMOTE,DRIVE_ROOT,budgetBytes,driveCommandArgs} from "../scripts/backup-vault-drive.mjs";
+import {syncToDrive,fetchFromDrive,markRestoreVerified,selectDriveRetention,readLedger,driveStatus,DRIVE_REMOTE,DRIVE_ROOT,budgetBytes,driveCommandArgs,resolveDriveRouting} from "../scripts/backup-vault-drive.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const KEY="a".repeat(64);
@@ -124,3 +124,15 @@ test("Drive retention keeps everything below 80% and never prunes without a rest
  assert.deepEqual(driveCommandArgs(["copyto","ledger.json",prefix+"/registry/drive-ledger.json"],env),["copyto","ledger.json",DRIVE_REMOTE+":registry/drive-ledger.json","--drive-root-folder-id",id]);
  assert.throws(()=>driveCommandArgs(original,{BRANCHLINE_DRIVE_ROOT_FOLDER_ID:"../invalid"}),/Invalid Drive vault folder ID/);
  });
+
+test("local folder pin persists across scheduled and restore processes and rejects conflicts",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"drive-pin-")),config=join(root,"rclone.conf"),pin=join(root,"drive-root-folder-id.txt"),id="synthetic-folder-id-123";
+ try{
+  assert.equal(resolveDriveRouting({RCLONE_CONFIG:config}).BRANCHLINE_DRIVE_ROOT_FOLDER_ID,undefined);
+  await writeFile(pin,id+"\n");
+  assert.equal(resolveDriveRouting({RCLONE_CONFIG:config}).BRANCHLINE_DRIVE_ROOT_FOLDER_ID,id);
+  assert.throws(()=>resolveDriveRouting({RCLONE_CONFIG:config,BRANCHLINE_DRIVE_ROOT_FOLDER_ID:"different-folder-id-123"}),/Conflicting/);
+  await writeFile(pin,"");
+  assert.throws(()=>resolveDriveRouting({RCLONE_CONFIG:config}),/Invalid Drive vault folder ID sidecar/);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
