@@ -464,6 +464,34 @@ function Update-SchedulePlan($Paths, [string] $Node) {
     }
 }
 
+function Publish-EgressStatus($Paths, [string] $Node) {
+    $log = Join-Path $Paths.Logs "egress-guard.log"
+    $file = Join-Path $Paths.Logs "measurements.jsonl"
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return }
+    $reportFile = Join-Path $Paths.Logs ("egress-center-" + [guid]::NewGuid().ToString("N") + ".json")
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $lines = @(& $Node (Join-Path $Paths.Scripts "backup-vault-schedule-plan.mjs") center-egress $file 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        $json = $lines | Where-Object { $_ -match "^\{" } | Select-Object -Last 1
+        if ($code -ne 0 -or -not $json) { throw "Egress snapshot unavailable" }
+        Set-Content -LiteralPath $reportFile -Value $json -Encoding UTF8
+        $env:BRANCHLINE_CENTER_ENABLE = "OWNER_APPROVED_CENTER_REPORTING"
+        $ErrorActionPreference = "Continue"
+        & $Node (Join-Path $Paths.Scripts "backup-vault-center.mjs") egress-status $reportFile 2>&1 | Out-Null
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        if ($code -ne 0) { throw "Egress status report failed" }
+    }
+    catch { Write-RunnerEvent 1102 Warning "Backup egress status reporting unavailable; backup safeguards are unchanged." $log }
+    finally {
+        $ErrorActionPreference = $previous
+        Remove-Item -LiteralPath $reportFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Invoke-Retention($Paths, [string] $Node) {
     $planFile = Join-Path (Split-Path -Parent $Paths.Config) "schedule-plan.json"
     if (-not (Test-Path -LiteralPath $planFile -PathType Leaf)) { return }
@@ -710,6 +738,7 @@ function Invoke-Unattended($Paths, [string] $RequestedMode, [string] $RequestedS
         }
         $env:BRANCHLINE_BACKUP_PROTECT_DAYS = $null
         $planApproved = Update-SchedulePlan $Paths $node
+        if ($config.centerReporting) { Publish-EgressStatus $Paths $node }
         $allowRetention = $exitCode -eq 0 -and $planApproved
         # Drive (primary) first, so Vault retention sees which sets have a verified Drive copy.
         Complete-BackupRun $Paths $node ([bool]$config.centerReporting) $allowRetention
