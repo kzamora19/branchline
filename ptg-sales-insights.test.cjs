@@ -9,7 +9,7 @@ test("PTG sales insights require verified PTG session and use mapped authorized 
   assert.match(edge, /ptg-auth/);
   assert.match(edge, /action: "session"/);
   assert.match(edge, /account\.mustChangePassword/);
-  assert.match(edge, /const isStockLookup = mode === "stock";/);
+  assert.match(edge, /const isStockLookup = mode === "stock" \|\| mode === "codes";/);
   assert.match(edge, /\(isStockLookup \|\| account\.role === "SYSTEM_ADMIN"\) \? linkedBranches/);
   assert.match(edge, /code === account\.branchCode/);
   assert.match(edge, /\.in\("branch_id", ids\)/);
@@ -59,4 +59,21 @@ test("serial drill-down checks requested branch against the authorized scope", (
   assert.match(edge, /row\.branch_id === selectedBranch\.id/);
   assert.match(edge, /\.in\("branch_id", serializedIds\)/);
   assert.match(edge, /\.order\("received_on", \{ ascending: true, nullsFirst: false \}\)/);
+});
+
+test("PTG stock filter uses dealer-wide positive MACSBE quantities, with linked-branch fallback", () => {
+  const start = edge.indexOf('if (mode === "codes")');
+  const end = edge.indexOf('const barcode = String(input', start);
+  assert.ok(start >= 0 && end > start);
+  const body = edge.slice(start, end);
+  assert.match(body, /dealerIds\.size !== 1/);
+  assert.match(body, /sales\.from\("ptg_location_quantity_reports"\)/);
+  assert.match(body, /if \(reports\?\.length\)/);
+  assert.match(body, /sales\.from\("ptg_location_quantities"\)\.select\("barcode"\)/);
+  assert.match(body, /\.eq\("dealer_id", dealerId\)\.gt\("quantity", 0\)/);
+  assert.match(body, /\.order\("barcode"\)\.order\("location_name"\)\.range\(first, first \+ 999\)/);
+  assert.match(body, /new Set<string>\(\)/);
+  assert.match(body, /scope: "MACSBE quantity snapshots"/);
+  assert.ok(body.indexOf('scope: "MACSBE quantity snapshots"') < body.indexOf('sales.from("inventory_stock")'));
+  assert.match(body, /\.in\("branch_id", ids\)\.gt\("quantity", 0\)/);
 });
