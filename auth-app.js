@@ -5481,7 +5481,7 @@
       title: "Import branch inventory", wide: true, submitLabel: "Replace confirmed stock",
       intro: "Choose both original reports—single or multiple locations. Preview confirms which locations will be replaced. Existing sales are preserved; resolve in-transit transfers first.",
       body: `${inventoryBranchField("branch", "Branch (single-location scope)")}
-        ${role === "admin" ? '<label class="check-row"><input name="all_locations" type="checkbox"> Import all mapped locations in the quantity report</label>' : ""}
+        ${role === "admin" ? '<label class="check-row"><input name="all_locations" type="checkbox"> Import all registered branches found in the quantity report</label>' : ""}
         ${fieldHTML("Stock quantities report (single or multiple locations)", "stock", '<input name="stock" type="file" accept=".xlsx,.xls" required>')}
         ${fieldHTML("Serialized items report (matching locations)", "serials", '<input name="serials" type="file" accept=".xlsx,.xls" required>')}
         ${fieldHTML("Report date/time (Philippine time)", "reported", `<input name="reported" type="datetime-local" required value="${new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date()).replace(" ", "T")}">`)}
@@ -5549,7 +5549,8 @@
               review.replacements.map(entry => '<li><strong>' + escapeHTML(entry.name) + '</strong> — ' + entry.items.length + ' products, ' + entry.quantity + ' units, ' + entry.serialQuantity + ' serialized.</li>').join("") + '</ul>' +
               (review.confirmedContinuations ? '<p>Confirmed blank barcode continuation rows: '+review.confirmedContinuations+'.</p>' : '') +
               (review.mergedBarcodes?.length ? '<p>Merged barcode groups combined: ' + review.mergedBarcodes.length + ' (' + escapeHTML(review.mergedBarcodes.join(", ")) + '). Each row quantity is counted once per location.</p>' : '') +
-              (review.excluded.length ? '<p>Excluded from stock replacement: ' + escapeHTML(review.excluded.join(", ")) + '.</p>' : '') +
+              (review.excluded.length || review.excludedSerials?.length ? '<details><summary>Excluded locations — ' + review.excluded.length + ' stock locations, ' + (review.excludedSerials?.length || 0) + ' serial locations (not replaced)</summary>' +
+                '<p>Stock: ' + escapeHTML(review.excluded.join(", ") || "None") + '</p><p>Serials: ' + escapeHTML((review.excludedSerials || []).join(", ") || "None") + '</p></details>' : '') +
               '<p>Existing stock replacement and catalog/SRP rules apply separately to each confirmed branch. Each branch saves independently; a later failure does not undo an earlier confirmed snapshot.</p>';
           } catch (error) {
             if (attempt === generation && form.isConnected) { preview = null; result.innerHTML = '<p class="connected-error">' + escapeHTML(error.message) + '</p>'; }
