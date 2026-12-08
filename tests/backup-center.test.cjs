@@ -69,3 +69,28 @@ test("Google Drive capacity, latest sets, restore dates and sanitized failure st
   assert.doesNotMatch(JSON.stringify(summary.drive),/secret|token=/);
   assert.equal(summarizeBackupCenter({},format).drive.capacity,"Not reported");
 });
+
+test("incomplete or duplicate source groups cannot produce an all-project verified signal", () => {
+  assert.equal(summarizeBackupCenter({ sources: [verified("sales")] }, format).healthSignal, "partial");
+  assert.equal(summarizeBackupCenter({ sources: ["sales", "sales", "ptg", "flyer"].map(verified) }, format).healthSignal, "partial");
+  assert.equal(summarizeBackupCenter({ sources: ["sales", "ptg", "megaframe", "flyer"].map(verified) }, format).healthSignal, "verified");
+});
+
+test("missing measurements are not displayed as zero and expired schedules are not upcoming", () => {
+  const source = { ...verified("sales"), last_ciphertext_bytes: null, last_duration_seconds: null };
+  const payload = { generated_at: iso("2026-12-08T10:00:00Z"), sources: [source],
+    capacity: { used_bytes: null, limit_bytes: 1024 },
+    drive: { used_bytes: null, budget_bytes: 1024 },
+    schedule: [
+      { kind: "daily_database", next_run_at: iso("2026-12-07T17:00:00Z") },
+      { kind: "weekly_full", next_run_at: "invalid" },
+      { kind: "weekly_full", next_run_at: iso("2026-12-12T17:00:00Z") }
+    ] };
+  const result = summarizeBackupCenter(payload, format);
+  assert.equal(result.sources[0].size, "Not measured");
+  assert.equal(result.sources[0].duration, "Not measured");
+  assert.equal(result.capacity, "Not measured");
+  assert.equal(result.drive.capacity, "Not reported");
+  assert.equal(result.nextRun, "Weekly complete set · 2026-12-12T17:00:00.000Z");
+  assert.equal(summarizeBackupCenter({ ...payload, schedule: payload.schedule.slice(0, 1) }, format).nextRun, "Schedule report is outdated");
+});

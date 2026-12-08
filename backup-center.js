@@ -18,7 +18,7 @@ const DRIVE_KIND_LABELS = Object.freeze({ full: "Complete set", database: "Datab
 const DRIVE_FAILURE_STEPS = new Set(["sync", "retention", "status"]);
 
 function bytes(value) {
-  const n = Number(value);
+  const n = value == null || value === "" ? NaN : Number(value);
   if (!Number.isFinite(n) || n < 0) return "Not measured";
   if (n < 1024) return n + " B";
   const units = ["KiB", "MiB", "GiB", "TiB"];
@@ -32,7 +32,7 @@ function when(value, format) {
   return Number.isNaN(date.getTime()) ? "Unknown" : format(date);
 }
 function duration(seconds) {
-  const n = Number(seconds);
+  const n = seconds == null || seconds === "" ? NaN : Number(seconds);
   if (!Number.isFinite(n) || n < 0) return "Not measured";
   return n < 90 ? Math.round(n) + " s" : Math.round(n / 60) + " min";
 }
@@ -57,7 +57,7 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
     failure: run.outcome === "failed" && /^[A-Z][A-Z0-9_]{2,63}$/.test(run.failure_code || "") ? run.failure_code : "",
   }));
   const capacity = payload?.capacity || {};
-  const used = Number(capacity.used_bytes), limit = Number(capacity.limit_bytes);
+  const used = capacity.used_bytes == null ? NaN : Number(capacity.used_bytes), limit = capacity.limit_bytes == null ? NaN : Number(capacity.limit_bytes);
   const retention = payload?.retention || {};
   const retentionParts = [
     Number.isFinite(retention.daily_days) && retention.daily_days + " daily",
@@ -65,14 +65,17 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
     Number.isFinite(retention.monthly_months) && retention.monthly_months + " monthly",
     Number.isFinite(retention.protected_latest) && "latest " + retention.protected_latest + " verified sets protected",
   ].filter(Boolean);
+  const generatedAt = new Date(payload?.generated_at || 0).getTime();
   const schedule = (Array.isArray(payload?.schedule) ? payload.schedule : [])
     .filter(item => KIND_LABELS[item.kind] && item.next_run_at)
     .map(item => ({ kind: KIND_LABELS[item.kind], next: when(item.next_run_at, format), at: new Date(item.next_run_at).getTime() }))
+    .filter(item => Number.isFinite(item.at))
     .sort((a, b) => a.at - b.at);
+  const nextSchedule = schedule.find(item => !Number.isFinite(generatedAt) || item.at >= generatedAt);
   const failures = runs.filter(run => run.outcome === OUTCOME_LABELS.failed);
   const request = payload?.request && ["pending", "claimed"].includes(payload.request.state) ? payload.request : null;
   const drivePayload = payload?.drive || {};
-  const driveUsed = Number(drivePayload.used_bytes), driveLimit = Number(drivePayload.budget_bytes);
+  const driveUsed = drivePayload.used_bytes == null ? NaN : Number(drivePayload.used_bytes), driveLimit = drivePayload.budget_bytes == null ? NaN : Number(drivePayload.budget_bytes);
   const driveSources = Object.entries(drivePayload.latest || {}).filter(([group, row]) =>
     SOURCE_LABELS[group] && row && DRIVE_KIND_LABELS[row.capture_kind]).map(([group, row]) => ({
     source: SOURCE_LABELS[group],
@@ -85,7 +88,10 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
   const driveFailure = drivePayload.failure && DRIVE_FAILURE_STEPS.has(drivePayload.failure.step)
     && /^[A-Z][A-Z0-9_]{2,63}$/.test(drivePayload.failure.code || "")
     ? { step: drivePayload.failure.step, code: drivePayload.failure.code, at: when(drivePayload.failure.at, format) } : null;
-  const allHealthy = sources.length > 0 && sources.every(row => row.healthy);
+  const rawSources = Array.isArray(payload?.sources) ? payload.sources : [];
+  const reportedGroups = new Set(rawSources.map(row => row.source_group));
+  const allHealthy = rawSources.length === Object.keys(SOURCE_LABELS).length &&
+    Object.keys(SOURCE_LABELS).every(group => reportedGroups.has(group)) && sources.every(row => row.healthy);
   const anyCapture = sources.some(row => row.lastCapture !== "Never");
   return {
     sources, runs, schedule, failures,
@@ -101,7 +107,7 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
       ? bytes(used) + " of " + bytes(limit) + " (" + Math.round(used / limit * 100) + "%)" : "Not measured",
     capacityWarning: Number.isFinite(used) && Number.isFinite(limit) && limit > 0 && used / limit >= 0.8,
     retention: retentionParts.length ? retentionParts.join(", ") : "Not configured",
-    nextRun: schedule[0] ? schedule[0].kind + " · " + schedule[0].next : "Not scheduled",
+    nextRun: nextSchedule ? nextSchedule.kind + " · " + nextSchedule.next : schedule.length ? "Schedule report is outdated" : "Not scheduled",
     activeRequest: request ? (request.state === "claimed" ? "Backup Now is running" : "Backup Now is queued for the private runner") : "",
     healthSignal: allHealthy && runs[0]?.outcome !== OUTCOME_LABELS.failed ? "verified" : anyCapture ? "partial" : "unavailable",
   };

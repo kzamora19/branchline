@@ -106,5 +106,28 @@ do $qa$declare v jsonb; blocked boolean := false;begin
  if not blocked then raise exception 'Rapid repeated Backup Now accepted';end if;
 end $qa$;
 reset role;
+-- Completed run replays must not overwrite source, capacity, or Drive metadata.
+do $qa$declare old_capture timestamptz; old_drive jsonb; old_capacity bigint;begin
+ select last_verified_capture_at into old_capture from branchline_private.backup_center_sources where source_group='sales';
+ select drive,used_bytes into old_drive,old_capacity from branchline_private.backup_center_state where id=true;
+ perform branchline_private.backup_runner_report(jsonb_build_object(
+  'run',jsonb_build_object('id','00000000-0000-0000-0000-0000000000b1','kind','manual','trigger','backup_now','started_at',now(),
+    'outcome','failed','sources',jsonb_build_array('sales'),'failure_code','LATE_REPLAY'),
+  'sources',jsonb_build_array(jsonb_build_object('source_group','sales','last_verified_capture_at',now()-interval '10 days')),
+  'capacity',jsonb_build_object('used_bytes',1,'limit_bytes',2)));
+ if (select last_verified_capture_at from branchline_private.backup_center_sources where source_group='sales') is distinct from old_capture
+  or (select used_bytes from branchline_private.backup_center_state where id=true) is distinct from old_capacity then
+  raise exception 'Completed run replay altered metadata';end if;
+ perform branchline_private.backup_runner_report(jsonb_build_object(
+  'run',jsonb_build_object('id',gen_random_uuid(),'kind','manual','trigger','operator','started_at',now()-interval '10 days',
+    'outcome','succeeded','sources',jsonb_build_array('sales')),
+  'sources',jsonb_build_array(jsonb_build_object('source_group','sales','last_verified_capture_at',now()-interval '10 days','last_full_capture_at',now()-interval '10 days','last_ciphertext_bytes',1))));
+ if (select last_verified_capture_at from branchline_private.backup_center_sources where source_group='sales') is distinct from old_capture
+  or (select last_ciphertext_bytes from branchline_private.backup_center_sources where source_group='sales') <> 1000 then
+  raise exception 'Older report regressed verified capture';end if;
+ perform branchline_private.backup_runner_drive_status(jsonb_build_object('updated_at',now()-interval '10 days','used_bytes',1,'budget_bytes',1000,'sets',1,'restore_verified',0,'latest','{}'::jsonb));
+ if (select drive from branchline_private.backup_center_state where id=true) is distinct from old_drive then
+  raise exception 'Older Drive status replaced newer status';end if;
+end $qa$;
 rollback;
 select 'PASS: backup center admin-operator authorization, metadata-only reporting, overlap and replay protection' as evidence;
