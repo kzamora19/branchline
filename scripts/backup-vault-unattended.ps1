@@ -299,7 +299,10 @@ function Invoke-CaptureRun($Paths, [string] $RunKind, [string] $Trigger, [string
     $logFile = Join-Path $Paths.Logs ("run-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
     $base = @{ runId = $runId; kind = $RunKind; trigger = $Trigger; startedAt = $started.ToString("o"); groups = $Groups }
     if ($RequestId) { $base.requestId = $RequestId }
-    if ($Config.centerReporting) { & $Report ($base + @{ outcome = "running" }) }
+    if ($Config.centerReporting) {
+        try { & $Report ($base + @{ outcome = "running" }) }
+        catch { Write-RunnerEvent 1102 Warning "Backup Management Center start report failed; the backup will continue." $logFile }
+    }
     Write-RunnerEvent 1000 Information "Backup $RunKind started for $($Groups -join ', ') ($CaptureKind sets)." $logFile
     Write-Host "Backup $RunKind started for $($Groups -join ', ') ($CaptureKind sets)."
 
@@ -786,6 +789,13 @@ function Invoke-SelfTest {
         $ok = { param([string] $g, [string] $k) $script:calls[$g] = 1; [pscustomobject]@{ group = $g; captureKind = $k; verification = "checksum_verified"; finished = (Get-Date).ToUniversalTime().ToString("o"); durationMs = 1000; vaultBytes = 10 } }
         $exit = Invoke-CaptureRun $paths "weekly_full" "scheduled" "full" @("sales", "ptg", "megaframe", "flyer") $null $ok ([pscustomobject]@{ centerReporting = $false }) $reporter $sleep
         Check ($exit -eq 0 -and $script:calls.Count -eq 4 -and $script:reports.Count -eq 0) "Successful run reports nothing when center reporting is off"
+
+        $script:calls = @{}
+        $brokenReporter = { param([hashtable] $r) throw "Synthetic Center reporting failure" }
+        $exit = Invoke-CaptureRun $paths "weekly_full" "scheduled" "full" @("sales", "ptg", "megaframe", "flyer") $null $ok $config $brokenReporter $sleep
+        Check ($exit -eq 0 -and $script:calls.Count -eq 4) "Center reporting failure does not prevent successful backup capture"
+        $last = Get-Content -LiteralPath (Join-Path $paths.Logs "last-run.json") -Raw | ConvertFrom-Json
+        Check ($last.outcome -eq "succeeded" -and @($last.results).Count -eq 4) "Successful capture remains recorded locally during reporting failure"
 
         $planDir = Split-Path -Parent $paths.Config
         New-Item -ItemType Directory -Path $planDir -Force | Out-Null
