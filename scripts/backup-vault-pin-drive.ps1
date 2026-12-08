@@ -45,7 +45,7 @@ foreach ($name in @("RCLONE_CONFIG","RCLONE_CONFIG_PASS","RCLONE_ASK_PASSWORD"))
 function Read-Remote([string[]] $Arguments) {
     $out = & $rclone @Arguments 2>$null
     if ($LASTEXITCODE -ne 0) { throw "Read-only Drive identity check failed; nothing should be moved." }
-    return ($out -join "\n")
+    return ($out -join [Environment]::NewLine)
 }
 try {
     try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
