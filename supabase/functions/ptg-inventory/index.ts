@@ -102,7 +102,7 @@ Deno.serve(async request => {
       return reply(403, { message: "This PTG account cannot view stock." });
     }
     const { mode, barcode: input, branch_code: branchCode } = await request.json();
-    const isStockLookup = mode === "stock";
+    const isStockLookup = mode === "stock" || mode === "codes";
     const codes = (isStockLookup || account.role === "SYSTEM_ADMIN") ? linkedBranches
       : linkedBranches.filter(code => code === account.branchCode);
     if (!codes.length) return reply(404, { message: "Sales Tracker inventory is unavailable for this branch." });
@@ -114,7 +114,30 @@ Deno.serve(async request => {
     const ids = branches.map(branch => branch.id);
     const scope = branches.length === 1 ? branches[0].name : "All linked branches";
     if (mode === "codes") {
+      // Match the product details lookup: use all locations in the verified
+      // dealer's MACSBE reference report when present, not branch-only stock.
+      const dealerIds = new Set(branches.map(branch => branch.dealer_id));
+      if (dealerIds.size !== 1 || !branches[0].dealer_id) {
+        return reply(502, { message: "Could not verify the dealer inventory scope." });
+      }
+      const dealerId = branches[0].dealer_id;
+      const { data: reports, error: reportError } = await sales.from("ptg_location_quantity_reports")
+        .select("location_name").eq("dealer_id", dealerId).limit(1);
+      if (reportError && reportError.code !== "42P01" && reportError.code !== "PGRST205") throw reportError;
       const barcodes = new Set<string>();
+      if (reports?.length) {
+        for (let first = 0; ; first += 1000) {
+          const { data, error } = await sales.from("ptg_location_quantities").select("barcode")
+            .eq("dealer_id", dealerId).gt("quantity", 0)
+            .order("barcode").order("location_name").range(first, first + 999);
+          if (error) throw error;
+          for (const row of data) barcodes.add(row.barcode);
+          if (data.length < 1000) break;
+        }
+        return reply(200, { ok: true, barcodes: [...barcodes], scope: "MACSBE quantity snapshots" });
+      }
+      // Preserve the existing stock-details fallback when no reference report
+      // has been imported. This fallback is also across all linked branches.
       for (let first = 0; ; first += 1000) {
         const { data, error } = await sales.from("inventory_stock").select("barcode,branch_id")
           .in("branch_id", ids).gt("quantity", 0).order("branch_id").order("barcode").range(first, first + 999);
