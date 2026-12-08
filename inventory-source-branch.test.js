@@ -196,3 +196,33 @@ test("visually grouped stock rows without Excel merge metadata require explicit 
  assert.throws(()=>prepareBranchInventoryReports(wrongTotal,serials,{...opts,confirmedContinuations:stockBarcodeContinuations(wrongTotal)},inventory),/total/i);
  assert.throws(()=>prepareBranchInventoryReports(stock,read(units.slice(0,-1),"serials.xlsx"),{...opts,confirmedContinuations:proposed},inventory),/serials/i);
 });
+
+
+test("company-wide stock and serial reports exclude external locations and recognize Ilagan D.Alpha", async () => {
+ const {inspectWorkbook}=await import("./unified-import.mjs");
+ const {prepareBranchInventoryReports}=await import("./branch-inventory-import.mjs");
+ const four=[...branches,{id:"three",name:"Ilagan",code:"ILA"},{id:"four",name:"Cauayan",code:"CAU"}];
+ const read=(rows,file)=>inspectWorkbook({SheetNames:["Data"],Sheets:{Data:{rows}}},file,file,{utils:{sheet_to_json:s=>s.rows}})[0];
+ const stockRows=[["Item Code","Item Name","MEGASAVER SANTIAGO","MEGASAVER TUGUEGARAO","MEGASAVER ILAGAN (D.ALPHA)","MEGASAVER CAUAYAN","AGUSO WAREHOUSE","CAUAYAN WAREHOUSE","CENTRAL WAREHOUSE","Total"],
+  ["101","TV",1,2,3,4,5,6,7,28],["102","Kettle",1,2,3,4,5,6,7,28]];
+ const serialRows=[["Item Code","Item Name","Loc Code","serial No","tran Date"]];
+ for(const [loc,n] of [["STG - Santiago",1],["TUG - Tuguegarao",2],["ILA - MEGASAVER ILAGAN (D.ALPHA)",3],["CAU - Cauayan",4],["AGUSO WAREHOUSE",5],["CAUAYAN WAREHOUSE",6],["CENTRAL WAREHOUSE",7]])
+  for(let j=0;j<n;j++)serialRows.push(["101","TV",loc,loc+"-"+j,"2026-01-01"]);
+ const opts={branches:four,selectedBranch:"one",allLocations:true,reportedAt:"2026-11-02T08:00:00+08:00",today:"2026-11-02"};
+ const stock=read(stockRows,"stock.xlsx"),serials=read(serialRows,"serials.xlsx");
+ const plan=prepareBranchInventoryReports(stock,serials,opts,inventory);
+ assert.deepEqual(plan.replacements.map(p=>[p.branch,p.quantity,p.serialQuantity]),[["one",2,1],["two",4,2],["three",6,3],["four",8,4]]);
+ assert.deepEqual(plan.excluded,["AGUSO WAREHOUSE","CAUAYAN WAREHOUSE","CENTRAL WAREHOUSE"]);
+ assert.deepEqual(plan.excludedSerials,plan.excluded);
+ const single=prepareBranchInventoryReports(stock,serials,{...opts,allLocations:false},inventory);
+ assert.deepEqual(single.replacements.map(p=>p.branch),["one"]);
+ const scoped=prepareBranchInventoryReports(stock,serials,{...opts,branches:[four[0]],allLocations:false},inventory);
+ assert.equal(scoped.replacements.length,1);
+ const incomplete=read(serialRows.filter(r=>!String(r[2]).startsWith("ILA -")),"serials.xlsx");
+ assert.throws(()=>prepareBranchInventoryReports(stock,incomplete,opts,inventory),/coverage|serials/i);
+ const contradictory=stockRows.map(r=>[...r]);contradictory[0][4]="STG - MEGASAVER ILAGAN (D.ALPHA)";
+ assert.throws(()=>prepareBranchInventoryReports(read(contradictory,"stock.xlsx"),serials,opts,inventory),/Conflicting report location identity/);
+ assert.throws(()=>inventory.assertReportBranch("MEGASAVER ILAGAN WAREHOUSE",four[2]),/does not match/);
+ assert.throws(()=>inventory.assertReportBranch("STG - MEGASAVER ILAGAN (D.ALPHA)",four[2]),/does not match/);
+ inventory.assertReportBranch("MEGASAVER ILAGAN (D.ALPHA)",four[2]);
+});
