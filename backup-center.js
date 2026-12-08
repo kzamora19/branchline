@@ -95,6 +95,8 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
   const anyCapture = sources.some(row => row.lastCapture !== "Never");
   return {
     sources, runs, schedule, failures,
+    requestReady: payload?.request_ready === true,
+    lastRunnerPoll: when(payload?.last_runner_poll_at, format),
     drive: {
       capacity: Number.isFinite(driveUsed) && Number.isFinite(driveLimit) && driveLimit > 0
         ? bytes(driveUsed) + " of " + bytes(driveLimit) + " (" + Math.round(driveUsed / driveLimit * 100) + "%)" : "Not reported",

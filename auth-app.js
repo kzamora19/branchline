@@ -2784,6 +2784,7 @@
       <h3>Recent runs</h3>
       <div class="table-wrap"><table><thead><tr><th>Type</th><th>Started</th><th>Result</th><th>Size</th><th>Duration</th><th>Failure code</th></tr></thead><tbody>${runs}</tbody></table></div>
       <h3>Back Up Now</h3>
+      <p role="status">${summary.requestReady ? "Private runner connected." : "Back Up Now unavailable until the private runner checks in."} Last check-in: ${escapeHTML(summary.lastRunnerPoll)}.</p>
       ${summary.activeRequest ? `<p role="status">${escapeHTML(summary.activeRequest)}.</p>` : ""}
       <p>Queues one encrypted backup of all four projects for the private runner. It runs when the backup computer next checks in, never in this browser.</p>
       <label class="field"><span>Type</span>${selectHTML("kind", [["manual", "Backup Now"], ["pre_release", "Pre-release backup"]], "manual", "required")}</label>

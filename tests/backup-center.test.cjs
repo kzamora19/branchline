@@ -94,3 +94,9 @@ test("missing measurements are not displayed as zero and expired schedules are n
   assert.equal(result.nextRun, "Weekly complete set · 2026-12-12T17:00:00.000Z");
   assert.equal(summarizeBackupCenter({ ...payload, schedule: payload.schedule.slice(0, 1) }, format).nextRun, "Schedule report is outdated");
 });
+
+test("Backup Now readiness is explicit and unavailable by default", () => {
+  assert.equal(summarizeBackupCenter({}, format).requestReady, false);
+  assert.equal(summarizeBackupCenter({request_ready: true, last_runner_poll_at: "2026-12-08T09:00:00Z"}, format).requestReady, true);
+  assert.equal(summarizeBackupCenter({request_ready: "true"}, format).requestReady, false);
+});

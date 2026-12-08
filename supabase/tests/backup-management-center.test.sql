@@ -33,8 +33,17 @@ reset role;
 insert into branchline_private.backup_center_operators(user_id) values ('00000000-0000-0000-0000-000000000024');
 
 set local role authenticated;
+do $qa$declare denied boolean := false;begin
+ if (public.branchline_backup_center()->>'request_ready')::boolean then raise exception 'Unconnected runner marked ready';end if;
+ begin perform public.branchline_request_backup_now('manual','Synthetic disconnected runner'); exception when sqlstate '55P03' then denied := true;end;
+ if not denied then raise exception 'Request queued without runner check-in';end if;
+end $qa$;
+reset role;
+select branchline_private.backup_runner_claim();
+set local role authenticated;
 do $qa$declare v jsonb; r jsonb; bad boolean := false;begin
  v := public.branchline_backup_center();
+ if not (v->>'request_ready')::boolean then raise exception 'Recent runner poll not reported';end if;
  if jsonb_array_length(v->'sources') <> 4 or exists(select 1 from jsonb_array_elements(v->'sources') s where s->>'status' <> 'NO_BACKUP')
   or jsonb_array_length(v->'runs') <> 0 or v->'drive' <> '{}'::jsonb then raise exception 'Unexpected empty center: %', v;end if;
  r := public.branchline_request_backup_now('manual','Synthetic Backup Now check');
