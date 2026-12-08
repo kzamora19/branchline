@@ -5547,6 +5547,8 @@
             preview = { ...review, files: stockFile.name + " + " + serialFile.name, completed: new Set() };
             result.innerHTML = '<p><strong>' + review.replacements.length + ' location(s) validated.</strong> Serial counts are included in stock, not added.</p><ul>' +
               review.replacements.map(entry => '<li><strong>' + escapeHTML(entry.name) + '</strong> — ' + entry.items.length + ' products, ' + entry.quantity + ' units, ' + entry.serialQuantity + ' serialized.</li>').join("") + '</ul>' +
+              (review.skippedBranches?.length ? '<p><strong>Branches not replaced — missing paired serialized report:</strong></p><ul>' +
+                review.skippedBranches.map(entry=>'<li>'+escapeHTML(entry.name)+' — existing stock and serials will remain unchanged.</li>').join("")+'</ul>' : '') +
               (review.confirmedContinuations ? '<p>Confirmed blank barcode continuation rows: '+review.confirmedContinuations+'.</p>' : '') +
               (review.mergedBarcodes?.length ? '<p>Merged barcode groups combined: ' + review.mergedBarcodes.length + ' (' + escapeHTML(review.mergedBarcodes.join(", ")) + '). Each row quantity is counted once per location.</p>' : '') +
               (review.excluded.length || review.excludedSerials?.length ? '<details><summary>Excluded locations — ' + review.excluded.length + ' stock locations, ' + (review.excludedSerials?.length || 0) + ' serial locations (not replaced)</summary>' +
