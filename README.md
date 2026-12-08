@@ -810,6 +810,19 @@ superseded; future/invalid periods are excluded. Equal-ranked conflicting prices
 including disagreeing historical fallback SRPs, block saving instead of selecting
 an arbitrary value. Historical quantities and sold serials never become stock.
 
+Under **Settings > Import Center > Existing import tools > Branch inventory**,
+select a branch and preview its paired quantity and serial reports to replace
+live stock there. Administrators can also select
+**Also update PTG reference quantities** when the quantity workbook is complete
+for every location it lists. This saves quantity-only snapshots for all those
+locations in PTG, including locations not registered in Sales Tracker. Missing
+items count as zero in those reference snapshots. Live stock and serials at
+other locations are not changed without their own paired reports. PTG rejects
+the reference save if any included location already has a report at the same
+time or later. Live stock and reference saves have separate confirmation; check
+the result before retrying. Use the time printed on the quantity report, not
+the upload time.
+
 ### SRP preservation and source reconciliation
 
 After migrations through `20261120000000_sales_address_retained_serials.sql`,

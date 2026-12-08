@@ -51,9 +51,31 @@ export function confirmStockBarcodeContinuations(sheet, approved = []) {
   return {...sheet,merges};
 }
 
+function buildReferenceLocations(rows, sources) {
+  if (sources.length > 150) throw Error("PTG reference quantities support at most 150 locations per report.");
+  const locations = new Map(), names = new Set();
+  for (const source of sources) {
+    const name = text(source).toUpperCase();
+    if (!name || name.length > 150 || names.has(name)) throw Error("Invalid or duplicate PTG reference location: " + source);
+    names.add(name);
+    locations.set(source, { name, seen: new Set(), items: [] });
+  }
+  for (const {location, barcode: sourceBarcode, quantity} of rows) {
+    const entry = locations.get(location), code = sourceBarcode.toUpperCase();
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > 2147483647)
+      throw Error("Invalid PTG reference quantity in " + entry.name + ": " + code);
+    if (!/^[A-Z0-9-]{1,64}$/.test(code) || entry.seen.has(code))
+      throw Error("Invalid or duplicate PTG reference barcode in " + entry.name + ": " + code);
+    entry.seen.add(code);
+    // PTG displays omitted items as zero in a complete snapshot.
+    if (quantity > 0) entry.items.push({barcode:code, quantity});
+  }
+  return [...locations.values()].map(({name, items}) => ({name, complete:true, items}));
+}
+
 export function prepareBranchInventoryReports(stockSheet, serialSheet, options, inventoryApi) {
   const { branches, selectedBranch, allLocations = false, blankZero = false,
-    reportedAt, today, knownStock = [], knownCatalog = [], confirmedContinuations = [] } = options;
+    saveReferenceQuantities = false, reportedAt, today, knownStock = [], knownCatalog = [], confirmedContinuations = [] } = options;
   if (!Number.isFinite(Date.parse(reportedAt)) || reportedAt.slice(0, 10) > today ||
       Date.parse(reportedAt) > Date.now()) throw Error("Choose a nonfuture report date/time.");
   if (stockSheet.config.role !== "inventory" || serialSheet.config.role !== "serials")
@@ -158,5 +180,9 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
   }
   if (!replacements.length) throw Error("No registered branch has matching quantity and serialized report coverage. No stock can be replaced.");
   const mergedBarcodes = [...new Set(stock.inventory.filter(row => row.merged_source_rows?.length > 1).map(row => row.barcode))];
-  return { replacements, skippedBranches, excluded, excludedSerials: [...excludedSerials], reportedAt, mergedBarcodes, confirmedContinuations: confirmedContinuations.length };
+  const locationColumns = stockSheet.config.locationCols;
+  const referenceLocations = saveReferenceQuantities
+    ? buildReferenceLocations(stock.inventory, locationColumns?.length ? locationColumns.map(column => column.name) : sourceNames) : [];
+  return { replacements, skippedBranches, excluded, excludedSerials: [...excludedSerials], referenceLocations,
+    reportedAt, mergedBarcodes, confirmedContinuations: confirmedContinuations.length };
 }

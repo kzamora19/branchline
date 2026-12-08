@@ -5266,7 +5266,7 @@
       ["products", "Product catalog", "Excel / CSV catalog details and SRP.", openImportModal],
       ["sales-history", "Sales History", "Historical invoices and item-level sales.", openSalesHistoryModal],
       ["daily-history", "Daily Monitoring", "Monthly workbooks with branch daily totals and walk-ins.", openDailyHistoryModal],
-      ["inventory", "Branch inventory", "Paired quantity and serialized reports. Replaces the selected branch's stock snapshot.", () => openInventoryImport()],
+      ["inventory", "Branch inventory", "Replace live stock from paired reports. Administrators can also update PTG reference quantities.", () => openInventoryImport()],
     ];
     openModal({
       title: "Existing import tools",
@@ -5473,26 +5473,30 @@
 
   function openInventoryImport(inline = false) {
     let preview = null, generation = 0, saving = false, approvedContinuations = [];
-    const importClient = client, actor = currentProfile?.id, role = currentProfile?.role;
+    const importClient = client, actor = currentProfile?.id, role = currentProfile?.role, dealer = currentProfile?.dealer_id;
+    const canSaveReferences = role === "admin" && !demoStore;
     const isCurrent = () => client === importClient && currentProfile?.id === actor &&
-      currentProfile?.role === role && managesInventory();
+      currentProfile?.role === role && currentProfile?.dealer_id === dealer && managesInventory();
     openModal({
       inline,
-      title: "Import branch inventory", wide: true, submitLabel: "Replace confirmed stock",
+      title: "Import branch inventory", wide: true, submitLabel: "Save confirmed import",
       intro: "Choose both original reports—single or multiple locations. Preview confirms which locations will be replaced. Existing sales are preserved; resolve in-transit transfers first.",
       body: `${inventoryBranchField("branch", "Branch (single-location scope)")}
-        ${role === "admin" ? '<label class="check-row"><input name="all_locations" type="checkbox"> Import all registered branches found in the quantity report</label>' : ""}
+        ${role === "admin" ? '<label class="check-row"><input name="all_locations" type="checkbox"> Replace live stock for all registered branches with matching paired reports</label>' : ""}
         ${fieldHTML("Stock quantities report (single or multiple locations)", "stock", '<input name="stock" type="file" accept=".xlsx,.xls" required>')}
         ${fieldHTML("Serialized items report (matching locations)", "serials", '<input name="serials" type="file" accept=".xlsx,.xls" required>')}
-        ${fieldHTML("Report date/time (Philippine time)", "reported", `<input name="reported" type="datetime-local" required value="${new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date()).replace(" ", "T")}">`)}
+        ${fieldHTML("Report date/time (Philippine time)", "reported", '<input name="reported" type="datetime-local" step="1" required><small>Preview fills the printed time when recognized. Otherwise, enter the time on the quantity report.</small>')}
         <label class="check-row"><input name="blank_zero" type="checkbox"> The original quantity report uses blank location quantities to mean zero stock.</label>
+        ${canSaveReferences ? '<label class="check-row"><input name="ptg_reference" type="checkbox"> Also update PTG reference quantities for every location in this complete quantity report. Missing items will count as zero in PTG; this does not change live stock or serials at those locations.</label>' : ""}
         <button class="button button-outline" type="button" data-inventory-preview>Preview and validate</button><div data-inventory-preview-result role="status"></div>
-        <label class="check-row"><input name="complete" type="checkbox" required> I confirm complete quantity and serialized reports for every location listed in the preview; absent catalog items should have zero stock. Locations outside the preview will not have their stock replaced.</label>`,
+        <label class="check-row"><input name="complete" type="checkbox" required> I confirm complete quantity and serialized reports for every branch listed for live stock replacement. Absent catalog items at these branches should have zero stock. Reference-only locations will not have their live stock replaced.</label>`,
       onReady: form => {
         const result = form.querySelector("[data-inventory-preview-result]");
         const button = form.querySelector("[data-inventory-preview]");
+        const reported = form.elements.reported;
         form.addEventListener("change", event => {
-          if (!["branch", "all_locations", "blank_zero", "stock", "serials", "reported"].includes(event.target.name)) return;
+          if (!["branch", "all_locations", "blank_zero", "ptg_reference", "stock", "serials", "reported"].includes(event.target.name)) return;
+          if (event.target.name === "stock") { reported.value = ""; reported.readOnly = false; }
           generation++; preview = null; approvedContinuations = []; form.elements.complete.checked = false;
           form.elements.branch.disabled = Boolean(form.elements.all_locations?.checked);
           result.textContent = "Files or scope changed. Preview again before saving.";
@@ -5507,12 +5511,12 @@
             if (!window.XLSX) throw Error("Excel reading is unavailable. Connect and reload.");
             const stockFile = form.elements.stock.files[0], serialFile = form.elements.serials.files[0];
             if (!stockFile || !serialFile) throw Error("Select both reports.");
-            const reportedAt = `${form.elements.reported.value}:00+08:00`;
             const selectedBranch = form.elements.branch.value;
             const allLocations = role === "admin" && Boolean(form.elements.all_locations?.checked);
             const blankZero = form.elements.blank_zero.checked;
+            const saveReferenceQuantities = canSaveReferences && Boolean(form.elements.ptg_reference?.checked);
             const [{ inspectWorkbook }, { prepareBranchInventoryReports, stockBarcodeContinuations }] = await Promise.all([
-              import("./unified-import.mjs"), import("./branch-inventory-import.mjs")
+              import("./unified-import.mjs"), import("./branch-inventory-import.mjs?v=ptg-reference-1")
             ]);
             const read = async (file, expected) => {
               const book = window.XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
@@ -5522,6 +5526,12 @@
             };
             const [stock, serials] = await Promise.all([read(stockFile, "inventory"), read(serialFile, "serials")]);
             if (!isCurrent() || !form.isConnected || attempt !== generation) return;
+            if (stock.reportDate) {
+              reported.value = stock.reportDate.slice(0, 19);
+              reported.readOnly = true;
+            }
+            if (!reported.value) throw Error("Enter the date and time printed on the quantity report before validating.");
+            const reportedAt = stock.reportDate || `${reported.value}${reported.value.length === 16 ? ":00" : ""}+08:00`;
             const candidates = stockBarcodeContinuations(stock);
             if (candidates.length && JSON.stringify(candidates)!==JSON.stringify(approvedContinuations)) {
               approvedContinuations = [];
@@ -5540,19 +5550,23 @@
               return;
             }
             const review = prepareBranchInventoryReports(stock, serials, {
-              branches: liveData.branches, selectedBranch, allLocations, blankZero, reportedAt,
+              branches: liveData.branches, selectedBranch, allLocations, blankZero, saveReferenceQuantities, reportedAt,
               today: window.BranchlineDemo.philippineDate(), knownStock: liveData.inventoryStock,
               knownCatalog: liveData.inventoryCatalog, confirmedContinuations: approvedContinuations,
             }, window.BranchlineInventory);
-            preview = { ...review, files: stockFile.name + " + " + serialFile.name, completed: new Set() };
-            result.innerHTML = '<p><strong>' + review.replacements.length + ' location(s) validated.</strong> Serial counts are included in stock, not added.</p><ul>' +
+            preview = { ...review, files: stockFile.name + " + " + serialFile.name, completed: new Set(), referenceSaved: false };
+            result.innerHTML = '<p><strong>Live stock replacement: ' + review.replacements.length + ' branch(es) validated.</strong> Serial counts are included in stock, not added.</p><ul>' +
               review.replacements.map(entry => '<li><strong>' + escapeHTML(entry.name) + '</strong> — ' + entry.items.length + ' products, ' + entry.quantity + ' units, ' + entry.serialQuantity + ' serialized.</li>').join("") + '</ul>' +
               (review.skippedBranches?.length ? '<p><strong>Branches not replaced — missing paired serialized report:</strong></p><ul>' +
                 review.skippedBranches.map(entry=>'<li>'+escapeHTML(entry.name)+' — existing stock and serials will remain unchanged.</li>').join("")+'</ul>' : '') +
               (review.confirmedContinuations ? '<p>Confirmed blank barcode continuation rows: '+review.confirmedContinuations+'.</p>' : '') +
               (review.mergedBarcodes?.length ? '<p>Merged barcode groups combined: ' + review.mergedBarcodes.length + ' (' + escapeHTML(review.mergedBarcodes.join(", ")) + '). Each row quantity is counted once per location.</p>' : '') +
-              (review.excluded.length || review.excludedSerials?.length ? '<details><summary>Excluded locations — ' + review.excluded.length + ' stock locations, ' + (review.excludedSerials?.length || 0) + ' serial locations (not replaced)</summary>' +
+              (review.excluded.length || review.excludedSerials?.length ? '<details><summary>Outside live stock replacement — ' + review.excluded.length + ' quantity locations, ' + (review.excludedSerials?.length || 0) + ' serial locations</summary>' +
                 '<p>Stock: ' + escapeHTML(review.excluded.join(", ") || "None") + '</p><p>Serials: ' + escapeHTML((review.excludedSerials || []).join(", ") || "None") + '</p></details>' : '') +
+              (saveReferenceQuantities
+                ? '<details><summary>PTG reference quantities: ' + review.referenceLocations.length + ' locations (quantity only)</summary><p>' +
+                  escapeHTML(review.referenceLocations.map(entry => entry.name).join(", ")) + '</p></details><p>PTG reference quantities save separately after live stock. If any included location already has a reference report at this time or later, PTG rejects the reference save. Confirmed live stock is not undone.</p>'
+                : canSaveReferences ? '<p>PTG reference quantities will not be updated unless you select that option and preview again.</p>' : '') +
               '<p>Existing stock replacement and catalog/SRP rules apply separately to each confirmed branch. Each branch saves independently; a later failure does not undo an earlier confirmed snapshot.</p>';
           } catch (error) {
             if (attempt === generation && form.isConnected) { preview = null; result.innerHTML = '<p class="connected-error">' + escapeHTML(error.message) + '</p>'; }
@@ -5566,6 +5580,10 @@
         const review = preview;
         saving = true;
         const status = form.querySelector("[data-inventory-preview-result]");
+        const progress = () => review.completed.size + "/" + review.replacements.length + " live stock snapshots confirmed." +
+          (review.referenceLocations.length ? (review.referenceSaved
+            ? " PTG reference quantities updated for " + review.referenceLocations.length + " locations."
+            : " PTG reference quantities not yet confirmed.") : "");
         try {
           for (const entry of review.replacements) {
             if (!isCurrent() || preview !== review || !form.elements.complete.checked ||
@@ -5579,11 +5597,21 @@
                 category: uppercaseEntry(item.category), sub_category: uppercaseEntry(item.sub_category) })),
             }));
             review.completed.add(entry.branch);
-            status.textContent = review.completed.size + "/" + review.replacements.length + " location snapshots confirmed.";
+            status.textContent = progress();
+          }
+          if (review.referenceLocations.length && !review.referenceSaved) {
+            if (!canSaveReferences || !isCurrent() || preview !== review || !form.elements.complete.checked ||
+                !form.elements.ptg_reference?.checked) throw Error("Account or import scope changed. PTG reference quantities were not submitted.");
+            await guardedBusinessWrite("PTG reference quantity update", () => importClient.rpc("import_ptg_location_quantities", {
+              p_reported_at: review.reportedAt, p_locations: review.referenceLocations,
+            }), count => count === review.referenceLocations.length);
+            review.referenceSaved = true;
+            status.textContent = progress();
           }
           await refreshConfirmedWrite("Inventory replacement");
+          if (review.referenceSaved) return `<p>${escapeHTML(progress())}</p>`;
         } catch (error) {
-          status.textContent = review.completed.size + "/" + review.replacements.length + " location snapshots confirmed. " + error.message;
+          status.textContent = progress() + " " + error.message;
           throw error;
         } finally { saving = false; }
       },
@@ -8811,12 +8839,12 @@
     error.requiresReconciliation = true;
     return error;
   }
-  async function guardedBusinessWrite(operation, send) {
+  async function guardedBusinessWrite(operation, send, isConfirmed = value =>
+    typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) {
     let response;
     try { response = await send(); }
     catch { throw reconciliationRequired(operation + " outcome is unknown. Do not submit again. Verify the existing record with an authorized manager before starting another operation."); }
-    if (response && !response.error && typeof response.data === "string" &&
-        /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(response.data)) return response.data;
+    if (response && !response.error && isConfirmed(response.data)) return response.data;
     // Only an actual PostgreSQL/PostgREST rejection is treated as a failed write.
     // Unknown transport errors, missing responses and proxy/server failures are not.
     const code = String(response?.error?.code || "");

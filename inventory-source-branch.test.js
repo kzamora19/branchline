@@ -186,6 +186,11 @@ test("visually grouped stock rows without Excel merge metadata require explicit 
  const plan=prepareBranchInventoryReports(stock,serials,{...opts,confirmedContinuations:proposed},inventory);
  assert.deepEqual(plan.replacements.map(p=>[p.items.length,p.quantity,p.serialQuantity]),[[5,15,15],[5,10,10]]);
  assert.equal(plan.confirmedContinuations,5);
+ const withReferences=prepareBranchInventoryReports(stock,serials,{...opts,allLocations:false,
+   saveReferenceQuantities:true,confirmedContinuations:proposed},inventory);
+ assert.deepEqual(withReferences.replacements.map(p=>p.branch),["one"]);
+ assert.deepEqual(withReferences.referenceLocations[1],{name:"TUGUEGARAO",complete:true,
+   items:[601012,601013,601014,601015,601016].map(code=>({barcode:String(code).padStart(8,"0"),quantity:2}))});
  assert.equal(stock.rows[2][0],"");
  assert.equal(prepareBranchInventoryReports(stock,serials,{...opts,allLocations:false,confirmedContinuations:proposed},inventory).replacements[0].quantity,15);
  const validMerge=read(rows,"stock.xlsx",[{s:{r:1,c:0},e:{r:2,c:0}}]);
@@ -225,9 +230,12 @@ test("company-wide stock and serial reports exclude external locations and recog
  assert.deepEqual(partial.replacements.map(p=>p.branch),["one","two","four"]);
  assert.deepEqual(partial.skippedBranches.map(p=>p.branch),["three"]);
  const santiagoOnly=read(serialRows.filter((r,i)=>i===0||String(r[2]).startsWith("STG -")),"serials.xlsx");
- const actualShape=prepareBranchInventoryReports(stock,santiagoOnly,opts,inventory);
+ const actualShape=prepareBranchInventoryReports(stock,santiagoOnly,{...opts,saveReferenceQuantities:true},inventory);
  assert.deepEqual(actualShape.replacements.map(p=>p.branch),["one"]);
  assert.deepEqual(actualShape.skippedBranches.map(p=>p.branch),["two","three","four"]);
+ assert.deepEqual(single.referenceLocations,[]);
+ assert.deepEqual(actualShape.referenceLocations.map(p=>[p.name,p.complete,p.items[0]]),
+   stockRows[0].slice(2,-1).map((name,index)=>[name,true,{barcode:"00000101",quantity:index+1}]));
  const noCoverage=read([serialRows[0],...serialRows.filter(r=>r[2]==="AGUSO WAREHOUSE")],"serials.xlsx");
  assert.throws(()=>prepareBranchInventoryReports(stock,noCoverage,opts,inventory),/No registered branch/);
  const bad=read([serialRows[0],...serialRows.filter(r=>String(r[2]).startsWith("TUG -")).slice(0,1)],"serials.xlsx");
@@ -237,4 +245,19 @@ test("company-wide stock and serial reports exclude external locations and recog
  assert.throws(()=>inventory.assertReportBranch("MEGASAVER ILAGAN WAREHOUSE",four[2]),/does not match/);
  assert.throws(()=>inventory.assertReportBranch("STG - MEGASAVER ILAGAN (D.ALPHA)",four[2]),/does not match/);
  inventory.assertReportBranch("MEGASAVER ILAGAN (D.ALPHA)",four[2]);
+});
+
+test("complete PTG references retain zero-stock locations and reject an ambiguous location label", async () => {
+ const {inspectWorkbook}=await import("./unified-import.mjs");
+ const {prepareBranchInventoryReports}=await import("./branch-inventory-import.mjs");
+ const read=(rows,file)=>inspectWorkbook({SheetNames:["Data"],Sheets:{Data:{rows}}},file,file,{utils:{sheet_to_json:s=>s.rows}})[0];
+ const rows=[["Item Code","Item Name","Santiago","Central   Warehouse","Service","Total"],["101","TV",1,0,0,1],["ab-1","Fan",0,2,0,2]];
+ const serials=read([["Item Code","Item Name","Loc Code","Serial No","Tran Date"],
+   ["101","TV","STG - Santiago","A","2026-01-01"]],"serials.xlsx");
+ const opts={branches,selectedBranch:"one",saveReferenceQuantities:true,reportedAt:"2026-11-02T08:00:00+08:00",today:"2026-11-02"};
+ const plan=prepareBranchInventoryReports(read(rows,"stock.xlsx"),serials,opts,inventory);
+ assert.deepEqual(plan.referenceLocations,[{name:"SANTIAGO",complete:true,items:[{barcode:"00000101",quantity:1}]},
+   {name:"CENTRAL WAREHOUSE",complete:true,items:[{barcode:"AB-1",quantity:2}]},{name:"SERVICE",complete:true,items:[]}]);
+ const duplicate=rows.map((row,index)=>[...row.slice(0,-1),index===0?"central warehouse":0,row.at(-1)]);
+ assert.throws(()=>prepareBranchInventoryReports(read(duplicate,"stock.xlsx"),serials,opts,inventory),/duplicate PTG reference location/i);
 });
