@@ -102,7 +102,7 @@ Deno.serve(async request => {
       return reply(403, { message: "This PTG account cannot view stock." });
     }
     const { mode, barcode: input, branch_code: branchCode } = await request.json();
-    const isStockLookup = mode === "stock";
+    const isStockLookup = mode === "stock" || mode === "codes";
     const codes = (isStockLookup || account.role === "SYSTEM_ADMIN") ? linkedBranches
       : linkedBranches.filter(code => code === account.branchCode);
     if (!codes.length) return reply(404, { message: "Sales Tracker inventory is unavailable for this branch." });
@@ -114,7 +114,24 @@ Deno.serve(async request => {
     const ids = branches.map(branch => branch.id);
     const scope = branches.length === 1 ? branches[0].name : "All linked branches";
     if (mode === "codes") {
+      // Match the product details lookup: use all locations in the verified
+      // dealer's MACSBE reference report when present, not branch-only stock.
+      const dealerIds = new Set(branches.map(branch => branch.dealer_id));
+      if (dealerIds.size !== 1 || !branches[0].dealer_id) {
+        return reply(502, { message: "Could not verify the dealer inventory scope." });
+      }
+      const dealerId = branches[0].dealer_id;
+      const { data: referenceBarcodes, error: referenceError } = await sales.rpc(
+        "ptg_positive_reference_barcodes", { p_dealer_id: dealerId });
+      if (referenceError) throw referenceError;
+      if (referenceBarcodes !== null) {
+        if (!Array.isArray(referenceBarcodes) || referenceBarcodes.some(code => typeof code !== "string"))
+          throw Error("Invalid reference stock response.");
+        return reply(200, { ok: true, barcodes: referenceBarcodes, scope: "MACSBE quantity snapshots" });
+      }
       const barcodes = new Set<string>();
+      // Preserve the existing stock-details fallback when no reference report
+      // has been imported. This fallback is also across all linked branches.
       for (let first = 0; ; first += 1000) {
         const { data, error } = await sales.from("inventory_stock").select("barcode,branch_id")
           .in("branch_id", ids).gt("quantity", 0).order("branch_id").order("barcode").range(first, first + 999);
