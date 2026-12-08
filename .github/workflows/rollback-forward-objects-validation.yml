@@ -1,4 +1,4 @@
-name: Forward rollback commit preparation (NO DEPLOY)
+name: Forward rollback commit PR verification (NO DEPLOY)
 on:
   push:
     branches: [official-improvements-candidate-20261202]
