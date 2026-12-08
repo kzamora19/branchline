@@ -11,20 +11,9 @@ begin
     v_code:=substring(v_location from '^([a-zA-Z][a-zA-Z0-9]{1,19})\s*-\s*');
     v_name:=regexp_replace(v_location,'^[a-zA-Z][a-zA-Z0-9]{1,19}\s*-\s*','');
     v_name:=regexp_replace(regexp_replace(regexp_replace(lower(v_name),'\s*\(demo\)$',''),'^(1st\s+)?megasaver\s+',''),'[^a-z0-9]','','g');
-    -- Only the known Ilagan D.Alpha store alias is added; never strip
-    -- arbitrary warehouse or location suffixes, and keep code validation.
+    -- Exact Ilagan D.Alpha store alias; preserve prefix validation.
     if upper(btrim(v_branch.code))='ILA' and lower(btrim(v_branch.name))='ilagan'
-      and lower(btrim(regexp_replace(v_location,'^[a-zA-Z][a-zA-Z0-9]{1,19}\s*-\s*',''))) ~ '^(?:(?:1st\s+)?megasaver\s+)?ilagan\s*\(d\.alpha\)
-      (nullif(btrim(v_branch.code),'') is not null and upper(v_location)=upper(btrim(v_branch.code)))
-      or (v_name<>'' and v_name=regexp_replace(regexp_replace(regexp_replace(lower(btrim(v_branch.name)),'\s*\(demo\)$',''),'^(1st\s+)?megasaver\s+',''),'[^a-z0-9]','','g')
-        and (v_code is null or nullif(btrim(v_branch.code),'') is null or upper(v_code)=upper(btrim(v_branch.code))))
-    ) then
-      raise exception 'Report location "%" does not match selected branch "%". Select the matching branch or correct its name/code before importing.',v_location,coalesce(v_branch.name,'(none)');
-    end if;
-  end loop;
-end;
-$$;
-revoke all on function public.inventory_validate_source_branch(uuid,jsonb) from public,anon,authenticated;
+      and lower(btrim(regexp_replace(v_location,'^[a-zA-Z][a-zA-Z0-9]{1,19}\s*-\s*',''))) ~ '^(?:(?:1st\s+)?megasaver\s+)?ilagan\s*\(d\.alpha\)$'
     then v_name:='ilagan'; end if;
     if v_location='' or v_branch.id is null or not (
       (nullif(btrim(v_branch.code),'') is not null and upper(v_location)=upper(btrim(v_branch.code)))
