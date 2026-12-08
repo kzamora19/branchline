@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'auth-app.js'
+      - 'inventory.js'
+      - 'supabase/inventory-ilagan-location-alias.sql'
+      - 'supabase/tests/inventory-ilagan-location-alias.test.sql'
       - 'branch-inventory-import.mjs'
       - 'import-engine/**'
       - 'inventory-source-branch.test.js'
@@ -42,3 +45,8 @@ jobs:
             -f supabase/promotion-quantity-late-sale-release.sql \
             -f supabase/promotion-quantity-late-sale-release.sql \
             -f supabase/tests/promotion-quantity-late-sale.test.sql
+      - name: Verify real PostgreSQL inventory branch identity
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/inventory-ilagan-location-alias.sql \
+            -f supabase/tests/inventory-ilagan-location-alias.test.sql
