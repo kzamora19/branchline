@@ -2761,6 +2761,15 @@
     return summary;
   }
 
+  function backupLiveContent(summary) {
+    const p=summary.progress;
+    if(!p)return '<p>'+escapeHTML(summary.activeRequest||"No current capture reported. Check recent capture runs and destination status.")+'</p>';
+    return '<p><strong>'+p.completed+' / '+p.total+' project captures reported verified</strong> · Elapsed: '+escapeHTML(p.elapsed)+'</p>'+
+      '<progress max="'+p.total+'" value="'+p.completed+'" aria-label="Verified project captures"></progress>'+
+      '<p>'+p.projects.map(row=>escapeHTML(row.source)+": "+(row.verified?"Verified":"Not yet reported verified")).join(" · ")+'</p>'+
+      '<p class="an-note">Project-level checkpoints, not byte-transfer progress. Google Drive synchronization is a separate stage.</p>';
+  }
+
   function maintenanceContent(summary) {
     const cells = values => values.map(value => `<td>${escapeHTML(value)}</td>`).join("");
     const sources = summary.sources.map(row => `<tr>${cells([row.source, row.status, row.lastCapture, row.lastFullCapture, row.lastRestore, row.size, row.duration])}</tr>`).join("");
@@ -2771,7 +2780,7 @@
     const destinationRows = summary.destinations.map(row => `<tr>${cells([row.source,row.vault,row.drive,row.restore])}</tr>`).join("");
     const protectedCount = summary.sources.filter(row => row.healthy).length;
     const status = panel("System Health", "Verified backup status from the recovery registry and private runner.",
-      `<div class="connected-metrics"><article class="connected-metric"><span>Vault projects verified within policy</span><strong>${protectedCount} / 4</strong></article><article class="connected-metric"><span>Private runner</span><strong>${summary.requestReady ? "Connected" : "Not connected"}</strong><small>Last check-in: ${escapeHTML(summary.lastRunnerPoll)}</small></article></div>`, '<button class="button button-outline" type="button" data-open="maintenance-refresh">Refresh status</button>');
+      `<div class="connected-metrics"><article class="connected-metric"><span>Vault projects verified within policy</span><strong>${protectedCount} / 4</strong></article><article class="connected-metric"><span>Private runner</span><strong>${summary.requestReady ? "Connected" : "Not connected"}</strong><small>Last check-in: ${escapeHTML(summary.lastRunnerPoll)}</small></article></div><div data-backup-live aria-live="polite">${backupLiveContent(summary)}</div>`, '<button class="button button-outline" type="button" data-open="maintenance-refresh">Refresh status</button>');
     const backup = panel("Backup & Recovery", "Encrypted backup metadata only. Storage paths, contents, keys and credentials are never shown here.",
       `<div class="table-wrap"><table><thead><tr><th>Project</th><th>Status</th><th>Last verified backup</th><th>Last complete set (with files)</th><th>Last verified restore</th><th>Size</th><th>Duration</th></tr></thead><tbody>${sources}</tbody></table></div>
       <h3>Latest capture across both destinations</h3>
@@ -2815,6 +2824,22 @@
       region.classList.remove("connected-panel");
       region.innerHTML = maintenanceContent(summary);
       const form = region.querySelector("[data-maintenance-backup-form]");
+      const live=region.querySelector("[data-backup-live]");
+      // Poll metadata only, without replacing the form or losing its inputs.
+      // Stop automatically when this page/session is no longer current.
+      const refreshLive=async()=>{
+        if(!stillCurrent())return;
+        try{
+          const latest=await loadBackupCenter();
+          if(!stillCurrent())return;
+          live.innerHTML=backupLiveContent(latest);
+        }catch{
+          if(!stillCurrent())return;
+          live.textContent="Live status could not be refreshed. Use Refresh status to retry.";
+        }
+        if(stillCurrent())setTimeout(refreshLive,15000);
+      };
+      setTimeout(refreshLive,15000);
       form.addEventListener("submit", async event => {
         event.preventDefault();
         if (!stillCurrent() || !summary.requestReady || summary.activeRequest || workspaceWrites || !form.reportValidity()) return;
