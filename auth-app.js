@@ -2774,9 +2774,9 @@
     const backup = panel("Backup & Recovery", "Encrypted backup metadata only. Storage paths, contents, keys and credentials are never shown here.",
       `<div class="table-wrap"><table><thead><tr><th>Project</th><th>Status</th><th>Last verified backup</th><th>Last complete set (with files)</th><th>Last verified restore</th><th>Size</th><th>Duration</th></tr></thead><tbody>${sources}</tbody></table></div>
       <p><strong>Next run:</strong> ${escapeHTML(summary.nextRun)}</p>
-      <p><strong>Vault capacity:</strong> ${escapeHTML(summary.capacity)}${summary.capacityWarning ? " — over 80% used; review retention before the next complete set." : ""}</p>
+      <p><strong>Supabase Backup Vault (secondary) capacity:</strong> ${escapeHTML(summary.capacity)}${summary.capacityWarning ? " — over 80% used; review retention before the next complete set." : ""}</p>
       <h3>Google Drive primary encrypted storage</h3>
-      <p><strong>Capacity:</strong> ${escapeHTML(summary.drive.capacity)}${summary.drive.capacityWarning ? " — over 80% of the 10 GB budget; review retention before the next upload." : ""}</p>
+      <p><strong>Capacity:</strong> ${escapeHTML(summary.drive.capacity)}${summary.drive.capacityWarning ? " — over 80% of the configured Drive backup budget; review retention before the next upload." : ""}</p>
       <p><strong>Last status update:</strong> ${escapeHTML(summary.drive.updated)}</p>
       ${summary.drive.failure ? `<p role="alert">Google Drive reported ${escapeHTML(summary.drive.failure.code)} at the ${escapeHTML(summary.drive.failure.step)} step (${escapeHTML(summary.drive.failure.at)}). The Supabase Backup Vault remains the secondary copy.</p>` : ""}
       <div class="table-wrap"><table><thead><tr><th>Project</th><th>Latest Drive set</th><th>Captured</th><th>Uploaded</th><th>Last Drive restore verification</th><th>Encrypted size</th></tr></thead><tbody>${driveSources}</tbody></table></div>
@@ -2790,7 +2790,7 @@
       `<form data-maintenance-backup-form>
       <p role="status">${summary.requestReady ? "Private runner connected." : "Back Up Now unavailable until the private runner checks in."} Last check-in: ${escapeHTML(summary.lastRunnerPoll)}.</p>
       ${summary.activeRequest ? `<p role="status">${escapeHTML(summary.activeRequest)}.</p>` : ""}
-      <p>Queues one encrypted backup of all four projects for the private runner. It runs when the backup computer next checks in, never in this browser.</p>
+      <p>Queues a complete encrypted backup of all four projects. The private runner captures and verifies the Supabase Backup Vault copy, then synchronizes the Google Drive primary copy when enrolled. Check both destinations below Backup & Recovery; a completed capture alone does not confirm Drive upload. The request runs on the backup computer, never in this browser.</p>
       <label class="field"><span>Type</span>${selectHTML("kind", [["manual", "Backup Now"], ["pre_release", "Pre-release backup"]], "manual", "required")}</label>
       <label class="field"><span>Reason</span><input name="reason" minlength="8" maxlength="200" required></label>
       <button class="button button-primary" type="submit" ${summary.requestReady && !summary.activeRequest ? "" : "disabled"}>Back Up Now</button><p class="dlg-error" data-backup-error role="alert" hidden></p><p data-backup-result role="status"></p></form>`);
