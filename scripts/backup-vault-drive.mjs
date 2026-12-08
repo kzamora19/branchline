@@ -38,10 +38,20 @@ function rcloneEnv(env){
  assert(env.RCLONE_CONFIG&&env.RCLONE_CONFIG_PASS,"Google Drive is not enrolled on this runner");
  return {...childEnvironment(env),RCLONE_CONFIG:env.RCLONE_CONFIG,RCLONE_CONFIG_PASS:env.RCLONE_CONFIG_PASS,RCLONE_ASK_PASSWORD:"false"};
 }
+// Opt in on the private runner only. Pin the EXISTING vault folder, not a new
+// empty folder, so moving the vault does not invalidate the recovery ledger.
+// Without a pin the legacy name-based route is unchanged.
+export function driveCommandArgs(args,env=process.env){
+ const id=env.BRANCHLINE_DRIVE_ROOT_FOLDER_ID;
+ if(!id)return args;
+ assert(/^[A-Za-z0-9_-]{10,200}$/.test(id),"Invalid Drive vault folder ID");
+ const prefix=DRIVE_REMOTE+":"+DRIVE_ROOT;
+ return [...args.map(arg=>arg===prefix?DRIVE_REMOTE+":":arg.startsWith(prefix+"/")?DRIVE_REMOTE+":"+arg.slice(prefix.length+1):arg),"--drive-root-folder-id",id];
+}
 export function makeRclone(env=process.env){
  const childEnv=rcloneEnv(env);
  return args=>{
-  try{return execFileSync("rclone",args,{env:childEnv,encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:32*1024*1024,timeout:60*60*1000});}
+  try{return execFileSync("rclone",driveCommandArgs(args,env),{env:childEnv,encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:32*1024*1024,timeout:60*60*1000});}
   catch(error){throw Error("Google Drive transfer failed at rclone "+args[0]+" ("+(error?.status!=null?"exit "+error.status:"did not complete")+"): "+sanitizeDiagnostic(error?.stderr));}
  };
 }
