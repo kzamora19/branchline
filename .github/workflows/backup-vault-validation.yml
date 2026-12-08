@@ -51,7 +51,7 @@ jobs:
       - name: Verify legacy destructive writer is inaccessible without invoking it
         run: |
           psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
-            -c 'create or replace function public.wipe_all_data(text) returns void language plpgsql as $begin raise exception '\''MUST NEVER RUN'\''; end;$; grant execute on function public.wipe_all_data(text) to authenticated;' \
+            -f supabase/tests/system-maintenance-safety-fixture.sql \
             -f supabase/system-maintenance-safety.sql
 
   runner-selftest:
