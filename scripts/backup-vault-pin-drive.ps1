@@ -43,8 +43,16 @@ $tmpPin = $pin + ".tmp-" + $suffix
 $previous = @{}
 foreach ($name in @("RCLONE_CONFIG","RCLONE_CONFIG_PASS","RCLONE_ASK_PASSWORD")) { $previous[$name] = [Environment]::GetEnvironmentVariable($name,"Process") }
 function Read-Remote([string[]] $Arguments) {
-    $out = & $rclone @Arguments 2>$null
-    if ($LASTEXITCODE -ne 0) { throw "Read-only Drive identity check failed; nothing should be moved." }
+    # Windows PowerShell 5.1 may promote native stderr notices to errors even
+    # when redirected. Only a nonzero native exit code fails this read.
+    $savedPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $out = & $rclone @Arguments 2>$null
+        $exitCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $savedPreference }
+    if ($exitCode -ne 0) { throw "Read-only Drive identity check failed; nothing should be moved." }
     return ($out -join [Environment]::NewLine)
 }
 try {
