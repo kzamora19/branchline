@@ -2768,11 +2768,15 @@
       || '<tr><td colspan="6">No runs reported yet.</td></tr>';
     const driveSources = summary.drive.sources.map(row => `<tr>${cells([row.source,row.kind,row.capture,row.uploaded,row.lastRestore,row.size])}</tr>`).join("")
       || '<tr><td colspan="6">No Google Drive sets reported yet.</td></tr>';
+    const destinationRows = summary.destinations.map(row => `<tr>${cells([row.source,row.vault,row.drive,row.restore])}</tr>`).join("");
     const protectedCount = summary.sources.filter(row => row.healthy).length;
     const status = panel("System Health", "Verified backup status from the recovery registry and private runner.",
-      `<div class="connected-metrics"><article class="connected-metric"><span>Projects verified within policy</span><strong>${protectedCount} / 4</strong></article><article class="connected-metric"><span>Private runner</span><strong>${summary.requestReady ? "Connected" : "Not connected"}</strong><small>Last check-in: ${escapeHTML(summary.lastRunnerPoll)}</small></article></div>`, '<button class="button button-outline" type="button" data-open="maintenance-refresh">Refresh status</button>');
+      `<div class="connected-metrics"><article class="connected-metric"><span>Vault projects verified within policy</span><strong>${protectedCount} / 4</strong></article><article class="connected-metric"><span>Private runner</span><strong>${summary.requestReady ? "Connected" : "Not connected"}</strong><small>Last check-in: ${escapeHTML(summary.lastRunnerPoll)}</small></article></div>`, '<button class="button button-outline" type="button" data-open="maintenance-refresh">Refresh status</button>');
     const backup = panel("Backup & Recovery", "Encrypted backup metadata only. Storage paths, contents, keys and credentials are never shown here.",
       `<div class="table-wrap"><table><thead><tr><th>Project</th><th>Status</th><th>Last verified backup</th><th>Last complete set (with files)</th><th>Last verified restore</th><th>Size</th><th>Duration</th></tr></thead><tbody>${sources}</tbody></table></div>
+      <h3>Latest capture across both destinations</h3>
+      <p><strong>Matching reported capture timestamps:</strong> ${summary.matchingDestinationCount} / 4. A matching timestamp is not an independent checksum or restore test.</p>
+      <div class="table-wrap"><table><thead><tr><th>Project</th><th>Supabase Vault</th><th>Google Drive</th><th>Last Drive restore verification</th></tr></thead><tbody>${destinationRows}</tbody></table></div>
       <p><strong>Next run:</strong> ${escapeHTML(summary.nextRun)}</p>
       <p><strong>Supabase Backup Vault (secondary) capacity:</strong> ${escapeHTML(summary.capacity)}${summary.capacityWarning ? " — over 80% used; review retention before the next complete set." : ""}</p>
       <h3>Google Drive primary encrypted storage</h3>
@@ -2783,7 +2787,8 @@
       <p class="an-note">Google Drive stores encrypted copies; Supabase Backup Vault remains the secondary copy and recovery registry. Restore dates are shown only after a successful isolated restore report.</p>
       <p><strong>Retention:</strong> ${escapeHTML(summary.retention)}</p>
       ${summary.failures.length ? `<p role="alert">${summary.failures.length} failed run(s) in recent history. Review the runner's Windows event log on the backup computer.</p>` : ""}
-      <h3>Recent runs</h3>
+      <h3>Recent capture runs</h3>
+      <p class="an-note">Capture success is reported before Google Drive synchronization; check both destination statuses above.</p>
       <div class="table-wrap"><table><thead><tr><th>Type</th><th>Started</th><th>Result</th><th>Size</th><th>Duration</th><th>Failure code</th></tr></thead><tbody>${runs}</tbody></table></div>
 `);
     const request = panel("Back Up Now", "Request an encrypted backup; the existing automatic schedule stays unchanged.",
