@@ -191,6 +191,18 @@ export function egressGuard(results,{now=new Date(),captureKind,groups,sourceBud
  return {allowed:sourceOrganizations.every(s=>s.allowed),usedBytes,nextBytes,budgetBytes,...(sourceBudgets===undefined?{}:{sourceOrganizations})};
 }
 
+// Metadata only: logged successful backup transfers, not provider billing usage.
+export function buildEgressSnapshot(rows,{now=new Date(),sourceBudgets}={}){
+ const plan=planSchedule(rows,{now,sourceBudgets});
+ const guard=egressGuard(rows,{now,captureKind:"database",groups:Object.keys(SOURCES),sourceBudgets});
+ const scopes=guard.sourceOrganizations??[{name:"combined",usedBytes:guard.usedBytes,nextBytes:guard.nextBytes}];
+ return {updated_at:now.toISOString(),mode:plan.sourceEgressMode,plan_ok:plan.ok,provisional:plan.provisional,
+  scopes:plan.sourceOrganizations.map(s=>{
+   const g=scopes.find(g=>g.name===s.name);
+   return {name:s.name,budget_bytes:s.budgetBytes,projected_bytes:s.projectedMonthlyBytes,logged_bytes:g.usedBytes,next_database_bytes:g.nextBytes};
+  }),vault_projected_bytes:plan.projectedMonthlyVaultEgressBytes,vault_budget_bytes:plan.vaultEgressBudgetBytes};
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   if(process.argv[2]==="guard"){
@@ -198,6 +210,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
    const guard=egressGuard(parseMeasurements(await readFile(file,"utf8")),{captureKind:process.argv[4],groups:String(process.argv[5]||"").split(","),sourceBudgets:await readSourceBudgetPolicy(file)});
    console.log(JSON.stringify(guard));
    if(!guard.allowed)process.exitCode=4;
+  }else if(process.argv[2]==="center-egress"){
+   const file=process.argv[3],rows=parseMeasurements(await readFile(file,"utf8")),sourceBudgets=await readSourceBudgetPolicy(file),now=new Date();
+   console.log(JSON.stringify(buildEgressSnapshot(rows,{now,sourceBudgets})));
   }else if(process.argv[2]==="org-preview"){
    const lines=parseMeasurements(await readFile(process.argv[3],"utf8"));
    const budgets={productionA:ORG_BACKUP_CAP,productionB:ORG_BACKUP_CAP};
