@@ -806,7 +806,7 @@ function Invoke-SelfTest {
         $paths.Scripts = $PSScriptRoot
         $nodePath = Join-Path $script:RunnerRoot "bin\node.exe"
         if (-not (Test-Path -LiteralPath $nodePath -PathType Leaf)) {
-            $nodePath = (Get-Command node -CommandType Application -ErrorAction Stop).Source
+            $nodePath = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
         }
         $approved = Update-SchedulePlan $paths $nodePath
         $retentionLog = Get-Content -LiteralPath (Join-Path $paths.Logs "retention.log") -Raw
