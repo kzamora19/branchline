@@ -78,14 +78,22 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
       try { inventoryApi.assertReportBranch(location, branch); return true; } catch { return false; }
     });
     if (matches.length > 1) throw Error("Ambiguous report location: " + location);
+    if (!matches.length) {
+      // A known branch code or branch name with a contradictory prefix is
+      // an identity error, not an external warehouse to silently ignore.
+      const prefix = /^([a-z][a-z0-9]{1,19})\s*-\s*(.+)$/i.exec(text(location));
+      if (prefix && branches.some(branch => {
+        if (text(branch.code).toUpperCase() === prefix[1].toUpperCase()) return true;
+        try { inventoryApi.assertReportBranch(prefix[2],branch); return true; } catch { return false; }
+      })) throw Error("Conflicting report location identity: " + location);
+    }
     return matches[0];
   };
   const sourceNames = [...new Set(stock.inventory.map(row => row.location))];
-  const selected = new Map(), excluded = [];
+  const selected = new Map(), excluded = [], excludedSerials = new Set();
   for (const source of sourceNames) {
     const branch = match(source);
     if (!branch || (!allLocations && branch.id !== selectedBranch)) {
-      if (allLocations) throw Error("Unmapped or unauthorized stock location: " + source);
       excluded.push(source); continue;
     }
     if (selected.has(branch.id)) throw Error("Multiple quantity locations match " + branch.name + "; resolve the duplicate mapping.");
@@ -95,8 +103,9 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
   const serialLocations = new Map(), serialOwners = new Map();
   for (const row of serials.serials) {
     const branch = match(row.location);
-    if (allLocations && (!branch || !selected.has(branch.id)))
-      throw Error("Serialized report location has no selected quantity coverage: " + row.location);
+    if (allLocations && branch && !selected.has(branch.id))
+      throw Error("Registered serialized report location has no matching quantity coverage: " + row.location);
+    if (!branch || !selected.has(branch.id)) excludedSerials.add(row.location);
     const key = inventoryApi.code(row.barcode).toLowerCase() + "\0" + text(row.serial_number).toLowerCase();
     if (serialOwners.has(key)) throw Error("Duplicate product/serial across report rows or locations: " + row.serial_number);
     serialOwners.set(key, row.location);
@@ -145,5 +154,5 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
       serialQuantity: branchSerials.length });
   }
   const mergedBarcodes = [...new Set(stock.inventory.filter(row => row.merged_source_rows?.length > 1).map(row => row.barcode))];
-  return { replacements, excluded, reportedAt, mergedBarcodes, confirmedContinuations: confirmedContinuations.length };
+  return { replacements, excluded, excludedSerials: [...excludedSerials], reportedAt, mergedBarcodes, confirmedContinuations: confirmedContinuations.length };
 }
