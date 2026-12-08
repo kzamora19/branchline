@@ -5484,9 +5484,10 @@
       body: `${inventoryBranchField("branch", "Branch (single-location scope)")}
         ${role === "admin" ? '<label class="check-row"><input name="all_locations" type="checkbox"> Replace live stock for all registered branches with matching paired reports</label>' : ""}
         ${fieldHTML("Stock quantities report (single or multiple locations)", "stock", '<input name="stock" type="file" accept=".xlsx,.xls" required>')}
-        ${fieldHTML("Serialized items report (matching locations)", "serials", '<input name="serials" type="file" accept=".xlsx,.xls" required>')}
+        ${fieldHTML("Serialized items reports (matching locations; one or more files)", "serials", '<input name="serials" type="file" accept=".xlsx,.xls" multiple required><small>Select several files at once to cover more branches, for example one file per branch.</small>')}
         ${fieldHTML("Report date/time (Philippine time)", "reported", '<input name="reported" type="datetime-local" step="1" required><small>Preview fills the printed time when recognized. Otherwise, enter the time on the quantity report.</small>')}
         <label class="check-row"><input name="blank_zero" type="checkbox"> The original quantity report uses blank location quantities to mean zero stock.</label>
+        ${canSaveReferences ? '<label class="check-row"><input name="catalog_additions" type="checkbox" checked> Add products from the quantity report that are missing from the catalog, for all branches. Existing product names and classifications are kept.</label>' : ""}
         ${canSaveReferences ? '<label class="check-row"><input name="ptg_reference" type="checkbox"> Also update PTG reference quantities for every location in this complete quantity report. Missing items will count as zero in PTG; this does not change live stock or serials at those locations.</label>' : ""}
         <button class="button button-outline" type="button" data-inventory-preview>Preview and validate</button><div data-inventory-preview-result role="status"></div>
         <label class="check-row"><input name="complete" type="checkbox" required> I confirm complete quantity and serialized reports for every branch listed for live stock replacement. Absent catalog items at these branches should have zero stock. Reference-only locations will not have their live stock replaced.</label>`,
@@ -5495,7 +5496,7 @@
         const button = form.querySelector("[data-inventory-preview]");
         const reported = form.elements.reported;
         form.addEventListener("change", event => {
-          if (!["branch", "all_locations", "blank_zero", "ptg_reference", "stock", "serials", "reported"].includes(event.target.name)) return;
+          if (!["branch", "all_locations", "blank_zero", "ptg_reference", "catalog_additions", "stock", "serials", "reported"].includes(event.target.name)) return;
           if (event.target.name === "stock") { reported.value = ""; reported.readOnly = false; }
           generation++; preview = null; approvedContinuations = []; form.elements.complete.checked = false;
           form.elements.branch.disabled = Boolean(form.elements.all_locations?.checked);
@@ -5509,14 +5510,15 @@
           try {
             if (!isCurrent()) throw Error("Account or inventory permission changed. Reopen the importer.");
             if (!window.XLSX) throw Error("Excel reading is unavailable. Connect and reload.");
-            const stockFile = form.elements.stock.files[0], serialFile = form.elements.serials.files[0];
-            if (!stockFile || !serialFile) throw Error("Select both reports.");
+            const stockFile = form.elements.stock.files[0], serialFiles = [...form.elements.serials.files];
+            if (!stockFile || !serialFiles.length) throw Error("Select both reports.");
             const selectedBranch = form.elements.branch.value;
             const allLocations = role === "admin" && Boolean(form.elements.all_locations?.checked);
             const blankZero = form.elements.blank_zero.checked;
             const saveReferenceQuantities = canSaveReferences && Boolean(form.elements.ptg_reference?.checked);
+            const addCatalogProducts = canSaveReferences && Boolean(form.elements.catalog_additions?.checked);
             const [{ inspectWorkbook }, { prepareBranchInventoryReports, stockBarcodeContinuations }] = await Promise.all([
-              import("./unified-import.mjs"), import("./branch-inventory-import.mjs?v=ptg-reference-1")
+              import("./unified-import.mjs"), import("./branch-inventory-import.mjs?v=ptg-reference-2")
             ]);
             const read = async (file, expected) => {
               const book = window.XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
@@ -5524,7 +5526,7 @@
               if (sheets.length !== 1) throw Error("Expected one " + expected + " worksheet in " + file.name + ".");
               return sheets[0];
             };
-            const [stock, serials] = await Promise.all([read(stockFile, "inventory"), read(serialFile, "serials")]);
+            const [stock, ...serials] = await Promise.all([read(stockFile, "inventory"), ...serialFiles.map(file => read(file, "serials"))]);
             if (!isCurrent() || !form.isConnected || attempt !== generation) return;
             if (stock.reportDate) {
               reported.value = stock.reportDate.slice(0, 19);
@@ -5550,12 +5552,14 @@
               return;
             }
             const review = prepareBranchInventoryReports(stock, serials, {
-              branches: liveData.branches, selectedBranch, allLocations, blankZero, saveReferenceQuantities, reportedAt,
+              branches: liveData.branches, selectedBranch, allLocations, blankZero, saveReferenceQuantities, addCatalogProducts, reportedAt,
               today: window.BranchlineDemo.philippineDate(), knownStock: liveData.inventoryStock,
               knownCatalog: liveData.inventoryCatalog, confirmedContinuations: approvedContinuations,
             }, window.BranchlineInventory);
-            preview = { ...review, files: stockFile.name + " + " + serialFile.name, completed: new Set(), referenceSaved: false };
-            result.innerHTML = '<p><strong>Live stock replacement: ' + review.replacements.length + ' branch(es) validated.</strong> Serial counts are included in stock, not added.</p><ul>' +
+            preview = { ...review, files: stockFile.name + " + " + serialFiles.map(file => file.name).join(", "), completed: new Set(), referenceSaved: false, catalogSaved: 0 };
+            result.innerHTML = (addCatalogProducts ? '<p><strong>Product list: ' + review.catalogAdditions.length +
+                ' new product(s) will be added to the catalog for all branches.</strong> Existing product names are kept. New products are saved as Unclassified until classified.</p>' : '') +
+              '<p><strong>Live stock replacement: ' + review.replacements.length + ' branch(es) validated.</strong> Serial counts are included in stock, not added.</p><ul>' +
               review.replacements.map(entry => '<li><strong>' + escapeHTML(entry.name) + '</strong> — ' + entry.items.length + ' products, ' + entry.quantity + ' units, ' + entry.serialQuantity + ' serialized.</li>').join("") + '</ul>' +
               (review.skippedBranches?.length ? '<p><strong>Branches not replaced — missing paired serialized report:</strong></p><ul>' +
                 review.skippedBranches.map(entry=>'<li>'+escapeHTML(entry.name)+' — existing stock and serials will remain unchanged.</li>').join("")+'</ul>' : '') +
@@ -5580,11 +5584,22 @@
         const review = preview;
         saving = true;
         const status = form.querySelector("[data-inventory-preview-result]");
-        const progress = () => review.completed.size + "/" + review.replacements.length + " live stock snapshots confirmed." +
+        const progress = () => (review.catalogAdditions.length ? "Product list: " + review.catalogSaved + "/" + review.catalogAdditions.length + " new products added. " : "") +
+          review.completed.size + "/" + review.replacements.length + " live stock snapshots confirmed." +
           (review.referenceLocations.length ? (review.referenceSaved
             ? " PTG reference quantities updated for " + review.referenceLocations.length + " locations."
             : " PTG reference quantities not yet confirmed.") : "");
         try {
+          // Small batches stay within the database statement time limit. Adding a
+          // product is an idempotent upsert of a new barcode, so a retry is safe.
+          while (review.catalogSaved < review.catalogAdditions.length) {
+            if (!canSaveReferences || !isCurrent() || preview !== review || !form.elements.complete.checked ||
+                !form.elements.catalog_additions?.checked) throw Error("Account or import scope changed. Remaining new products were not added.");
+            const batch = review.catalogAdditions.slice(review.catalogSaved, review.catalogSaved + 200);
+            mustRpc(await importClient.rpc("import_unified_products", { p_items: batch }));
+            review.catalogSaved += batch.length;
+            status.textContent = progress();
+          }
           for (const entry of review.replacements) {
             if (!isCurrent() || preview !== review || !form.elements.complete.checked ||
                 !liveData.branches.some(branch => branch.id === entry.branch)) throw Error("Account or import scope changed. No further locations were started.");
@@ -5593,7 +5608,8 @@
             if (role !== "admin" && review.replacements.length !== 1) throw Error("Multiple-location replacement requires an administrator.");
             await guardedBusinessWrite("Inventory replacement for " + entry.name, () => inventoryWriteRpc(importClient, "import_inventory", {
               p_branch: entry.branch, p_reported_at: review.reportedAt, p_files: review.files,
-              p_items: entry.items.map(item => ({ ...item, source_location: entry.location, description: uppercaseEntry(item.description),
+              p_items: entry.items.map(({ keepDescription, ...item }) => ({ ...item, source_location: entry.location,
+                description: keepDescription ? item.description : uppercaseEntry(item.description),
                 category: uppercaseEntry(item.category), sub_category: uppercaseEntry(item.sub_category) })),
             }));
             review.completed.add(entry.branch);

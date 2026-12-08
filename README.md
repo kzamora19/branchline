@@ -811,8 +811,8 @@ including disagreeing historical fallback SRPs, block saving instead of selectin
 an arbitrary value. Historical quantities and sold serials never become stock.
 
 Under **Settings > Import Center > Existing import tools > Branch inventory**,
-select a branch and preview its paired quantity and serial reports to replace
-live stock there. Administrators can also select
+select a branch and preview its quantity report plus one or more matching
+serialized reports to replace live stock for covered branches. Administrators can also select
 **Also update PTG reference quantities** when the quantity workbook is complete
 for every location it lists. This saves quantity-only snapshots for all those
 locations in PTG, including locations not registered in Sales Tracker. Missing
@@ -822,6 +822,10 @@ the reference save if any included location already has a report at the same
 time or later. Live stock and reference saves have separate confirmation; check
 the result before retrying. Use the time printed on the quantity report, not
 the upload time.
+Administrators can also add products missing from the catalog using the quantity
+report; new products are initially classified as **Unclassified**, while existing
+names and classifications are preserved. Zero-quantity rows are omitted from
+live stock submissions because omitted items are zero in a complete replacement.
 
 ### SRP preservation and source reconciliation
 

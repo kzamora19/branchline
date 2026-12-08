@@ -230,6 +230,11 @@ test("company-wide stock and serial reports exclude external locations and recog
  assert.deepEqual(partial.replacements.map(p=>p.branch),["one","two","four"]);
  assert.deepEqual(partial.skippedBranches.map(p=>p.branch),["three"]);
  const santiagoOnly=read(serialRows.filter((r,i)=>i===0||String(r[2]).startsWith("STG -")),"serials.xlsx");
+ const tugOnly=read(serialRows.filter((r,i)=>i===0||String(r[2]).startsWith("TUG -")),"serials-tug.xlsx");
+ const twoFiles=prepareBranchInventoryReports(stock,[santiagoOnly,tugOnly],opts,inventory);
+ assert.deepEqual(twoFiles.replacements.map(p=>[p.branch,p.serialQuantity]),[["one",1],["two",2]]);
+ assert.deepEqual(twoFiles.skippedBranches.map(p=>p.branch),["three","four"]);
+ assert.throws(()=>prepareBranchInventoryReports(stock,[santiagoOnly,santiagoOnly],opts,inventory),/Duplicate product\/serial/);
  const actualShape=prepareBranchInventoryReports(stock,santiagoOnly,{...opts,saveReferenceQuantities:true},inventory);
  assert.deepEqual(actualShape.replacements.map(p=>p.branch),["one"]);
  assert.deepEqual(actualShape.skippedBranches.map(p=>p.branch),["two","three","four"]);
@@ -258,6 +263,17 @@ test("complete PTG references retain zero-stock locations and reject an ambiguou
  const plan=prepareBranchInventoryReports(read(rows,"stock.xlsx"),serials,opts,inventory);
  assert.deepEqual(plan.referenceLocations,[{name:"SANTIAGO",complete:true,items:[{barcode:"00000101",quantity:1}]},
    {name:"CENTRAL WAREHOUSE",complete:true,items:[{barcode:"AB-1",quantity:2}]},{name:"SERVICE",complete:true,items:[]}]);
+ // Zero rows for products stocked only elsewhere stay out of the live write.
+ assert.deepEqual(plan.replacements[0].items.map(item=>item.barcode),["00000101"]);
+ const catalogPlan=prepareBranchInventoryReports(read(rows,"stock.xlsx"),serials,{...opts,addCatalogProducts:true,
+   knownCatalog:[{branch_id:"one",barcode:"00000101",model_description:"Curated TV",brand:"ACME"}]},inventory);
+ assert.deepEqual(catalogPlan.catalogAdditions,[{barcode:"ab-1",brand:"Unclassified",description:"FAN",category:null,sub_category:null,srp:null}]);
+ assert.deepEqual(catalogPlan.replacements[0].items.map(item=>[item.description,item.keepDescription]),[["Curated TV",true]]);
+ assert.deepEqual(plan.catalogAdditions,[]);
+ const empty=[["Item Code","Item Name","Santiago","Total"],["101","TV",0,0],["ab-1","Fan",0,0]];
+ const emptySerials=read([["Item Code","Item Name","Loc Code","Serial No","Tran Date"]],"serials.xlsx");
+ assert.deepEqual(prepareBranchInventoryReports(read(empty,"stock.xlsx"),emptySerials,{...opts,saveReferenceQuantities:false},inventory)
+   .replacements[0].items.map(item=>[item.barcode,item.quantity]),[["00000101",0],["ab-1",0]]);
  const duplicate=rows.map((row,index)=>[...row.slice(0,-1),index===0?"central warehouse":0,row.at(-1)]);
  assert.throws(()=>prepareBranchInventoryReports(read(duplicate,"stock.xlsx"),serials,opts,inventory),/duplicate PTG reference location/i);
 });

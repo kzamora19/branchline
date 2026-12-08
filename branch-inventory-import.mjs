@@ -73,12 +73,31 @@ function buildReferenceLocations(rows, sources) {
   return [...locations.values()].map(({name, items}) => ({name, complete:true, items}));
 }
 
+// Barcodes absent from every branch's catalog. Existing products are never sent,
+// so their curated names, brands and classifications stay unchanged.
+function buildCatalogAdditions(products, knownCatalog, inventoryApi) {
+  const known = new Set(knownCatalog.map(item => inventoryApi.code(item.barcode).toUpperCase()));
+  const seen = new Set(), additions = [];
+  for (const product of products) {
+    const code = inventoryApi.code(product.barcode), upper = code.toUpperCase();
+    if (!code || seen.has(upper) || known.has(upper) || !text(product.description)) continue;
+    seen.add(upper);
+    additions.push({ barcode: code, brand: text(product.brand).toUpperCase() || "Unclassified",
+      description: text(product.description).toUpperCase(), category: text(product.category).toUpperCase() || null,
+      sub_category: text(product.subcategory).toUpperCase() || null,
+      srp: Number.isFinite(product.srp) && product.srp >= 0 ? product.srp : null });
+  }
+  return additions;
+}
+
 export function prepareBranchInventoryReports(stockSheet, serialSheet, options, inventoryApi) {
-  const { branches, selectedBranch, allLocations = false, blankZero = false,
+  const { branches, selectedBranch, allLocations = false, blankZero = false, addCatalogProducts = false,
     saveReferenceQuantities = false, reportedAt, today, knownStock = [], knownCatalog = [], confirmedContinuations = [] } = options;
+  const serialSheets = Array.isArray(serialSheet) ? serialSheet : [serialSheet];
+  if (!serialSheets.length) throw Error("Choose at least one serialized items report.");
   if (!Number.isFinite(Date.parse(reportedAt)) || reportedAt.slice(0, 10) > today ||
       Date.parse(reportedAt) > Date.now()) throw Error("Choose a nonfuture report date/time.");
-  if (stockSheet.config.role !== "inventory" || serialSheet.config.role !== "serials")
+  if (stockSheet.config.role !== "inventory" || serialSheets.some(sheet => sheet?.config?.role !== "serials"))
     throw Error("Choose the original stock quantities and serialized items reports in their respective fields.");
   if (!allLocations && !branches.some(b => b.id === selectedBranch)) throw Error("Choose an accessible branch.");
   const read = (sheet, role) => extractSheet(
@@ -89,7 +108,11 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
   const reviewedStock=candidates.length && confirmedContinuations.length
     ? confirmStockBarcodeContinuations(stockSheet,confirmedContinuations) : stockSheet;
   const stock = read(reviewedStock, "inventory");
-  const serials = read(serialSheet, "serials");
+  const serialReads = serialSheets.map(sheet => read(sheet, "serials"));
+  // Several serialized reports (for example one per branch) act as one report;
+  // duplicate serials across files are rejected below.
+  const serials = { serials: serialReads.flatMap(entry => entry.serials),
+    issues: serialReads.flatMap(entry => entry.issues) };
   const errors = [...stock.issues, ...serials.issues].filter(issue => issue.severity === "ERROR");
   if (errors.length) throw Error(errors.slice(0, 5).map(issue =>
     [issue.source_row ? "Row " + issue.source_row + ":" : "", issue.message, issue.issue === "MISSING_BARCODE" ? "" : issue.details || ""].filter(Boolean).join(" ")
@@ -160,7 +183,10 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
       if (items.has(key)) throw Error("Duplicate stock barcode " + barcode + " in " + branch.name + ".");
       if (product.srp !== null && (!Number.isFinite(product.srp) || product.srp < 0))
         throw Error("Invalid SRP for " + barcode + ".");
-      items.set(key, { barcode, description: product.description, brand: catalog.get(key)?.brand || "",
+      const known = catalog.get(key);
+      // Existing catalog names are curated; the report name is used only for new products.
+      items.set(key, { barcode, description: text(known?.model_description) || product.description,
+        keepDescription: Boolean(text(known?.model_description)), brand: known?.brand || "",
         category: product.category || "", sub_category: product.subcategory || "", srp: product.srp,
         quantity: row.quantity, serialized: knownSerializedCodes.has(key), serials: [] });
     }
@@ -174,8 +200,14 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
     }
     for (const item of items.values()) if (item.serialized && item.quantity !== item.serials.length)
       throw Error(branch.name + ": barcode " + item.barcode + " has " + item.quantity + " units but " + item.serials.length + " serials.");
-    replacements.push({ branch: branch.id, name: branch.name, location: source, items: [...items.values()],
-      quantity: [...items.values()].reduce((sum, item) => sum + item.quantity, 0),
+    // Replacement zeroes absent items, so zero rows add no stock information. In an
+    // all-locations workbook they would rewrite catalog entries for products this
+    // branch does not hold and can exceed the database statement time limit.
+    const nonzero = [...items.values()].filter(item => item.quantity > 0);
+    // The writer rejects an empty item list; a fully zero branch keeps its rows.
+    const stocked = nonzero.length ? nonzero : [...items.values()];
+    replacements.push({ branch: branch.id, name: branch.name, location: source, items: stocked,
+      quantity: stocked.reduce((sum, item) => sum + item.quantity, 0),
       serialQuantity: branchSerials.length });
   }
   if (!replacements.length) throw Error("No registered branch has matching quantity and serialized report coverage. No stock can be replaced.");
@@ -184,5 +216,6 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
   const referenceLocations = saveReferenceQuantities
     ? buildReferenceLocations(stock.inventory, locationColumns?.length ? locationColumns.map(column => column.name) : sourceNames) : [];
   return { replacements, skippedBranches, excluded, excludedSerials: [...excludedSerials], referenceLocations,
+    catalogAdditions: addCatalogProducts ? buildCatalogAdditions(stock.products, knownCatalog, inventoryApi) : [],
     reportedAt, mergedBarcodes, confirmedContinuations: confirmedContinuations.length };
 }
