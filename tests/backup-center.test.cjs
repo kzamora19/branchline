@@ -100,3 +100,16 @@ test("Backup Now readiness is explicit and unavailable by default", () => {
   assert.equal(summarizeBackupCenter({request_ready: true, last_runner_poll_at: "2026-12-08T09:00:00Z"}, format).requestReady, true);
   assert.equal(summarizeBackupCenter({request_ready: "true"}, format).requestReady, false);
 });
+
+test("destination comparison distinguishes verified Vault capture from Drive upload",()=>{
+ const sources=["sales","ptg","megaframe","flyer"].map(verified);
+ const row=(time)=>({capture_kind:"full",finished_at:iso(time),uploaded_at:iso("2026-12-03T00:00:00Z"),bytes:100});
+ const payload={sources,drive:{latest:{sales:row("2026-12-02T17:00:00Z"),ptg:row("2026-12-01T17:00:00Z"),megaframe:row("2026-12-02T18:00:00Z")}}};
+ const summary=summarizeBackupCenter(payload,format);
+ assert.equal(summary.matchingDestinationCount,1);
+ assert.deepEqual(summary.destinations.map(x=>x.drive),["Matching capture reported","Older copy; latest capture not confirmed","Different capture; verify status","Not reported"]);
+ assert.ok(summary.destinations.every(x=>x.vault==="Checksum verified"));
+ assert.equal(summarizeBackupCenter({...payload,sources:[...sources,sources[0]]},format).matchingDestinationCount,0);
+ assert.equal(summarizeBackupCenter({sources,drive:{latest:{sales:{...row("2026-12-02T17:00:00Z"),uploaded_at:null}}}},format).matchingDestinationCount,0);
+ assert.equal(summarizeBackupCenter({sources:[],drive:payload.drive},format).matchingDestinationCount,0);
+});
