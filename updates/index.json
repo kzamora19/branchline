@@ -24,7 +24,7 @@
         "/first-megasaver-ptg/studios/"
       ],
       "stamp": "meta",
-      "sequence": 2026120802
+      "sequence": 2026120804
     },
     {
       "app": "megaframe",
@@ -47,5 +47,5 @@
       "sequence": 2026120202
     }
   ],
-  "workspaceVersion": "2026.12.08.9"
+  "workspaceVersion": "2026.12.08.10"
 }
