@@ -113,3 +113,17 @@ test("destination comparison distinguishes verified Vault capture from Drive upl
  assert.equal(summarizeBackupCenter({sources,drive:{latest:{sales:{...row("2026-12-02T17:00:00Z"),uploaded_at:null}}}},format).matchingDestinationCount,0);
  assert.equal(summarizeBackupCenter({sources:[],drive:payload.drive},format).matchingDestinationCount,0);
 });
+
+test("live progress uses only verified checkpoints belonging to the current capture time",()=>{
+ const started=iso("2026-12-08T14:10:00Z"),generated_at=iso("2026-12-08T14:14:00Z");
+ const run={kind:"manual",outcome:"running",started_at:started,sources:["sales","ptg","megaframe","flyer"]};
+ const sources=["sales","ptg","megaframe","flyer"].map(verified);
+ sources[0].last_verified_capture_at=iso("2026-12-08T14:13:00Z");
+ const payload={generated_at,sources,runs:[run]};
+ const p=summarizeBackupCenter(payload,format).progress;
+ assert.equal(p.completed,1);assert.equal(p.total,4);assert.equal(p.elapsed,"4 min");
+ assert.deepEqual(p.projects.map(x=>x.verified),[true,false,false,false]);
+ assert.equal(summarizeBackupCenter({...payload,runs:[{...run,outcome:"succeeded"}]},format).progress,null);
+ assert.equal(summarizeBackupCenter({...payload,generated_at:iso("2026-12-09T00:00:00Z")},format).progress,null);
+ assert.equal(summarizeBackupCenter({...payload,sources:[...sources,sources[0]]},format).progress.completed,0);
+});
