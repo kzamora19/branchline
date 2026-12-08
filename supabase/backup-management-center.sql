@@ -36,6 +36,7 @@ create table if not exists branchline_private.backup_center_state (
  updated_at timestamptz not null default now()
 );
 alter table branchline_private.backup_center_state add column if not exists drive jsonb not null default '{}'::jsonb;
+alter table branchline_private.backup_center_state add column if not exists egress jsonb not null default '{}'::jsonb;
 alter table branchline_private.backup_center_state add column if not exists last_runner_poll_at timestamptz;
 create table if not exists branchline_private.backup_center_requests (
  id uuid primary key default gen_random_uuid(),
@@ -103,6 +104,7 @@ begin
   'retention', (select retention from branchline_private.backup_center_state),
   'schedule', (select schedule from branchline_private.backup_center_state),
   'drive', (select drive from branchline_private.backup_center_state),
+  'egress', (select egress from branchline_private.backup_center_state),
   'request', (select jsonb_build_object('id', id, 'kind', kind, 'state', state, 'requested_at', requested_at, 'finished_at', finished_at)
    from branchline_private.backup_center_requests order by requested_at desc limit 1));
 end $function$;
@@ -250,6 +252,61 @@ begin
  update branchline_private.backup_center_state set drive=p,updated_at=now() where id=true
   and (drive->>'updated_at' is null or (p->>'updated_at')::timestamptz >= (drive->>'updated_at')::timestamptz);
 end $function$;
+-- Strict metadata-only egress report; no project IDs, credentials or free text.
+create or replace function branchline_private.backup_runner_egress_status(p jsonb) returns void
+language plpgsql security definer set search_path='' as $function$
+declare v_scope jsonb; v_names text[]; v_key text;
+begin
+ if jsonb_typeof(p) is distinct from 'object' then raise exception using errcode='22023',message='Invalid egress report';end if;
+ if (select count(*) from jsonb_object_keys(p)) <> 7
+  or exists(select 1 from jsonb_object_keys(p) k where k not in ('updated_at','mode','plan_ok','provisional','scopes','vault_projected_bytes','vault_budget_bytes'))
+  or coalesce(p->>'mode','') not in ('combined','organization')
+  or jsonb_typeof(p->'plan_ok') is distinct from 'boolean'
+  or jsonb_typeof(p->'provisional') is distinct from 'boolean'
+  or jsonb_typeof(p->'scopes') is distinct from 'array'
+  or (p->>'updated_at')::timestamptz is null
+ then raise exception using errcode='22023',message='Invalid egress report';end if;
+ foreach v_key in array array['vault_projected_bytes','vault_budget_bytes'] loop
+  if coalesce(p->>v_key,'') !~ '^[0-9]{1,15}
+revoke all on function branchline_private.backup_runner_drive_status(jsonb) from public, anon, authenticated;
+do $$begin
+ if exists(select 1 from pg_roles where rolname='service_role') then
+  grant usage on schema branchline_private to service_role;
+  grant execute on function branchline_private.backup_runner_claim(), branchline_private.backup_runner_report(jsonb),
+   branchline_private.backup_runner_drive_status(jsonb), branchline_private.backup_runner_egress_status(jsonb) to service_role;
+ end if;
+end $$;
+ then raise exception using errcode='22023',message='Invalid egress measurement';end if;
+ end loop;
+ if (p->>'vault_budget_bytes')::bigint <= 0 then raise exception using errcode='22023',message='Invalid egress budget';end if;
+ for v_scope in select value from jsonb_array_elements(p->'scopes') loop
+  if jsonb_typeof(v_scope) is distinct from 'object' then raise exception using errcode='22023',message='Invalid egress scope';end if;
+  if (select count(*) from jsonb_object_keys(v_scope)) <> 5
+   or exists(select 1 from jsonb_object_keys(v_scope) k where k not in ('name','budget_bytes','projected_bytes','logged_bytes','next_database_bytes'))
+   or coalesce(v_scope->>'name','') not in ('combined','productionA','productionB')
+  then raise exception using errcode='22023',message='Invalid egress scope';end if;
+  foreach v_key in array array['budget_bytes','projected_bytes','logged_bytes','next_database_bytes'] loop
+   if coalesce(v_scope->>v_key,'') !~ '^[0-9]{1,15}
+revoke all on function branchline_private.backup_runner_drive_status(jsonb) from public, anon, authenticated;
+do $$begin
+ if exists(select 1 from pg_roles where rolname='service_role') then
+  grant usage on schema branchline_private to service_role;
+  grant execute on function branchline_private.backup_runner_claim(), branchline_private.backup_runner_report(jsonb),
+   branchline_private.backup_runner_drive_status(jsonb) to service_role;
+ end if;
+end $$;
+ then raise exception using errcode='22023',message='Invalid egress measurement';end if;
+  end loop;
+  if (v_scope->>'budget_bytes')::bigint <= 0 then raise exception using errcode='22023',message='Invalid egress budget';end if;
+ end loop;
+ select array_agg(value->>'name' order by value->>'name') into v_names from jsonb_array_elements(p->'scopes');
+ if (p->>'mode'='combined' and v_names is distinct from array['combined']::text[])
+  or (p->>'mode'='organization' and v_names is distinct from array['productionA','productionB']::text[])
+ then raise exception using errcode='22023',message='Invalid egress scope mapping';end if;
+ update branchline_private.backup_center_state set egress=p,updated_at=now() where id=true
+ and (egress->>'updated_at' is null or (p->>'updated_at')::timestamptz >= (egress->>'updated_at')::timestamptz);
+end $function$;
+revoke all on function branchline_private.backup_runner_egress_status(jsonb) from public, anon, authenticated;
 revoke all on function branchline_private.backup_runner_claim(), branchline_private.backup_runner_report(jsonb) from public, anon, authenticated;
 revoke all on function branchline_private.backup_runner_drive_status(jsonb) from public, anon, authenticated;
 do $$begin
