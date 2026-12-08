@@ -174,7 +174,8 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
     }
     for (const item of items.values()) if (item.serialized && item.quantity !== item.serials.length)
       throw Error(branch.name + ": barcode " + item.barcode + " has " + item.quantity + " units but " + item.serials.length + " serials.");
-    replacements.push({ branch: branch.id, name: branch.name, location: source, items: [...items.values()],
+    replacements.push({ branch: branch.id, name: branch.name, location: source, items: [...items.values()].some(item => item.quantity > 0)
+        ? [...items.values()].filter(item => item.quantity > 0) : [...items.values()],
       quantity: [...items.values()].reduce((sum, item) => sum + item.quantity, 0),
       serialQuantity: branchSerials.length });
   }
