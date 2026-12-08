@@ -159,7 +159,13 @@ begin
   (v_run->>'duration_seconds')::integer, coalesce((v_run->>'attempt')::smallint, 1), v_run->>'failure_code')
  on conflict (id) do update set finished_at=excluded.finished_at, outcome=excluded.outcome, ciphertext_bytes=excluded.ciphertext_bytes,
   duration_seconds=excluded.duration_seconds, attempt=excluded.attempt, failure_code=excluded.failure_code
-  where branchline_private.backup_center_runs.outcome = 'running';
+  where branchline_private.backup_center_runs.outcome = 'running'
+    and branchline_private.backup_center_runs.kind = excluded.kind
+    and branchline_private.backup_center_runs.trigger = excluded.trigger
+    and branchline_private.backup_center_runs.started_at = excluded.started_at
+    and branchline_private.backup_center_runs.sources = excluded.sources;
+ -- A completed or conflicting replay must not update any associated metadata or request.
+ if not found then return; end if;
  for v_source in select * from jsonb_array_elements(coalesce(p->'sources','[]'::jsonb)) loop
   if exists(select 1 from jsonb_object_keys(v_source) k where k not in ('source_group','last_verified_capture_at','last_full_capture_at','last_restore_verified_at','last_ciphertext_bytes','last_duration_seconds')) then
    raise exception using errcode='22023', message='Unexpected source fields';
@@ -168,11 +174,15 @@ begin
   values (v_source->>'source_group', (v_source->>'last_verified_capture_at')::timestamptz, (v_source->>'last_full_capture_at')::timestamptz, (v_source->>'last_restore_verified_at')::timestamptz,
    (v_source->>'last_ciphertext_bytes')::bigint, (v_source->>'last_duration_seconds')::integer, now())
   on conflict (source_group) do update set
-   last_verified_capture_at=coalesce(excluded.last_verified_capture_at, s.last_verified_capture_at),
-   last_full_capture_at=coalesce(excluded.last_full_capture_at, s.last_full_capture_at),
-   last_restore_verified_at=coalesce(excluded.last_restore_verified_at, s.last_restore_verified_at),
-   last_ciphertext_bytes=coalesce(excluded.last_ciphertext_bytes, s.last_ciphertext_bytes),
-   last_duration_seconds=coalesce(excluded.last_duration_seconds, s.last_duration_seconds), updated_at=now();
+   last_verified_capture_at=greatest(excluded.last_verified_capture_at, s.last_verified_capture_at),
+   last_full_capture_at=greatest(excluded.last_full_capture_at, s.last_full_capture_at),
+   last_restore_verified_at=greatest(excluded.last_restore_verified_at, s.last_restore_verified_at),
+   last_ciphertext_bytes=case when excluded.last_verified_capture_at is not null
+     and (s.last_verified_capture_at is null or excluded.last_verified_capture_at >= s.last_verified_capture_at)
+     then coalesce(excluded.last_ciphertext_bytes, s.last_ciphertext_bytes) else s.last_ciphertext_bytes end,
+   last_duration_seconds=case when excluded.last_verified_capture_at is not null
+     and (s.last_verified_capture_at is null or excluded.last_verified_capture_at >= s.last_verified_capture_at)
+     then coalesce(excluded.last_duration_seconds, s.last_duration_seconds) else s.last_duration_seconds end, updated_at=now();
  end loop;
  if p ? 'capacity' then
   if exists(select 1 from jsonb_object_keys(p->'capacity') k where k not in ('used_bytes','limit_bytes')) then
@@ -230,7 +240,8 @@ begin
    raise exception using errcode='22023', message='Invalid Drive failure status';
   end if;
  end if;
- update branchline_private.backup_center_state set drive=p,updated_at=now() where id=true;
+ update branchline_private.backup_center_state set drive=p,updated_at=now() where id=true
+  and (drive->>'updated_at' is null or (p->>'updated_at')::timestamptz >= (drive->>'updated_at')::timestamptz);
 end $function$;
 revoke all on function branchline_private.backup_runner_claim(), branchline_private.backup_runner_report(jsonb) from public, anon, authenticated;
 revoke all on function branchline_private.backup_runner_drive_status(jsonb) from public, anon, authenticated;
