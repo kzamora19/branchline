@@ -33,6 +33,7 @@
     users: "People & access",
     inventory: "Inventory",
     settings: "Settings",
+    maintenance: "System Maintenance",
   };
   const salesStaffPages = Object.freeze(["overview", "sales", "analytics", "inventory", "settings"]);
   const rolePages = {
@@ -40,7 +41,7 @@
     ae: salesStaffPages,
     manager: ["overview", "sales", "analytics", "targets", "products", "customers", "inventory", "settings"],
     district_manager: ["overview", "sales", "analytics", "targets", "products", "customers", "inventory", "settings"],
-    admin: ["overview", "sales", "analytics", "targets", "products", "customers", "users", "inventory", "settings"],
+    admin: ["overview", "sales", "analytics", "targets", "products", "customers", "users", "inventory", "settings", "maintenance"],
     inventory_controller: ["inventory", "settings"],
     stock_custodian: ["inventory", "settings"],
   };
@@ -186,6 +187,7 @@
   }
 
   function rolePageAllowed(page) {
+    if (page === "maintenance" && demoStore) return false;
     return (rolePages[currentProfile?.role] || []).includes(page);
   }
 
@@ -2226,7 +2228,8 @@
   function renderConnected() {
     if (!currentProfile || (!workspaceDataPending && !liveData)) return;
     parkAccountControls();
-    const pages = rolePages[currentProfile.role] || [];
+    const pages = (rolePages[currentProfile.role] || []).filter(rolePageAllowed);
+    if (!pages.includes(activePage)) activePage = pages[0] || "overview";
     connectedNav.innerHTML = pages.map(page =>
       `<button type="button" class="connected-nav-link ${activePage === page ? "active" : ""}" data-live-page="${page}">${escapeHTML(pageLabels[page])}</button>`
     ).join("");
@@ -2263,6 +2266,7 @@
     else if (activePage === "users") renderPeoplePage();
     else if (activePage === "inventory") renderInventoryPage();
     else if (activePage === "settings") renderSettingsPage();
+    else if (activePage === "maintenance" && pages.includes("maintenance")) renderSystemMaintenancePage();
     else renderOverview();
     renderDemoControls();
     renderTransferAlerts();
@@ -2278,7 +2282,7 @@
   }
 
   function dangerZonePanel() {
-    return currentProfile.role === "admin" ? `<section class="panel danger-zone"><h2>Danger zone</h2><p>Permanently delete all districts, branches, staff logins, products, sales, targets and history. Administrator accounts and payment modes are kept. This cannot be undone.</p><button class="button button-danger" type="button" data-open="wipe">Delete all data</button></section>` : "";
+    return `<section class="panel danger-zone"><h2>Danger Zone</h2><p>Permanent data operations are isolated from routine maintenance. Deleting Sales Tracker data can remove districts, branches, staff logins, products, sales, inventory, targets and history.</p><p role="status">Deletion is locked until the server can enforce a verified pre-deletion backup, fresh password reauthentication and explicit confirmation. No destructive operation is available from this page yet.</p><button class="button button-danger" type="button" disabled aria-disabled="true">Delete all data (locked)</button></section>`;
   }
 
   function storeClosedDatesPanel() {
@@ -2297,7 +2301,7 @@
       (managesInventory() ? panel("Imports", "Import tools remain restricted to your role and assigned branches. Review and confirm before saving.",
         `<button class="button button-primary" type="button" data-open="import-center">Import Center</button>${!demoStore && ["manager","district_manager","admin"].includes(currentProfile.role) ? ' <button class="button button-outline" type="button" data-open="promotion-review">Import promotion memo</button>' : ""}`) : "") +
       panel("Device notifications", demoStore ? "Device notifications are available after signing in to a real account. Change password is in the account menu." : "Manage this device's notifications. Change password is in the account menu.", '<div class="filter-actions" id="settings-account-controls"></div>') +
-      eventCalendarPanel() + climateReviewPanel() + storeClosedDatesPanel() + pushMessagesPanel() + dangerZonePanel());
+      eventCalendarPanel() + climateReviewPanel() + storeClosedDatesPanel() + pushMessagesPanel());
     const slot = connectedContent.querySelector("#settings-account-controls");
     for (const id of ["push-toggle", "push-permission", "push-status"]) {
       const control = document.getElementById(id);
@@ -2757,20 +2761,18 @@
     return summary;
   }
 
-  async function openBackupCenter() {
-    if (currentProfile.role !== "admin" || demoStore) return;
-    let summary;
-    try { summary = await loadBackupCenter(); }
-    catch (error) { alert(error.message); return; }
+  function maintenanceContent(summary) {
     const cells = values => values.map(value => `<td>${escapeHTML(value)}</td>`).join("");
     const sources = summary.sources.map(row => `<tr>${cells([row.source, row.status, row.lastCapture, row.lastFullCapture, row.lastRestore, row.size, row.duration])}</tr>`).join("");
     const runs = summary.runs.slice(0, 15).map(row => `<tr>${cells([row.kind, row.started, row.outcome, row.size, row.duration, row.failure])}</tr>`).join("")
       || '<tr><td colspan="6">No runs reported yet.</td></tr>';
     const driveSources = summary.drive.sources.map(row => `<tr>${cells([row.source,row.kind,row.capture,row.uploaded,row.lastRestore,row.size])}</tr>`).join("")
       || '<tr><td colspan="6">No Google Drive sets reported yet.</td></tr>';
-    openModal({ title: "Backup Management Center", wide: true, submitLabel: "Back Up Now",
-      intro: "Status from the private backup runner. Backup contents, storage locations, keys and credentials are never shown here.",
-      body: `<div class="table-wrap"><table><thead><tr><th>Project</th><th>Status</th><th>Last verified backup</th><th>Last complete set (with files)</th><th>Last verified restore</th><th>Size</th><th>Duration</th></tr></thead><tbody>${sources}</tbody></table></div>
+    const protectedCount = summary.sources.filter(row => row.healthy).length;
+    const status = panel("System Health", "Verified backup status from the recovery registry and private runner.",
+      `<div class="connected-metrics"><article class="connected-metric"><span>Projects verified within policy</span><strong>${protectedCount} / 4</strong></article><article class="connected-metric"><span>Private runner</span><strong>${summary.requestReady ? "Connected" : "Not connected"}</strong><small>Last check-in: ${escapeHTML(summary.lastRunnerPoll)}</small></article></div>`, '<button class="button button-outline" type="button" data-open="maintenance-refresh">Refresh status</button>');
+    const backup = panel("Backup & Recovery", "Encrypted backup metadata only. Storage paths, contents, keys and credentials are never shown here.",
+      `<div class="table-wrap"><table><thead><tr><th>Project</th><th>Status</th><th>Last verified backup</th><th>Last complete set (with files)</th><th>Last verified restore</th><th>Size</th><th>Duration</th></tr></thead><tbody>${sources}</tbody></table></div>
       <p><strong>Next run:</strong> ${escapeHTML(summary.nextRun)}</p>
       <p><strong>Vault capacity:</strong> ${escapeHTML(summary.capacity)}${summary.capacityWarning ? " — over 80% used; review retention before the next complete set." : ""}</p>
       <h3>Google Drive primary encrypted storage</h3>
@@ -2783,17 +2785,55 @@
       ${summary.failures.length ? `<p role="alert">${summary.failures.length} failed run(s) in recent history. Review the runner's Windows event log on the backup computer.</p>` : ""}
       <h3>Recent runs</h3>
       <div class="table-wrap"><table><thead><tr><th>Type</th><th>Started</th><th>Result</th><th>Size</th><th>Duration</th><th>Failure code</th></tr></thead><tbody>${runs}</tbody></table></div>
-      <h3>Back Up Now</h3>
+`);
+    const request = panel("Back Up Now", "Request an encrypted backup; the existing automatic schedule stays unchanged.",
+      `<form data-maintenance-backup-form>
       <p role="status">${summary.requestReady ? "Private runner connected." : "Back Up Now unavailable until the private runner checks in."} Last check-in: ${escapeHTML(summary.lastRunnerPoll)}.</p>
       ${summary.activeRequest ? `<p role="status">${escapeHTML(summary.activeRequest)}.</p>` : ""}
       <p>Queues one encrypted backup of all four projects for the private runner. It runs when the backup computer next checks in, never in this browser.</p>
       <label class="field"><span>Type</span>${selectHTML("kind", [["manual", "Backup Now"], ["pre_release", "Pre-release backup"]], "manual", "required")}</label>
-      <label class="field"><span>Reason</span><input name="reason" minlength="8" maxlength="200" required></label>`,
-      onSubmit: async form => {
-        const result = await client.rpc("branchline_request_backup_now", { p_kind: form.elements.kind.value, p_reason: form.elements.reason.value });
-        if (result.error) throw new Error(result.error.code === "55P03" ? result.error.message : result.error.code === "42501" ? "Backup Management Center requires an authorized administrator." : "Backup Now could not be queued. Try again later.");
-        alert(result.data?.message || "Backup queued.");
-      },
+      <label class="field"><span>Reason</span><input name="reason" minlength="8" maxlength="200" required></label>
+      <button class="button button-primary" type="submit" ${summary.requestReady && !summary.activeRequest ? "" : "disabled"}>Back Up Now</button><p class="dlg-error" data-backup-error role="alert" hidden></p><p data-backup-result role="status"></p></form>`);
+    return status + backup + request + dangerZonePanel();
+  }
+
+  function renderSystemMaintenancePage() {
+    if (!rolePageAllowed("maintenance") || demoStore) return;
+    const owner = currentProfile.id, sessionClient = client;
+    mountPage(pageHeading("System Maintenance", "Backup, recovery, system health and protected data maintenance."), "", "", () =>
+      '<section class="connected-panel" data-maintenance-region aria-live="polite"><p>Loading verified backup status…</p></section>');
+    const region = connectedContent.querySelector("[data-maintenance-region]");
+    if (!region) return;
+    const stillCurrent = () => region.isConnected && currentProfile?.id === owner && client === sessionClient && activePage === "maintenance" && !demoStore;
+    void loadBackupCenter().then(summary => {
+      if (!stillCurrent()) return;
+      region.classList.remove("connected-panel");
+      region.innerHTML = maintenanceContent(summary);
+      const form = region.querySelector("[data-maintenance-backup-form]");
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (!stillCurrent() || !summary.requestReady || summary.activeRequest || workspaceWrites || !form.reportValidity()) return;
+        const submit = form.querySelector('[type="submit"]');
+        const error = form.querySelector("[data-backup-error]");
+        const message = form.querySelector("[data-backup-result]");
+        error.hidden = true;
+        submit.disabled = true;
+        workspaceWrites++;
+        let queued = false;
+        try {
+          const result = await sessionClient.rpc("branchline_request_backup_now", { p_kind: form.elements.kind.value, p_reason: form.elements.reason.value });
+          if (result.error) throw new Error(result.error.code === "55P03" ? result.error.message : result.error.code === "42501" ? "Backup Management Center requires an authorized administrator." : "Backup Now could not be queued. Try again later.");
+          queued = true;
+          if (stillCurrent()) message.textContent = result.data?.message || "Backup queued. Refresh status to track progress.";
+        } catch (caught) {
+          if (stillCurrent()) { error.textContent = caught.message; error.hidden = false; }
+        } finally {
+          workspaceWrites--;
+          if (stillCurrent() && !queued) submit.disabled = false;
+        }
+      });
+    }).catch(error => {
+      if (stillCurrent()) region.textContent = error.message;
     });
   }
 
@@ -7694,7 +7734,6 @@
           '<button class="button button-outline" type="button" data-open="district">+ District</button>',
           '<button class="button button-outline" type="button" data-open="branch">+ Branch</button>',
           `<button class="button button-outline" type="button" data-disabled-accounts>${ui.peopleDisabled ? "Active accounts" : `Disabled accounts (${liveData.profiles.filter(person => !person.active).length})`}</button>`,
-          currentProfile.role === "admin" && !demoStore ? '<button class="button button-outline" type="button" data-open="backup-center">Backups</button>' : "",
         ].join(""),
       }),
       () => {
@@ -8596,20 +8635,6 @@
     root.querySelector(".dlg-close").addEventListener("click", closeModal);
     root.addEventListener("pointerdown", event => {
       if (event.target === root || event.target.closest("[data-modal-close]")) closeModal();
-    });
-  }
-
-  function openWipeModal() {
-    openModal({
-      title: "Delete all data",
-      intro: "This permanently deletes every district, branch, staff login, product, sale, target and notification. Only Administrator accounts and payment modes are kept. There is no undo.",
-      submitLabel: "Delete everything",
-      body: fieldHTML("Type DELETE EVERYTHING to confirm", "confirm", '<input name="confirm" required autocomplete="off">'),
-      onSubmit: async form => {
-        if (form.elements.confirm.value.trim() !== "DELETE EVERYTHING") throw new Error("Type DELETE EVERYTHING exactly to confirm.");
-        mustRpc(await client.rpc("wipe_all_data", { p_confirm: "DELETE EVERYTHING" }));
-        await refreshData();
-      },
     });
   }
 
@@ -10853,12 +10878,12 @@
     const revokeClimate = event.target.closest("[data-climate-revoke]");
     if (revokeClimate) { openClimateRevoke(revokeClimate.dataset.climateRevoke); return; }
     const open = event.target.closest("[data-open]")?.dataset.open;
+    if (open === "maintenance-refresh") { renderSystemMaintenancePage(); return; }
     if (open === "calendar-event") { openCalendarEvent(); return; }
     if (open === "event-review") { openEventReview(); return; }
     if (open === "climate-location") { openClimateLocation(); return; }
     if (open === "climate-review") { openClimateReview(); return; }
     if (open === "climate-check") { openClimateCheck(); return; }
-    if (open === "backup-center") { void openBackupCenter(); return; }
     if (open === "import-center" || open === "inventory-import") openImportCenter();
     else if (open === "inventory-transfer") openInventoryTransfer();
     else if (open === "product") openProductModal();
@@ -10887,7 +10912,6 @@
     else if (open === "branch") openBranchModal();
     else if (open === "user") openUserModal();
     else if (open === "users-bulk") openBulkUsersModal();
-    else if (open === "wipe") openWipeModal();
     else if (open === "holiday") openHolidayModal();
     else if (open === "walkin-ps") openWalkInModal("ps");
     else if (open === "walkin-store") openWalkInModal("store");
@@ -11296,7 +11320,7 @@
 
   connectedNav.addEventListener("click", event => {
     const button = event.target.closest("[data-live-page]");
-    if (!button || !rolePages[currentProfile?.role]?.includes(button.dataset.livePage)) return;
+    if (!button || !rolePageAllowed(button.dataset.livePage)) return;
     activePage = button.dataset.livePage;
     ui.search = "";
     ui.pages = {};

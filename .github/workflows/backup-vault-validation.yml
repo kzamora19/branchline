@@ -2,10 +2,10 @@ name: Branchline encrypted backup vault (SYNTHETIC ONLY)
 on:
   push:
     branches: [official-improvements-candidate-20261202]
-    paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-unattended.ps1','scripts/backup-vault-enable-center.ps1','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
+    paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-unattended.ps1','scripts/backup-vault-enable-center.ps1','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','tests/system-maintenance.test.cjs','supabase/system-maintenance-safety.sql','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
   pull_request:
     branches: [main, official-improvements-candidate-20261202]
-    paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-unattended.ps1','scripts/backup-vault-enable-center.ps1','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
+    paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-unattended.ps1','scripts/backup-vault-enable-center.ps1','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','tests/system-maintenance.test.cjs','supabase/system-maintenance-safety.sql','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/backup-vault.test.mjs tests/backup-center.test.cjs
+      - run: node --test tests/backup-vault.test.mjs tests/backup-center.test.cjs tests/system-maintenance.test.cjs
 
   center-sql:
     runs-on: ubuntu-24.04
@@ -48,6 +48,11 @@ jobs:
             -f supabase/backup-management-center.sql \
             -f supabase/backup-management-center.sql \
             -f supabase/tests/backup-management-center.test.sql
+      - name: Verify legacy destructive writer is inaccessible without invoking it
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/tests/system-maintenance-safety-fixture.sql \
+            -f supabase/system-maintenance-safety.sql
 
   runner-selftest:
     runs-on: windows-latest
