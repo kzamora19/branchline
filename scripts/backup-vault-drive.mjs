@@ -11,9 +11,9 @@
 //            latest, protected, base-of-retained or last restore-verified set
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
-import {createReadStream} from "node:fs";
+import {createReadStream,readFileSync} from "node:fs";
 import {mkdir,readdir,readFile,rename,stat,writeFile} from "node:fs/promises";
-import {join,resolve} from "node:path";
+import {dirname,join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {SOURCES,checkedDbConnection,childEnvironment,sanitizeDiagnostic} from "./backup-vault-run.mjs";
 import {selectRetention} from "./backup-vault-retention.mjs";
@@ -48,10 +48,22 @@ export function driveCommandArgs(args,env=process.env){
  const prefix=DRIVE_REMOTE+":"+DRIVE_ROOT;
  return [...args.map(arg=>arg===prefix?DRIVE_REMOTE+":":arg.startsWith(prefix+"/")?DRIVE_REMOTE+":"+arg.slice(prefix.length+1):arg),"--drive-root-folder-id",id];
 }
+// A local sidecar beside the encrypted rclone config is shared by scheduled,
+// manual, retention and restore commands. Never store the actual ID in Git.
+export function resolveDriveRouting(env=process.env){
+ let pin;
+ if(env.RCLONE_CONFIG){
+  try{pin=readFileSync(join(dirname(env.RCLONE_CONFIG),"drive-root-folder-id.txt"),"utf8").replace(/^\uFEFF/,"").trim();}
+  catch(e){if(e.code!=="ENOENT")throw e;}
+  if(pin!==undefined)assert(/^[A-Za-z0-9_-]{10,200}$/.test(pin),"Invalid Drive vault folder ID sidecar");
+ }
+ if(pin&&env.BRANCHLINE_DRIVE_ROOT_FOLDER_ID)assert(pin===env.BRANCHLINE_DRIVE_ROOT_FOLDER_ID,"Conflicting Drive vault folder IDs");
+ return {...env,...(pin?{BRANCHLINE_DRIVE_ROOT_FOLDER_ID:pin}:{})};
+}
 export function makeRclone(env=process.env){
- const childEnv=rcloneEnv(env);
+ const routing=resolveDriveRouting(env),childEnv=rcloneEnv(env);
  return args=>{
-  try{return execFileSync("rclone",driveCommandArgs(args,env),{env:childEnv,encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:32*1024*1024,timeout:60*60*1000});}
+  try{return execFileSync("rclone",driveCommandArgs(args,routing),{env:childEnv,encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:32*1024*1024,timeout:60*60*1000});}
   catch(error){throw Error("Google Drive transfer failed at rclone "+args[0]+" ("+(error?.status!=null?"exit "+error.status:"did not complete")+"): "+sanitizeDiagnostic(error?.stderr));}
  };
 }
