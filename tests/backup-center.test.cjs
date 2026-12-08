@@ -127,3 +127,15 @@ test("live progress uses only verified checkpoints belonging to the current capt
  assert.equal(summarizeBackupCenter({...payload,generated_at:iso("2026-12-09T00:00:00Z")},format).progress,null);
  assert.equal(summarizeBackupCenter({...payload,sources:[...sources,sources[0]]},format).progress.completed,0);
 });
+
+test("egress monitoring accepts only known scope names and numeric measurements",()=>{
+ const a={name:"productionA",budget_bytes:3000000000,projected_bytes:2254251453,logged_bytes:1490566660,next_database_bytes:139460558};
+ const b={...a,name:"productionB",projected_bytes:1065716403};
+ const egress={mode:"organization",updated_at:iso("2026-12-08T14:20:00Z"),plan_ok:true,provisional:false,scopes:[a,b],vault_projected_bytes:1228202348,vault_budget_bytes:3221225472};
+ const e=summarizeBackupCenter({egress},format).egress;
+ assert.equal(e.scopes.length,2);assert.equal(e.planOk,true);
+ assert.equal(e.scopes[0].name,"Sales Tracker + PTG");
+ assert.equal(summarizeBackupCenter({egress:{...egress,scopes:[a,a]}},format).egress,null);
+ assert.equal(summarizeBackupCenter({egress:{...egress,scopes:[a,{...b,logged_bytes:"token=secret"}]}},format).egress,null);
+ assert.equal(summarizeBackupCenter({},format).egress,null);
+});
