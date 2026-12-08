@@ -1,4 +1,4 @@
-name: Backup vault disposable PostgreSQL recovery (NO PRODUCTION)
+name: Backup vault disposable PostgreSQL recovery PR (NO PRODUCTION)
 on:
   push:
     branches: [official-improvements-candidate-20261202]
