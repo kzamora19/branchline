@@ -311,11 +311,21 @@ function Invoke-CaptureRun($Paths, [string] $RunKind, [string] $Trigger, [string
     $kindForRun = $CaptureKind
     $wrapper = { param($g) & $groupCapture $g $kindForRun }.GetNewClosure()
     foreach ($group in $Groups) {
+        Write-Host "Capturing $group ($CaptureKind); exporting, encrypting and verifying Vault copy."
         $outcome = Invoke-GroupWithRetry $group $wrapper $script:RetryDelaysSeconds $Sleep
         $outcomes += $outcome
         if ($outcome.Ok) {
             Write-RunnerEvent 1001 Information "Backup $group verified on attempt $($outcome.Attempt)." $logFile
             Write-Host "Backup $group verified on attempt $($outcome.Attempt)."
+            # Publish completed project checkpoints with the same running run ID.
+            # Reporting remains optional and must never interrupt capture.
+            if ($Config.centerReporting) {
+                try {
+                    $checkpoint = @($outcomes | Where-Object { $_.Ok } | ForEach-Object { $_.Result })
+                    & $Report ($base + @{ outcome = "running"; results = $checkpoint })
+                }
+                catch { Write-RunnerEvent 1102 Warning "Backup Management Center progress report failed; capture continues." $logFile }
+            }
         }
         else {
             Write-RunnerEvent 1101 Error "Backup $group failed with $($outcome.Code) after $($outcome.Attempt) attempt(s)." $logFile
@@ -778,7 +788,7 @@ function Invoke-SelfTest {
         Check ($script:calls["ptg"] -eq 3 -and ($script:sleeps -join ",") -eq "300,900") "Transient failure retried with backoff"
         Check ($script:calls["flyer"] -eq 1) "Key mismatch is not retried"
         $finalReport = $script:reports[-1]
-        Check ($script:reports.Count -eq 2 -and $script:reports[0].outcome -eq "running" -and $finalReport.outcome -eq "failed" -and $finalReport.failure -eq "RECOVERY_KEY_MISMATCH") "Center receives running and failed reports with a failure code"
+        Check ($script:reports.Count -eq 5 -and $script:reports[0].outcome -eq "running" -and @($script:reports[3].results).Count -eq 3 -and $finalReport.outcome -eq "failed" -and $finalReport.failure -eq "RECOVERY_KEY_MISMATCH") "Center receives running checkpoints and final failure code"
         $last = Get-Content -LiteralPath (Join-Path $paths.Logs "last-run.json") -Raw | ConvertFrom-Json
         Check ($last.outcome -eq "failed" -and @($last.results).Count -eq 3) "Local status records the outcome and measured sets"
         $logText = (Get-ChildItem $paths.Logs -Filter "run-*.log" | Get-Content -Raw)
