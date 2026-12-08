@@ -1,4 +1,5 @@
 begin;
+alter table public.branches add column if not exists name text;
 insert into public.branches(id,name,code,dealer_id) values ('00000000-0000-0000-0000-000000000091','Ilagan','ILA','00000000-0000-0000-0000-000000000001');
 do $test$
 declare b uuid:='00000000-0000-0000-0000-000000000091'; s text; rejected boolean;
