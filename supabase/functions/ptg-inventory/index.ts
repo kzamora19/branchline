@@ -121,21 +121,15 @@ Deno.serve(async request => {
         return reply(502, { message: "Could not verify the dealer inventory scope." });
       }
       const dealerId = branches[0].dealer_id;
-      const { data: reports, error: reportError } = await sales.from("ptg_location_quantity_reports")
-        .select("location_name").eq("dealer_id", dealerId).limit(1);
-      if (reportError && reportError.code !== "42P01" && reportError.code !== "PGRST205") throw reportError;
-      const barcodes = new Set<string>();
-      if (reports?.length) {
-        for (let first = 0; ; first += 1000) {
-          const { data, error } = await sales.from("ptg_location_quantities").select("barcode")
-            .eq("dealer_id", dealerId).gt("quantity", 0)
-            .order("barcode").order("location_name").range(first, first + 999);
-          if (error) throw error;
-          for (const row of data) barcodes.add(row.barcode);
-          if (data.length < 1000) break;
-        }
-        return reply(200, { ok: true, barcodes: [...barcodes], scope: "MACSBE quantity snapshots" });
+      const { data: referenceBarcodes, error: referenceError } = await sales.rpc(
+        "ptg_positive_reference_barcodes", { p_dealer_id: dealerId });
+      if (referenceError) throw referenceError;
+      if (referenceBarcodes !== null) {
+        if (!Array.isArray(referenceBarcodes) || referenceBarcodes.some(code => typeof code !== "string"))
+          throw Error("Invalid reference stock response.");
+        return reply(200, { ok: true, barcodes: referenceBarcodes, scope: "MACSBE quantity snapshots" });
       }
+      const barcodes = new Set<string>();
       // Preserve the existing stock-details fallback when no reference report
       // has been imported. This fallback is also across all linked branches.
       for (let first = 0; ; first += 1000) {
