@@ -107,8 +107,22 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
   const allHealthy = rawSources.length === Object.keys(SOURCE_LABELS).length &&
     Object.keys(SOURCE_LABELS).every(group => reportedGroups.has(group)) && sources.every(row => row.healthy);
   const anyCapture = sources.some(row => row.lastCapture !== "Never");
+  const latestRun=Array.isArray(payload?.runs)?payload.runs[0]:null;
+  const started=Date.parse(latestRun?.started_at||"");
+  const runGroups=Array.isArray(latestRun?.sources)?[...new Set(latestRun.sources.filter(g=>Object.hasOwn(SOURCE_LABELS,g)))]:[];
+  const active=latestRun?.outcome==="running"&&Number.isFinite(started)&&Number.isFinite(generatedAt)&&generatedAt>=started&&generatedAt-started<6*3600000&&runGroups.length>0;
+  const progress=active?{
+    started:when(latestRun.started_at,format),
+    elapsed:duration((generatedAt-started)/1000),
+    projects:runGroups.map(g=>{
+      const reports=rawSources.filter(row=>row.source_group===g);
+      return {source:SOURCE_LABELS[g],verified:reports.length===1&&Date.parse(reports[0].last_verified_capture_at||"")>=started};
+    })
+  }:null;
+  if(progress){progress.completed=progress.projects.filter(row=>row.verified).length;progress.total=progress.projects.length;}
+
   return {
-    sources, runs, schedule, failures, destinations,
+    sources, runs, schedule, failures, destinations, progress,
     matchingDestinationCount: destinations.filter(row=>row.matched).length,
     requestReady: payload?.request_ready === true,
     lastRunnerPoll: when(payload?.last_runner_poll_at, format),
