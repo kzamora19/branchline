@@ -2,10 +2,10 @@ name: Branchline encrypted backup vault (SYNTHETIC ONLY)
 on:
   push:
     branches: [official-improvements-candidate-20261202]
-    paths: ['scripts/backup-vault-*.mjs','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
+    paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-unattended.ps1','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
   pull_request:
     branches: [main, official-improvements-candidate-20261202]
-    paths: ['scripts/backup-vault-*.mjs','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
+    paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-unattended.ps1','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,3 +48,17 @@ jobs:
             -f supabase/backup-management-center.sql \
             -f supabase/backup-management-center.sql \
             -f supabase/tests/backup-management-center.test.sql
+
+  runner-selftest:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify private runner with synthetic data only
+        shell: powershell
+        run: .\scripts\backup-vault-unattended.ps1 -Mode SelfTest
