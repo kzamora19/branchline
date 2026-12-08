@@ -36,6 +36,7 @@ create table if not exists branchline_private.backup_center_state (
  updated_at timestamptz not null default now()
 );
 alter table branchline_private.backup_center_state add column if not exists drive jsonb not null default '{}'::jsonb;
+alter table branchline_private.backup_center_state add column if not exists last_runner_poll_at timestamptz;
 create table if not exists branchline_private.backup_center_requests (
  id uuid primary key default gen_random_uuid(),
  kind text not null check (kind in ('manual','pre_release')),
@@ -75,6 +76,8 @@ begin
  perform branchline_private.backup_center_require_operator();
  return jsonb_build_object(
   'generated_at', v_now,
+  'request_ready', coalesce((select last_runner_poll_at > v_now - interval '35 minutes' from branchline_private.backup_center_state where id=true),false),
+  'last_runner_poll_at', (select last_runner_poll_at from branchline_private.backup_center_state where id=true),
   'sources', (select coalesce(jsonb_agg(jsonb_build_object(
     'source_group', e.g,
     'last_verified_capture_at', s.last_verified_capture_at,
@@ -114,6 +117,9 @@ begin
   raise exception using errcode='22023', message='Choose manual or pre-release and give a reason of 8 to 200 characters';
  end if;
  perform pg_advisory_xact_lock(hashtextextended('branchline-backup-center-request', 0));
+ if not exists(select 1 from branchline_private.backup_center_state where id=true and last_runner_poll_at > now()-interval '35 minutes') then
+  raise exception using errcode='55P03', message='The private backup runner has not checked in recently. Back Up Now is unavailable until it reconnects.';
+ end if;
  select * into v_request from branchline_private.backup_center_requests where state in ('pending','claimed');
  if found then
   return jsonb_build_object('id', v_request.id, 'state', v_request.state, 'queued', false, 'message', 'A backup is already queued or running');
@@ -135,6 +141,7 @@ create or replace function branchline_private.backup_runner_claim() returns json
 language plpgsql security definer set search_path='' as $function$
 declare v_request branchline_private.backup_center_requests%rowtype;
 begin
+ update branchline_private.backup_center_state set last_runner_poll_at=now() where id=true;
  update branchline_private.backup_center_requests set state='expired', finished_at=now()
   where (state='pending' and requested_at < now() - interval '24 hours') or (state='claimed' and claimed_at < now() - interval '12 hours');
  update branchline_private.backup_center_requests set state='claimed', claimed_at=now()
