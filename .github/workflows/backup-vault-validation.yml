@@ -2,10 +2,10 @@ name: Branchline encrypted backup vault (SYNTHETIC ONLY)
 on:
   push:
     branches: [official-improvements-candidate-20261202]
-    paths: ['scripts/backup-vault-*.mjs','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','.github/workflows/backup-vault-validation.yml']
+    paths: ['scripts/backup-vault-*.mjs','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
   pull_request:
     branches: [main, official-improvements-candidate-20261202]
-    paths: ['scripts/backup-vault-*.mjs','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','.github/workflows/backup-vault-validation.yml']
+    paths: ['scripts/backup-vault-*.mjs','tests/backup-vault.test.mjs','backup-center.js','tests/backup-center.test.cjs','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,3 +21,30 @@ jobs:
         with:
           node-version: '22'
       - run: node --test tests/backup-vault.test.mjs tests/backup-center.test.cjs
+
+  center-sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: central_test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: disposable_ci_only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise admin-only metadata reporting on disposable PostgreSQL
+        run: |
+          psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
+            -f supabase/tests/central-promotion-fixture.sql \
+            -c "insert into public.profiles(id,dealer_id,role,active) values ('00000000-0000-0000-0000-000000000024','00000000-0000-0000-0000-000000000001','admin',true) on conflict (id) do nothing" \
+            -f supabase/backup-management-center.sql \
+            -f supabase/backup-management-center.sql \
+            -f supabase/tests/backup-management-center.test.sql
