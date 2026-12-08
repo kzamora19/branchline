@@ -116,14 +116,17 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
   const productsByRow = new Map(stock.products.map(p => [p.source_row, p]));
   const knownSerializedCodes = new Set([...serials.serials.map(unit => inventoryApi.code(unit.barcode).toLowerCase()),
     ...knownStock.filter(item => item.serialized).map(item => inventoryApi.code(item.barcode).toLowerCase())]);
-  const replacements = [];
+  const replacements = [], skippedBranches = [];
   for (const { branch, source } of selected.values()) {
     const branchSerials = serialLocations.get(branch.id) || [];
     // An empty report can describe one known location, as in the legacy dialog.
     // In a multi-location workbook, absence of any location identifier cannot
     // establish complete serial coverage for that location.
-    if (!branchSerials.length && (sourceNames.length !== 1 || serials.serials.length))
-      throw Error("Serialized report does not establish coverage for " + branch.name + ". Import a complete paired report for that location.");
+    if (!branchSerials.length && (sourceNames.length !== 1 || serials.serials.length)) {
+      if (!allLocations) throw Error("Serialized report does not establish coverage for " + branch.name + ". Import a complete paired report for that location.");
+      skippedBranches.push({branch:branch.id,name:branch.name,location:source,reason:"No matching serialized report coverage"});
+      continue;
+    }
     const catalog = new Map(knownCatalog.filter(item => item.branch_id === branch.id)
       .map(item => [inventoryApi.code(item.barcode).toLowerCase(), item]));
     const items = new Map();
@@ -153,6 +156,7 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
       quantity: [...items.values()].reduce((sum, item) => sum + item.quantity, 0),
       serialQuantity: branchSerials.length });
   }
+  if (!replacements.length) throw Error("No registered branch has matching quantity and serialized report coverage. No stock can be replaced.");
   const mergedBarcodes = [...new Set(stock.inventory.filter(row => row.merged_source_rows?.length > 1).map(row => row.barcode))];
-  return { replacements, excluded, excludedSerials: [...excludedSerials], reportedAt, mergedBarcodes, confirmedContinuations: confirmedContinuations.length };
+  return { replacements, skippedBranches, excluded, excludedSerials: [...excludedSerials], reportedAt, mergedBarcodes, confirmedContinuations: confirmedContinuations.length };
 }
