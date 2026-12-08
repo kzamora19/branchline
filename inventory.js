@@ -28,8 +28,10 @@
     const name = source.replace(/^([a-z][a-z0-9]{1,19})\s*-\s*/i, "");
     const branchCode = text(branch?.code).toUpperCase();
     const codeOnly = branchCode && source.toUpperCase() === branchCode;
+    const ilaganAlias = branchCode === "ILA" && normalizeName(branch?.name) === "ilagan" &&
+      /^(?:(?:1st\s+)?megasaver\s+)?ilagan\s*\(d\.alpha\)$/i.test(name.trim());
     if (!source || !branch || !codeOnly && (
-      !normalizeName(name) || normalizeName(name) !== normalizeName(branch.name) ||
+      !normalizeName(name) || (!ilaganAlias && normalizeName(name) !== normalizeName(branch.name)) ||
       prefix && branchCode && prefix[1].toUpperCase() !== branchCode
     )) throw new Error(`Report location "${source || "(blank)"}" does not match selected branch "${branch?.name || "(none)"}". Select the matching branch or correct its name/code before importing.`);
   }
