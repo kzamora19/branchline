@@ -1,4 +1,4 @@
-name: Rollback preflight policy (NO DEPLOY)
+name: Rollback preflight policy PR verification (NO DEPLOY)
 on:
   push:
     branches: [official-improvements-candidate-20261202]
