@@ -2778,6 +2778,11 @@
     const driveSources = summary.drive.sources.map(row => `<tr>${cells([row.source,row.kind,row.capture,row.uploaded,row.lastRestore,row.size])}</tr>`).join("")
       || '<tr><td colspan="6">No Google Drive sets reported yet.</td></tr>';
     const destinationRows = summary.destinations.map(row => `<tr>${cells([row.source,row.vault,row.drive,row.restore])}</tr>`).join("");
+    const egress=summary.egress;
+    const egressRows=egress?egress.scopes.map(row=>`<tr>${cells([row.name,row.logged,row.projected,row.next,row.budget])}</tr>`).join(""):"";
+    const egressPanel=egress?`<p><strong>${escapeHTML(egress.mode)}</strong> · Last reported: ${escapeHTML(egress.updated)} · ${egress.planOk?(egress.provisional?"Provisional plan":"Plan within configured limits"):"Plan requires review"}</p>
+      <div class="table-wrap"><table><thead><tr><th>Scope</th><th>Logged successful captures (30 days)</th><th>Monthly projection</th><th>Next database estimate</th><th>Backup budget</th></tr></thead><tbody>${egressRows}</tbody></table></div>
+      <p>Vault projected egress: ${escapeHTML(egress.vaultProjected)} / ${escapeHTML(egress.vaultBudget)}</p>`:"<p>No egress snapshot reported yet.</p>";
     const protectedCount = summary.sources.filter(row => row.healthy).length;
     const status = panel("System Health", "Verified backup status from the recovery registry and private runner.",
       `<div class="connected-metrics"><article class="connected-metric"><span>Vault projects verified within policy</span><strong>${protectedCount} / 4</strong></article><article class="connected-metric"><span>Private runner</span><strong>${summary.requestReady ? "Connected" : "Not connected"}</strong><small>Last check-in: ${escapeHTML(summary.lastRunnerPoll)}</small></article></div><div data-backup-live aria-live="polite">${backupLiveContent(summary)}</div>`, '<button class="button button-outline" type="button" data-open="maintenance-refresh">Refresh status</button>');
@@ -2796,6 +2801,9 @@
       <p class="an-note">Google Drive stores encrypted copies; Supabase Backup Vault remains the secondary copy and recovery registry. Restore dates are shown only after a successful isolated restore report.</p>
       <p><strong>Retention:</strong> ${escapeHTML(summary.retention)}</p>
       ${summary.failures.length ? `<p role="alert">${summary.failures.length} failed run(s) in recent history. Review the runner's Windows event log on the backup computer.</p>` : ""}
+      <h3>Backup egress monitoring</h3>
+      ${egressPanel}
+      <p class="an-note">Backup estimates from verified capture logs only; not actual Supabase billing usage. Ordinary app traffic, failed attempts and other organization activity are not included.</p>
       <h3>Recent capture runs</h3>
       <p class="an-note">Capture success is reported before Google Drive synchronization; check both destination statuses above.</p>
       <div class="table-wrap"><table><thead><tr><th>Type</th><th>Started</th><th>Result</th><th>Size</th><th>Duration</th><th>Failure code</th></tr></thead><tbody>${runs}</tbody></table></div>
