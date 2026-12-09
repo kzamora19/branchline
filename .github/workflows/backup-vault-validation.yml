@@ -2,10 +2,10 @@ name: Branchline encrypted backup vault (SYNTHETIC ONLY)
 on:
   push:
     branches: [official-improvements-candidate-20261202]
-    paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-unattended.ps1','scripts/backup-vault-enable-center.ps1','scripts/backup-vault-pin-drive.ps1','scripts/backup-vault-prepare-drive-restore.ps1','scripts/backup-vault-install-upgrade.ps1','tests/backup-vault-restore-local.test.mjs','tests/backup-vault.test.mjs','tests/backup-vault-drive.test.mjs','backup-center.js','tests/backup-center.test.cjs','tests/system-maintenance.test.cjs','supabase/system-maintenance-safety.sql','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
+    paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-unattended.ps1','scripts/backup-vault-enable-center.ps1','scripts/backup-vault-pin-drive.ps1','scripts/backup-vault-stage-oauth-copy.ps1','scripts/backup-vault-prepare-drive-restore.ps1','scripts/backup-vault-install-upgrade.ps1','tests/backup-vault-restore-local.test.mjs','tests/backup-vault.test.mjs','tests/backup-vault-drive.test.mjs','backup-center.js','tests/backup-center.test.cjs','tests/system-maintenance.test.cjs','supabase/system-maintenance-safety.sql','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
   pull_request:
     branches: [main, official-improvements-candidate-20261202]
-    paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-unattended.ps1','scripts/backup-vault-enable-center.ps1','scripts/backup-vault-pin-drive.ps1','scripts/backup-vault-prepare-drive-restore.ps1','scripts/backup-vault-install-upgrade.ps1','tests/backup-vault-restore-local.test.mjs','tests/backup-vault.test.mjs','tests/backup-vault-drive.test.mjs','backup-center.js','tests/backup-center.test.cjs','tests/system-maintenance.test.cjs','supabase/system-maintenance-safety.sql','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
+    paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-unattended.ps1','scripts/backup-vault-enable-center.ps1','scripts/backup-vault-pin-drive.ps1','scripts/backup-vault-stage-oauth-copy.ps1','scripts/backup-vault-prepare-drive-restore.ps1','scripts/backup-vault-install-upgrade.ps1','tests/backup-vault-restore-local.test.mjs','tests/backup-vault.test.mjs','tests/backup-vault-drive.test.mjs','backup-center.js','tests/backup-center.test.cjs','tests/system-maintenance.test.cjs','supabase/system-maintenance-safety.sql','supabase/backup-management-center.sql','supabase/tests/backup-management-center.test.sql','.github/workflows/backup-vault-validation.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -98,4 +98,12 @@ jobs:
           $tokens = $null
           $errors = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/backup-vault-install-upgrade.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { $errors | Out-String | Write-Error; exit 1 }
+
+      - name: Parse candidate OAuth ciphertext migration helper without live credentials
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/backup-vault-stage-oauth-copy.ps1'), [ref]$tokens, [ref]$errors)
           if ($errors.Count -gt 0) { $errors | Out-String | Write-Error; exit 1 }
