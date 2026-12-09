@@ -1,6 +1,7 @@
 import { detect, extractSheet, consolidate, dateISO, filenameYear, text, key, FIELDS, canonicalBrand, isAmbiguousBrand } from "./import-engine/core.mjs";
 
 export { FIELDS };
+export { stockBarcodeContinuations, prepareCentralInventoryReports, createCentralInventoryJobs } from "./branch-inventory-import.mjs";
 export const TYPES = {
   products: "Product catalog", memo: "Memo / kiosk memo", forecast: "Sales forecast",
   reference: "Sales database", inventory: "Inventory quantities", serials: "Serialized items",
@@ -306,7 +307,7 @@ export async function executeImportJobs(jobs, rpc, progress = () => {}) {
       if (/^(?:22[A-Z0-9]{3}|23[A-Z0-9]{3}|40[A-Z0-9]{3}|42501|42883|P0001|57014|PGRST202)$/.test(response.error.code || "")) job.status = "pending";
       throw new Error(`${job.label}: ${response.error.message}. Earlier completed steps remain saved.`);
     }
-    const countField = { import_products:"products", import_sales_history:"sales", import_unified_products: "products", import_unified_sales_history: "sales", import_daily_history: "days", import_daily_history_with_payments: "days" }[job.rpc];
+    const countField = { branchline_add_inventory_catalog:"products", import_ptg_location_quantities:"locations", import_products:"products", import_sales_history:"sales", import_unified_products: "products", import_unified_sales_history: "sales", import_daily_history: "days", import_daily_history_with_payments: "days" }[job.rpc];
     const snapshot = typeof response.data === "string" ? response.data : response.data?.snapshot;
     const validResult = countField ? Number.isSafeInteger(response.data?.[countField]) && response.data[countField] >= 0
       : job.rpc === "import_unified_inventory" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(snapshot || "");

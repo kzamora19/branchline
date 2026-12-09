@@ -277,3 +277,33 @@ test("complete PTG references retain zero-stock locations and reject an ambiguou
  const duplicate=rows.map((row,index)=>[...row.slice(0,-1),index===0?"central warehouse":0,row.at(-1)]);
  assert.throws(()=>prepareBranchInventoryReports(read(duplicate,"stock.xlsx"),serials,opts,inventory),/duplicate PTG reference location/i);
 });
+
+
+test("central inventory plans keep quantity-only reports independent, reuse paired coverage, and bound catalog writes",async()=>{
+ const {inspectWorkbook,prepareCentralInventoryReports,createCentralInventoryJobs,stockBarcodeContinuations}=await import("./unified-import.mjs");
+ const read=(rows,file)=>inspectWorkbook({SheetNames:["Data"],Sheets:{Data:{rows}}},file,file,{utils:{sheet_to_json:s=>s.rows}})[0];
+ const stock=read([["Item Code","Item Name","Santiago","Tuguegarao","Central Warehouse","Total"],
+ ["101","TV",1,2,3,6],["","TV variant",1,0,0,1],["102","Kettle",0,0,1,1]],"quantity.xlsx");
+ const serial=read([["Item Code","Item Name","Loc Code","serial No","tran Date"],
+ ["101","TV","STG - Santiago","A","2026-01-01"],["101","TV","STG - Santiago","B","2026-01-01"]],"serial.xlsx");
+ const stamp="2026-11-02T08:00:00+08:00";
+ for(const s of [stock,serial])Object.assign(s.config,{complete:true,reportDate:stamp,blankZero:true});
+ const opts={branches,today:"2026-11-02",references:true,catalog:true,confirmedContinuations:stockBarcodeContinuations(stock)};
+ assert.throws(()=>prepareCentralInventoryReports([stock],{...opts,confirmedContinuations:[]},inventory),/confirm/i);
+ const refs=prepareCentralInventoryReports([stock],opts,inventory);
+ assert.equal(refs.replacements.length,0);
+ assert.equal(refs.referenceLocations.length,3);
+ assert.equal(refs.catalogItems.length,2);
+ assert.equal(refs.referenceLocations.find(l=>l.name==="CENTRAL WAREHOUSE").items.length,2);
+ const paired=prepareCentralInventoryReports([stock,serial],{...opts,live:true},inventory);
+ assert.equal(paired.replacements.length,1);
+ assert.equal(paired.replacements[0].items.length,1);
+ assert.equal(paired.replacements[0].quantity,2);
+ assert.equal(paired.skippedBranches[0].branch,"two");
+ const jobs=createCentralInventoryJobs(paired);
+ assert.deepEqual(jobs.map(j=>j.rpc),["branchline_add_inventory_catalog","import_unified_inventory","import_ptg_location_quantities"]);
+ assert.equal(jobs[1].params.p_items[0].source_location,"Santiago");
+ assert.equal(jobs[1].params.p_items[0].srp,null);
+ assert.throws(()=>prepareCentralInventoryReports([stock],{...opts,live:true},inventory),/serialized/i);
+ assert.throws(()=>prepareCentralInventoryReports([stock,stock],opts,inventory),/exactly one/i);
+});
