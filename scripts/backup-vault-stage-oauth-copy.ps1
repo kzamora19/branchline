@@ -90,7 +90,7 @@ try {
     $candidatePassword = Read-Host "Enter NEW rclone candidate configuration password" -AsSecureString
     try { Set-PrivatePassword $candidatePassword } finally { $candidatePassword.Dispose() }
     # Only a separately named candidate folder is created. Never pin it yet.
-    $listing = @( (Invoke-Rclone $newConfig @("lsjson",$remote,"--dirs-only")) | ConvertFrom-Json )
+    $listing = (Invoke-Rclone $newConfig @("lsjson",$remote,"--dirs-only")) | ConvertFrom-Json
     $found = @($listing | Where-Object Name -eq $newName)
     if ($found.Count -gt 1) { throw "Duplicate candidate folder names; no upload performed." }
     if ($found.Count -eq 0) { [void](Invoke-Rclone $newConfig @("mkdir",($remote+$newName))) }
