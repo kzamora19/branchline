@@ -527,3 +527,17 @@ test("validated fallback unified inventory submits positive rows only when prese
  base.inventory[0].items[1].quantity=0;
  assert.equal(createImportJobs(base,()=> "fixture")[0].params.p_items.length,2);
 });
+
+test("annual MACSBE SalesForecast_w_srp uses source classification and SRP, not costs, monthly totals or Cur Inv",async()=>{
+ const row=(values)=>Object.assign(Array(43).fill(""),values);
+ const rows=[row({5:"QA COMPANY\nDivision : STG-QA BRANCH"}),[],[],[],
+ row({1:"Item Category",3:"Sub Category",6:"item Code",7:"Item Name",8:"Model",9:"Cost",10:"Srp",11:"Jan",13:"Feb",15:"Mar",17:"Apr",19:"May",21:"Jun",23:"Jul",25:"Aug",28:"Sep",30:"Oct",32:"Nov",34:"Dec",36:"T. Sell Out Qty",37:"T. Sell Out Amt",38:"Total Cost",39:"Cur Inv",40:"Open PO",41:"Forecast Qty",42:"Forecast Amt"}),
+ row({1:"TV",3:"LED",6:"00000001",7:"TCL QA MODEL A",8:"QA MODEL A",9:50,10:100,11:10,12:500,36:30,37:2000,39:40}),
+ row({6:"00000002",7:"TCL QA MODEL B",8:"QA MODEL B",9:70,10:120,11:5,39:50})];
+ const {inspectWorkbook}=await engine;
+ const source=inspectWorkbook({SheetNames:["SalesForecast_w_srp"],Sheets:{SalesForecast_w_srp:{rows,"!merges":[{s:{r:4,c:1},e:{r:4,c:2}},{s:{r:4,c:3},e:{r:4,c:5}},{s:{r:5,c:1},e:{r:6,c:2}},{s:{r:5,c:3},e:{r:6,c:5}}]}}},"QA 2026.xlsx","fixture",{utils:{sheet_to_json:s=>s.rows}})[0];
+ assert.equal(source.config.role,"forecast");assert.equal(Number(source.config.forecastYear),2026);
+ const result=await prepare([source]);assert.equal(result.valid,true,JSON.stringify(result.issues));
+ assert.equal(result.catalog.length,2);assert.equal(result.catalog[1].srp,120);assert.equal(result.catalog[1].category,"TV");assert.equal(result.catalog[1].sub_category,"LED");
+ assert.deepEqual(result.sales,[]);assert.deepEqual(result.inventory,[]);
+});

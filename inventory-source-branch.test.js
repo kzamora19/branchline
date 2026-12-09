@@ -328,3 +328,28 @@ test("central inventory scales a full 8,321-item quantity file without submittin
  assert.equal(catalog.length,42);
  assert.ok(catalog.every(job=>job.params.p_items.length<=200));
 });
+
+test("MACSBE December source-shaped sparse 66-location matrix pairs with a single-location serial export",async()=>{
+ const {inspectWorkbook,prepareCentralInventoryReports,stockBarcodeContinuations}=await import("./unified-import.mjs");
+ const cells=(entries)=>Object.assign(Array(74).fill(""),entries);
+ const stamp="2026-12-01T23:00:54+08:00";
+ const locs=Array.from({length:66},(_,i)=>({index:[5,6,7,8,10,11,...Array.from({length:60},(_,j)=>13+j)][i],name:i===0?"MEGASAVER SANTIAGO":i===1?"MEGASAVER TUGUEGARAO":"QA LOCATION "+i}));
+ const head=cells({1:"Item Code",2:"Item Name",73:"Total"});
+ for(const loc of locs)head[loc.index]=loc.name;
+ const rows=[[],[],cells({4:"QA BUSINESS\nMacArthur Highway\n12/1/2026 11:00:54 PM"}),[],[],cells({1:"INVENTORY REPORTS PER LOC. (WITH STOCKS ONLY)"}),[],head,
+ cells({1:"00000001",2:"QA TV",5:1,6:2,73:3}),cells({2:"QA TV variant",5:1,73:1}),
+ cells({1:"00000002",2:"QA FAN",6:4,73:4})];
+ const serials=[[],["","Report Name : List of Available Items\nExecute Date : 12/1/2026 11:01:06 PM"],[],[],
+ ["","item Code","item Name","Loc Code","serial No","","","tran Date","S.O.E","Age in Mos"],
+ ["","00000001","QA TV","STG   - MEGASAVER SANTIAGO","QA-1","","",46000],
+ ["","","","STG   - MEGASAVER SANTIAGO","QA-2","","",46000]];
+ const read=(rows,name,file)=>inspectWorkbook({SheetNames:[name],Sheets:{[name]:{rows}}},file,file,{utils:{sheet_to_json:s=>s.rows}})[0];
+ const q=read(rows,"InventoryReportPerLoc","quantity.xlsx"),s=read(serials,"AvailableSerializedItems","serial.xlsx");
+ assert.equal(q.reportDate,stamp);assert.equal(q.config.locationCols.length,66);assert.equal(s.reportDate,"2026-12-01T23:01:06+08:00");
+ assert.equal(stockBarcodeContinuations(q).length,1);
+ Object.assign(q.config,{complete:true,blankZero:true});Object.assign(s.config,{complete:true,reportDate:stamp});
+ const review=prepareCentralInventoryReports([q,s],{branches,today:"2026-12-01",live:true,references:true,catalog:true,confirmedContinuations:stockBarcodeContinuations(q)},inventory);
+ assert.equal(review.referenceLocations.length,66);assert.equal(review.replacements.length,1);
+ assert.equal(review.replacements[0].serialQuantity,2);assert.equal(review.replacements[0].quantity,2);
+ assert.equal(review.skippedBranches[0].branch,"two");assert.equal(review.catalogItems.length,2);
+});
