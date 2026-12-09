@@ -100,3 +100,42 @@ test("Backup Now readiness is explicit and unavailable by default", () => {
   assert.equal(summarizeBackupCenter({request_ready: true, last_runner_poll_at: "2026-12-08T09:00:00Z"}, format).requestReady, true);
   assert.equal(summarizeBackupCenter({request_ready: "true"}, format).requestReady, false);
 });
+
+test("destination comparison distinguishes verified Vault capture from Drive upload",()=>{
+ const sources=["sales","ptg","megaframe","flyer"].map(verified);
+ const row=(time)=>({capture_kind:"full",finished_at:iso(time),uploaded_at:iso("2026-12-03T00:00:00Z"),bytes:100});
+ const payload={sources,drive:{latest:{sales:row("2026-12-02T17:00:00Z"),ptg:row("2026-12-01T17:00:00Z"),megaframe:row("2026-12-02T18:00:00Z")}}};
+ const summary=summarizeBackupCenter(payload,format);
+ assert.equal(summary.matchingDestinationCount,1);
+ assert.deepEqual(summary.destinations.map(x=>x.drive),["Matching capture reported","Older copy; latest capture not confirmed","Different capture; verify status","Not reported"]);
+ assert.ok(summary.destinations.every(x=>x.vault==="Checksum verified"));
+ assert.equal(summarizeBackupCenter({...payload,sources:[...sources,sources[0]]},format).matchingDestinationCount,0);
+ assert.equal(summarizeBackupCenter({sources,drive:{latest:{sales:{...row("2026-12-02T17:00:00Z"),uploaded_at:null}}}},format).matchingDestinationCount,0);
+ assert.equal(summarizeBackupCenter({sources:[],drive:payload.drive},format).matchingDestinationCount,0);
+});
+
+test("live progress uses only verified checkpoints belonging to the current capture time",()=>{
+ const started=iso("2026-12-08T14:10:00Z"),generated_at=iso("2026-12-08T14:14:00Z");
+ const run={kind:"manual",outcome:"running",started_at:started,sources:["sales","ptg","megaframe","flyer"]};
+ const sources=["sales","ptg","megaframe","flyer"].map(verified);
+ sources[0].last_verified_capture_at=iso("2026-12-08T14:13:00Z");
+ const payload={generated_at,sources,runs:[run]};
+ const p=summarizeBackupCenter(payload,format).progress;
+ assert.equal(p.completed,1);assert.equal(p.total,4);assert.equal(p.elapsed,"4 min");
+ assert.deepEqual(p.projects.map(x=>x.verified),[true,false,false,false]);
+ assert.equal(summarizeBackupCenter({...payload,runs:[{...run,outcome:"succeeded"}]},format).progress,null);
+ assert.equal(summarizeBackupCenter({...payload,generated_at:iso("2026-12-09T00:00:00Z")},format).progress,null);
+ assert.equal(summarizeBackupCenter({...payload,sources:[...sources,sources[0]]},format).progress.completed,0);
+});
+
+test("egress monitoring accepts only known scope names and numeric measurements",()=>{
+ const a={name:"productionA",budget_bytes:3000000000,projected_bytes:2254251453,logged_bytes:1490566660,next_database_bytes:139460558};
+ const b={...a,name:"productionB",projected_bytes:1065716403};
+ const egress={mode:"organization",updated_at:iso("2026-12-08T14:20:00Z"),plan_ok:true,provisional:false,scopes:[a,b],vault_projected_bytes:1228202348,vault_budget_bytes:3221225472};
+ const e=summarizeBackupCenter({egress},format).egress;
+ assert.equal(e.scopes.length,2);assert.equal(e.planOk,true);
+ assert.equal(e.scopes[0].name,"Sales Tracker + PTG");
+ assert.equal(summarizeBackupCenter({egress:{...egress,scopes:[a,a]}},format).egress,null);
+ assert.equal(summarizeBackupCenter({egress:{...egress,scopes:[a,{...b,logged_bytes:"token=secret"}]}},format).egress,null);
+ assert.equal(summarizeBackupCenter({},format).egress,null);
+});

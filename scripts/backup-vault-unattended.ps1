@@ -311,11 +311,21 @@ function Invoke-CaptureRun($Paths, [string] $RunKind, [string] $Trigger, [string
     $kindForRun = $CaptureKind
     $wrapper = { param($g) & $groupCapture $g $kindForRun }.GetNewClosure()
     foreach ($group in $Groups) {
+        Write-Host "Capturing $group ($CaptureKind); exporting, encrypting and verifying Vault copy."
         $outcome = Invoke-GroupWithRetry $group $wrapper $script:RetryDelaysSeconds $Sleep
         $outcomes += $outcome
         if ($outcome.Ok) {
             Write-RunnerEvent 1001 Information "Backup $group verified on attempt $($outcome.Attempt)." $logFile
             Write-Host "Backup $group verified on attempt $($outcome.Attempt)."
+            # Publish completed project checkpoints with the same running run ID.
+            # Reporting remains optional and must never interrupt capture.
+            if ($Config.centerReporting) {
+                try {
+                    $checkpoint = @($outcomes | Where-Object { $_.Ok } | ForEach-Object { $_.Result })
+                    & $Report ($base + @{ outcome = "running"; results = $checkpoint })
+                }
+                catch { Write-RunnerEvent 1102 Warning "Backup Management Center progress report failed; capture continues." $logFile }
+            }
         }
         else {
             Write-RunnerEvent 1101 Error "Backup $group failed with $($outcome.Code) after $($outcome.Attempt) attempt(s)." $logFile
@@ -451,6 +461,34 @@ function Update-SchedulePlan($Paths, [string] $Node) {
         $why = if ($plan) { $plan.reasons -join "; " } else { "planner failed" }
         Write-RunnerEvent 1107 Warning "Measured sizes no longer fit the free-plan plan: $why. Retention is disabled for this run; the egress guard remains active." $log
         return $false
+    }
+}
+
+function Publish-EgressStatus($Paths, [string] $Node) {
+    $log = Join-Path $Paths.Logs "egress-guard.log"
+    $file = Join-Path $Paths.Logs "measurements.jsonl"
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return }
+    $reportFile = Join-Path $Paths.Logs ("egress-center-" + [guid]::NewGuid().ToString("N") + ".json")
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $lines = @(& $Node (Join-Path $Paths.Scripts "backup-vault-schedule-plan.mjs") center-egress $file 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        $json = $lines | Where-Object { $_ -match "^\{" } | Select-Object -Last 1
+        if ($code -ne 0 -or -not $json) { throw "Egress snapshot unavailable" }
+        Set-Content -LiteralPath $reportFile -Value $json -Encoding UTF8
+        $env:BRANCHLINE_CENTER_ENABLE = "OWNER_APPROVED_CENTER_REPORTING"
+        $ErrorActionPreference = "Continue"
+        & $Node (Join-Path $Paths.Scripts "backup-vault-center.mjs") egress-status $reportFile 2>&1 | Out-Null
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        if ($code -ne 0) { throw "Egress status report failed" }
+    }
+    catch { Write-RunnerEvent 1102 Warning "Backup egress status reporting unavailable; backup safeguards are unchanged." $log }
+    finally {
+        $ErrorActionPreference = $previous
+        Remove-Item -LiteralPath $reportFile -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -700,6 +738,7 @@ function Invoke-Unattended($Paths, [string] $RequestedMode, [string] $RequestedS
         }
         $env:BRANCHLINE_BACKUP_PROTECT_DAYS = $null
         $planApproved = Update-SchedulePlan $Paths $node
+        if ($config.centerReporting) { Publish-EgressStatus $Paths $node }
         $allowRetention = $exitCode -eq 0 -and $planApproved
         # Drive (primary) first, so Vault retention sees which sets have a verified Drive copy.
         Complete-BackupRun $Paths $node ([bool]$config.centerReporting) $allowRetention
@@ -778,7 +817,7 @@ function Invoke-SelfTest {
         Check ($script:calls["ptg"] -eq 3 -and ($script:sleeps -join ",") -eq "300,900") "Transient failure retried with backoff"
         Check ($script:calls["flyer"] -eq 1) "Key mismatch is not retried"
         $finalReport = $script:reports[-1]
-        Check ($script:reports.Count -eq 2 -and $script:reports[0].outcome -eq "running" -and $finalReport.outcome -eq "failed" -and $finalReport.failure -eq "RECOVERY_KEY_MISMATCH") "Center receives running and failed reports with a failure code"
+        Check ($script:reports.Count -eq 5 -and $script:reports[0].outcome -eq "running" -and @($script:reports[3].results).Count -eq 3 -and $finalReport.outcome -eq "failed" -and $finalReport.failure -eq "RECOVERY_KEY_MISMATCH") "Center receives running checkpoints and final failure code"
         $last = Get-Content -LiteralPath (Join-Path $paths.Logs "last-run.json") -Raw | ConvertFrom-Json
         Check ($last.outcome -eq "failed" -and @($last.results).Count -eq 3) "Local status records the outcome and measured sets"
         $logText = (Get-ChildItem $paths.Logs -Filter "run-*.log" | Get-Content -Raw)

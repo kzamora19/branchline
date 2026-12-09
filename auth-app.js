@@ -2761,6 +2761,15 @@
     return summary;
   }
 
+  function backupLiveContent(summary) {
+    const p=summary.progress;
+    if(!p)return '<p>'+escapeHTML(summary.activeRequest||"No current capture reported. Check recent capture runs and destination status.")+'</p>';
+    return '<p><strong>'+p.completed+' / '+p.total+' project captures reported verified</strong> · Elapsed: '+escapeHTML(p.elapsed)+'</p>'+
+      '<progress max="'+p.total+'" value="'+p.completed+'" aria-label="Verified project captures"></progress>'+
+      '<p>'+p.projects.map(row=>escapeHTML(row.source)+": "+(row.verified?"Verified":"Not yet reported verified")).join(" · ")+'</p>'+
+      '<p class="an-note">Project-level checkpoints, not byte-transfer progress. Google Drive synchronization is a separate stage.</p>';
+  }
+
   function maintenanceContent(summary) {
     const cells = values => values.map(value => `<td>${escapeHTML(value)}</td>`).join("");
     const sources = summary.sources.map(row => `<tr>${cells([row.source, row.status, row.lastCapture, row.lastFullCapture, row.lastRestore, row.size, row.duration])}</tr>`).join("");
@@ -2768,29 +2777,42 @@
       || '<tr><td colspan="6">No runs reported yet.</td></tr>';
     const driveSources = summary.drive.sources.map(row => `<tr>${cells([row.source,row.kind,row.capture,row.uploaded,row.lastRestore,row.size])}</tr>`).join("")
       || '<tr><td colspan="6">No Google Drive sets reported yet.</td></tr>';
+    const destinationRows = summary.destinations.map(row => `<tr>${cells([row.source,row.vault,row.drive,row.restore])}</tr>`).join("");
+    const egress=summary.egress;
+    const egressRows=egress?egress.scopes.map(row=>`<tr>${cells([row.name,row.logged,row.projected,row.next,row.budget])}</tr>`).join(""):"";
+    const egressPanel=egress?`<p><strong>${escapeHTML(egress.mode)}</strong> · Last reported: ${escapeHTML(egress.updated)} · ${egress.planOk?(egress.provisional?"Provisional plan":"Plan within configured limits"):"Plan requires review"}</p>
+      <div class="table-wrap"><table><thead><tr><th>Scope</th><th>Logged successful captures (30 days)</th><th>Monthly projection</th><th>Next database estimate</th><th>Backup budget</th></tr></thead><tbody>${egressRows}</tbody></table></div>
+      <p>Vault projected egress: ${escapeHTML(egress.vaultProjected)} / ${escapeHTML(egress.vaultBudget)}</p>`:"<p>No egress snapshot reported yet.</p>";
     const protectedCount = summary.sources.filter(row => row.healthy).length;
     const status = panel("System Health", "Verified backup status from the recovery registry and private runner.",
-      `<div class="connected-metrics"><article class="connected-metric"><span>Projects verified within policy</span><strong>${protectedCount} / 4</strong></article><article class="connected-metric"><span>Private runner</span><strong>${summary.requestReady ? "Connected" : "Not connected"}</strong><small>Last check-in: ${escapeHTML(summary.lastRunnerPoll)}</small></article></div>`, '<button class="button button-outline" type="button" data-open="maintenance-refresh">Refresh status</button>');
+      `<div class="connected-metrics"><article class="connected-metric"><span>Vault projects verified within policy</span><strong>${protectedCount} / 4</strong></article><article class="connected-metric"><span>Private runner</span><strong>${summary.requestReady ? "Connected" : "Not connected"}</strong><small>Last check-in: ${escapeHTML(summary.lastRunnerPoll)}</small></article></div><div data-backup-live aria-live="polite">${backupLiveContent(summary)}</div>`, '<button class="button button-outline" type="button" data-open="maintenance-refresh">Refresh status</button>');
     const backup = panel("Backup & Recovery", "Encrypted backup metadata only. Storage paths, contents, keys and credentials are never shown here.",
       `<div class="table-wrap"><table><thead><tr><th>Project</th><th>Status</th><th>Last verified backup</th><th>Last complete set (with files)</th><th>Last verified restore</th><th>Size</th><th>Duration</th></tr></thead><tbody>${sources}</tbody></table></div>
+      <h3>Latest capture across both destinations</h3>
+      <p><strong>Matching reported capture timestamps:</strong> ${summary.matchingDestinationCount} / 4. A matching timestamp is not an independent checksum or restore test.</p>
+      <div class="table-wrap"><table><thead><tr><th>Project</th><th>Supabase Vault</th><th>Google Drive</th><th>Last Drive restore verification</th></tr></thead><tbody>${destinationRows}</tbody></table></div>
       <p><strong>Next run:</strong> ${escapeHTML(summary.nextRun)}</p>
-      <p><strong>Vault capacity:</strong> ${escapeHTML(summary.capacity)}${summary.capacityWarning ? " — over 80% used; review retention before the next complete set." : ""}</p>
+      <p><strong>Supabase Backup Vault (secondary) capacity:</strong> ${escapeHTML(summary.capacity)}${summary.capacityWarning ? " — over 80% used; review retention before the next complete set." : ""}</p>
       <h3>Google Drive primary encrypted storage</h3>
-      <p><strong>Capacity:</strong> ${escapeHTML(summary.drive.capacity)}${summary.drive.capacityWarning ? " — over 80% of the 10 GB budget; review retention before the next upload." : ""}</p>
+      <p><strong>Capacity:</strong> ${escapeHTML(summary.drive.capacity)}${summary.drive.capacityWarning ? " — over 80% of the configured Drive backup budget; review retention before the next upload." : ""}</p>
       <p><strong>Last status update:</strong> ${escapeHTML(summary.drive.updated)}</p>
       ${summary.drive.failure ? `<p role="alert">Google Drive reported ${escapeHTML(summary.drive.failure.code)} at the ${escapeHTML(summary.drive.failure.step)} step (${escapeHTML(summary.drive.failure.at)}). The Supabase Backup Vault remains the secondary copy.</p>` : ""}
       <div class="table-wrap"><table><thead><tr><th>Project</th><th>Latest Drive set</th><th>Captured</th><th>Uploaded</th><th>Last Drive restore verification</th><th>Encrypted size</th></tr></thead><tbody>${driveSources}</tbody></table></div>
       <p class="an-note">Google Drive stores encrypted copies; Supabase Backup Vault remains the secondary copy and recovery registry. Restore dates are shown only after a successful isolated restore report.</p>
       <p><strong>Retention:</strong> ${escapeHTML(summary.retention)}</p>
       ${summary.failures.length ? `<p role="alert">${summary.failures.length} failed run(s) in recent history. Review the runner's Windows event log on the backup computer.</p>` : ""}
-      <h3>Recent runs</h3>
+      <h3>Backup egress monitoring</h3>
+      ${egressPanel}
+      <p class="an-note">Backup estimates from verified capture logs only; not actual Supabase billing usage. Ordinary app traffic, failed attempts and other organization activity are not included.</p>
+      <h3>Recent capture runs</h3>
+      <p class="an-note">Capture success is reported before Google Drive synchronization; check both destination statuses above.</p>
       <div class="table-wrap"><table><thead><tr><th>Type</th><th>Started</th><th>Result</th><th>Size</th><th>Duration</th><th>Failure code</th></tr></thead><tbody>${runs}</tbody></table></div>
 `);
     const request = panel("Back Up Now", "Request an encrypted backup; the existing automatic schedule stays unchanged.",
       `<form data-maintenance-backup-form>
       <p role="status">${summary.requestReady ? "Private runner connected." : "Back Up Now unavailable until the private runner checks in."} Last check-in: ${escapeHTML(summary.lastRunnerPoll)}.</p>
       ${summary.activeRequest ? `<p role="status">${escapeHTML(summary.activeRequest)}.</p>` : ""}
-      <p>Queues one encrypted backup of all four projects for the private runner. It runs when the backup computer next checks in, never in this browser.</p>
+      <p>Queues a complete encrypted backup of all four projects. The private runner captures and verifies the Supabase Backup Vault copy, then synchronizes the Google Drive primary copy when enrolled. Check both destinations below Backup & Recovery; a completed capture alone does not confirm Drive upload. The request runs on the backup computer, never in this browser.</p>
       <label class="field"><span>Type</span>${selectHTML("kind", [["manual", "Backup Now"], ["pre_release", "Pre-release backup"]], "manual", "required")}</label>
       <label class="field"><span>Reason</span><input name="reason" minlength="8" maxlength="200" required></label>
       <button class="button button-primary" type="submit" ${summary.requestReady && !summary.activeRequest ? "" : "disabled"}>Back Up Now</button><p class="dlg-error" data-backup-error role="alert" hidden></p><p data-backup-result role="status"></p></form>`);
@@ -2810,6 +2832,22 @@
       region.classList.remove("connected-panel");
       region.innerHTML = maintenanceContent(summary);
       const form = region.querySelector("[data-maintenance-backup-form]");
+      const live=region.querySelector("[data-backup-live]");
+      // Poll metadata only, without replacing the form or losing its inputs.
+      // Stop automatically when this page/session is no longer current.
+      const refreshLive=async()=>{
+        if(!stillCurrent())return;
+        try{
+          const latest=await loadBackupCenter();
+          if(!stillCurrent())return;
+          live.innerHTML=backupLiveContent(latest);
+        }catch{
+          if(!stillCurrent())return;
+          live.textContent="Live status could not be refreshed. Use Refresh status to retry.";
+        }
+        if(stillCurrent())setTimeout(refreshLive,15000);
+      };
+      setTimeout(refreshLive,15000);
       form.addEventListener("submit", async event => {
         event.preventDefault();
         if (!stillCurrent() || !summary.requestReady || summary.activeRequest || workspaceWrites || !form.reportValidity()) return;

@@ -117,6 +117,22 @@ export function sendDriveStatus(status){
  centerSql(centerConnection(),"select branchline_private.backup_runner_drive_status("+sqlString(JSON.stringify(status))+"::jsonb);\n");
 }
 
+export function buildEgressCenterStatus(input){
+ assert(input&&typeof input==="object"&&!Array.isArray(input)&&Object.keys(input).length===7&&Object.keys(input).every(k=>["updated_at","mode","plan_ok","provisional","scopes","vault_projected_bytes","vault_budget_bytes"].includes(k)),"Invalid egress report");
+ assert(["combined","organization"].includes(input.mode)&&typeof input.plan_ok==="boolean"&&typeof input.provisional==="boolean"&&Array.isArray(input.scopes),"Invalid egress mode");
+ const names=input.mode==="combined"?["combined"]:["productionA","productionB"];
+ assert(input.scopes.length===names.length&&names.every(n=>input.scopes.filter(s=>s?.name===n).length===1),"Invalid egress scope mapping");
+ const scopes=input.scopes.map(s=>{
+  assert(Object.keys(s).length===5&&Object.keys(s).every(k=>["name","budget_bytes","projected_bytes","logged_bytes","next_database_bytes"].includes(k))&&s.budget_bytes>0,"Invalid egress scope");
+  return {name:s.name,budget_bytes:count(s.budget_bytes),projected_bytes:count(s.projected_bytes),logged_bytes:count(s.logged_bytes),next_database_bytes:count(s.next_database_bytes)};
+ });
+ assert(input.vault_budget_bytes>0,"Invalid vault budget");
+ return {updated_at:iso(input.updated_at),mode:input.mode,plan_ok:input.plan_ok,provisional:input.provisional,scopes,vault_projected_bytes:count(input.vault_projected_bytes),vault_budget_bytes:count(input.vault_budget_bytes)};
+}
+export function sendEgressStatus(input){
+ centerSql(centerConnection(),"select branchline_private.backup_runner_egress_status("+sqlString(JSON.stringify(buildEgressCenterStatus(input)))+"::jsonb);\n");
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   if(process.argv[2]==="claim")console.log(JSON.stringify(claimRequest()));
@@ -126,6 +142,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   }else if(process.argv[2]==="drive-status"){
    const input=parseCenterReport(await readFile(process.argv[3],"utf8"));
    sendDriveStatus(buildDriveCenterStatus(input));
-  }else throw Error("Use claim, report <run.json> or drive-status <status.json>");
+  }else if(process.argv[2]==="egress-status"){
+   sendEgressStatus(parseCenterReport(await readFile(process.argv[3],"utf8")));
+  }else throw Error("Use claim, report <run.json>, drive-status <status.json> or egress-status <status.json>");
  }catch(e){console.error(e instanceof Error?e.message:"Backup Management Center update failed");process.exitCode=1;}
 }

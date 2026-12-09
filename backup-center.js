@@ -89,12 +89,47 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
     && /^[A-Z][A-Z0-9_]{2,63}$/.test(drivePayload.failure.code || "")
     ? { step: drivePayload.failure.step, code: drivePayload.failure.code, at: when(drivePayload.failure.at, format) } : null;
   const rawSources = Array.isArray(payload?.sources) ? payload.sources : [];
+  // A capture result and a Drive upload are distinct stages. Compare the
+  // reported capture times, never infer that capture success implies upload.
+  const destinations = Object.entries(SOURCE_LABELS).map(([group,source])=>{
+    const rows=rawSources.filter(row=>row.source_group===group);
+    const vault=rows.length===1?rows[0]:null;
+    const drive=drivePayload.latest?.[group];
+    const v=Date.parse(vault?.last_verified_capture_at||""),d=Date.parse(drive?.finished_at||"");
+    const uploaded=Date.parse(drive?.uploaded_at||"");
+    const haveVault=Number.isFinite(v)&&vault.status!=="NO_BACKUP"&&Object.hasOwn(STATUS_LABELS,vault.status);
+    const haveDrive=Number.isFinite(d)&&Number.isFinite(uploaded)&&uploaded>=d&&Object.hasOwn(DRIVE_KIND_LABELS,drive?.capture_kind);
+    const matched=haveVault&&haveDrive&&v===d;
+    const driveStatus= !haveDrive?"Not reported":!haveVault?"Copy reported; Vault comparison unavailable":matched?"Matching capture reported":d<v?"Older copy; latest capture not confirmed":"Different capture; verify status";
+    return {source,vault:haveVault?"Checksum verified":"Not confirmed",drive:driveStatus,matched,restore:when(drive?.restore_verified_at,format)};
+  });
   const reportedGroups = new Set(rawSources.map(row => row.source_group));
   const allHealthy = rawSources.length === Object.keys(SOURCE_LABELS).length &&
     Object.keys(SOURCE_LABELS).every(group => reportedGroups.has(group)) && sources.every(row => row.healthy);
   const anyCapture = sources.some(row => row.lastCapture !== "Never");
+  const ep=payload?.egress;
+  const scopeNames={combined:"Combined production",productionA:"Sales Tracker + PTG",productionB:"MegaFrame + MegaFlyer"};
+  const validBytes=n=>Number.isSafeInteger(n)&&n>=0;
+  const egress=ep&&["combined","organization"].includes(ep.mode)&&Array.isArray(ep.scopes)&&Number.isFinite(Date.parse(ep.updated_at||""))&&typeof ep.plan_ok==="boolean"&&typeof ep.provisional==="boolean"&&validBytes(ep.vault_projected_bytes)&&validBytes(ep.vault_budget_bytes)&&ep.vault_budget_bytes>0
+    &&ep.scopes.length===(ep.mode==="combined"?1:2)&&new Set(ep.scopes.map(s=>s?.name)).size===ep.scopes.length&&ep.scopes.every(s=>(ep.mode==="combined"?s?.name==="combined":["productionA","productionB"].includes(s?.name))&&[s.budget_bytes,s.projected_bytes,s.logged_bytes,s.next_database_bytes].every(validBytes)&&s.budget_bytes>0)
+    ?{mode:ep.mode==="combined"?"Combined safety guard":"Organization-specific safety guards",updated:when(ep.updated_at,format),planOk:ep.plan_ok,provisional:ep.provisional,scopes:ep.scopes.map(s=>({name:scopeNames[s.name],budget:bytes(s.budget_bytes),projected:bytes(s.projected_bytes),logged:bytes(s.logged_bytes),next:bytes(s.next_database_bytes)})),vaultProjected:bytes(ep.vault_projected_bytes),vaultBudget:bytes(ep.vault_budget_bytes)}:null;
+  const latestRun=Array.isArray(payload?.runs)?payload.runs[0]:null;
+  const started=Date.parse(latestRun?.started_at||"");
+  const runGroups=Array.isArray(latestRun?.sources)?[...new Set(latestRun.sources.filter(g=>Object.hasOwn(SOURCE_LABELS,g)))]:[];
+  const active=latestRun?.outcome==="running"&&Number.isFinite(started)&&Number.isFinite(generatedAt)&&generatedAt>=started&&generatedAt-started<6*3600000&&runGroups.length>0;
+  const progress=active?{
+    started:when(latestRun.started_at,format),
+    elapsed:duration((generatedAt-started)/1000),
+    projects:runGroups.map(g=>{
+      const reports=rawSources.filter(row=>row.source_group===g);
+      return {source:SOURCE_LABELS[g],verified:reports.length===1&&Date.parse(reports[0].last_verified_capture_at||"")>=started};
+    })
+  }:null;
+  if(progress){progress.completed=progress.projects.filter(row=>row.verified).length;progress.total=progress.projects.length;}
+
   return {
-    sources, runs, schedule, failures,
+    sources, runs, schedule, failures, destinations, progress, egress,
+    matchingDestinationCount: destinations.filter(row=>row.matched).length,
     requestReady: payload?.request_ready === true,
     lastRunnerPoll: when(payload?.last_runner_poll_at, format),
     drive: {

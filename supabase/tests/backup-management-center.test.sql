@@ -138,5 +138,29 @@ do $qa$declare old_capture timestamptz; old_drive jsonb; old_capacity bigint;beg
  if (select drive from branchline_private.backup_center_state where id=true) is distinct from old_drive then
   raise exception 'Older Drive status replaced newer status';end if;
 end $qa$;
+-- Egress reports are private, bounded metadata; reject unknown keys and duplicate scopes.
+do $qa$declare p jsonb; before jsonb; rejected boolean := false;begin
+ p := jsonb_build_object('updated_at',now(),'mode','organization','plan_ok',true,'provisional',false,
+ 'scopes',jsonb_build_array(
+ jsonb_build_object('name','productionA','budget_bytes',3000000000,'projected_bytes',2254251453,'logged_bytes',1490566660,'next_database_bytes',139460558),
+ jsonb_build_object('name','productionB','budget_bytes',3000000000,'projected_bytes',1065716403,'logged_bytes',664148289,'next_database_bytes',22602392)),
+ 'vault_projected_bytes',1228202348,'vault_budget_bytes',3221225472);
+ perform branchline_private.backup_runner_egress_status(p);
+ select egress into before from branchline_private.backup_center_state where id=true;
+ if before is distinct from p then raise exception 'Egress status not recorded';end if;
+ begin perform branchline_private.backup_runner_egress_status(p || jsonb_build_object('token','private'));exception when sqlstate '22023' then rejected:=true;end;
+ if not rejected then raise exception 'Unexpected egress fields accepted';end if;
+ rejected:=false;
+ begin perform branchline_private.backup_runner_egress_status(jsonb_set(p,'{scopes,1,name}','"productionA"'::jsonb));exception when sqlstate '22023' then rejected:=true;end;
+ if not rejected then raise exception 'Duplicate egress scope accepted';end if;
+ perform branchline_private.backup_runner_egress_status(p || jsonb_build_object('updated_at',now()-interval '1 day','plan_ok',false));
+ if (select egress from branchline_private.backup_center_state where id=true) is distinct from before then raise exception 'Older egress report overwrote newer status';end if;
+ if has_function_privilege('authenticated','branchline_private.backup_runner_egress_status(jsonb)','EXECUTE') or has_function_privilege('anon','branchline_private.backup_runner_egress_status(jsonb)','EXECUTE') then raise exception 'Public egress writer exposed';end if;
+end $qa$;
+set local role authenticated;
+do $qa$begin
+ if public.branchline_backup_center()->'egress'->>'mode' <> 'organization' then raise exception 'Authorized egress snapshot missing';end if;
+end $qa$;
+reset role;
 rollback;
 select 'PASS: backup center admin-operator authorization, metadata-only reporting, overlap and replay protection' as evidence;

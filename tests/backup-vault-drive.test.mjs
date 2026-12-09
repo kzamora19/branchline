@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {cpSync,existsSync,mkdirSync,readdirSync,rmSync,statSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {syncToDrive,fetchFromDrive,markRestoreVerified,selectDriveRetention,readLedger,driveStatus,DRIVE_REMOTE,DRIVE_ROOT,budgetBytes} from "../scripts/backup-vault-drive.mjs";
+import {syncToDrive,fetchFromDrive,markRestoreVerified,selectDriveRetention,readLedger,driveStatus,DRIVE_REMOTE,DRIVE_ROOT,budgetBytes,driveCommandArgs,resolveDriveRouting} from "../scripts/backup-vault-drive.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const KEY="a".repeat(64);
@@ -110,4 +110,29 @@ test("Drive retention keeps everything below 80% and never prunes without a rest
  assert.ok(!prune.includes(sha(42)),"base of an expiring database set stays until the dependent is gone");
  assert.equal(budgetBytes({}),10*1024**3);
  assert.throws(()=>budgetBytes({BRANCHLINE_DRIVE_BUDGET_BYTES:String(200*1024**3)}),/between 1 GB and 100 GB/);
+});
+
+ test("optional Drive folder ID pins all vault operations without changing legacy paths",()=>{
+ const prefix=DRIVE_REMOTE+":"+DRIVE_ROOT,id="synthetic-folder-id-123";
+ const original=["copy","C:/local",prefix+"/sales/set","--immutable"];
+ assert.deepEqual(driveCommandArgs(original,{}),original);
+ const env={BRANCHLINE_DRIVE_ROOT_FOLDER_ID:id};
+ assert.deepEqual(driveCommandArgs(original,env),["copy","C:/local",DRIVE_REMOTE+":sales/set","--immutable","--drive-root-folder-id",id]);
+ assert.deepEqual(driveCommandArgs(["size",prefix,"--json"],env),["size",DRIVE_REMOTE+":","--json","--drive-root-folder-id",id]);
+ assert.deepEqual(driveCommandArgs(["copy",prefix+"/sales/set","C:/restore"],env),["copy",DRIVE_REMOTE+":sales/set","C:/restore","--drive-root-folder-id",id]);
+ assert.deepEqual(driveCommandArgs(["purge",prefix+"/sales/set"],env),["purge",DRIVE_REMOTE+":sales/set","--drive-root-folder-id",id]);
+ assert.deepEqual(driveCommandArgs(["copyto","ledger.json",prefix+"/registry/drive-ledger.json"],env),["copyto","ledger.json",DRIVE_REMOTE+":registry/drive-ledger.json","--drive-root-folder-id",id]);
+ assert.throws(()=>driveCommandArgs(original,{BRANCHLINE_DRIVE_ROOT_FOLDER_ID:"../invalid"}),/Invalid Drive vault folder ID/);
+ });
+
+test("local folder pin persists across scheduled and restore processes and rejects conflicts",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"drive-pin-")),config=join(root,"rclone.conf"),pin=join(root,"drive-root-folder-id.txt"),id="synthetic-folder-id-123";
+ try{
+  assert.equal(resolveDriveRouting({RCLONE_CONFIG:config}).BRANCHLINE_DRIVE_ROOT_FOLDER_ID,undefined);
+  await writeFile(pin,id+"\n");
+  assert.equal(resolveDriveRouting({RCLONE_CONFIG:config}).BRANCHLINE_DRIVE_ROOT_FOLDER_ID,id);
+  assert.throws(()=>resolveDriveRouting({RCLONE_CONFIG:config,BRANCHLINE_DRIVE_ROOT_FOLDER_ID:"different-folder-id-123"}),/Conflicting/);
+  await writeFile(pin,"");
+  assert.throws(()=>resolveDriveRouting({RCLONE_CONFIG:config}),/Invalid Drive vault folder ID sidecar/);
+ }finally{await rm(root,{recursive:true,force:true});}
 });
