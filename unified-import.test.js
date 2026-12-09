@@ -519,3 +519,11 @@ test("official application sources and offline cache include the import modules"
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
   for (const name of ["unified-import.mjs", "unified-import-ui.mjs", "import-engine/core.mjs", "import-engine/brand-reference.mjs"]) assert.ok(sw.includes(`"./${name}"`), name);
 });
+
+test("validated fallback unified inventory submits positive rows only when present",async()=>{
+ const {createImportJobs}=await engine;
+ const base={valid:true,catalog:[],sales:[],daily:[],inventory:[{branch:"one",source:"stock",reportedAt:"2026-11-02T08:00:00+08:00",items:[{barcode:"1",quantity:0},{barcode:"2",quantity:1}]}]};
+ assert.deepEqual(createImportJobs(base,()=> "fixture")[0].params.p_items,[{barcode:"2",quantity:1}]);
+ base.inventory[0].items[1].quantity=0;
+ assert.equal(createImportJobs(base,()=> "fixture")[0].params.p_items.length,2);
+});

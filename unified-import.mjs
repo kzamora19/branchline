@@ -275,8 +275,14 @@ export function createImportJobs(preview, uuid) {
     chunks(entry.rows, 400, rows => jobs.push({ label: `Daily totals: ${entry.source} (${rows.length} days)`, rpc: "import_daily_history_with_payments",
       params: { p_batch: batch, p_label: entry.source.slice(0, 80), p_file: entry.source, p_branch: entry.branch, p_rows: rows } }));
   }
-  for (const entry of preview.inventory) jobs.push({ label: `Replace inventory: ${entry.branch}`, rpc: "import_unified_inventory",
-    params: { p_branch: entry.branch, p_reported_at: entry.reportedAt, p_files: entry.source, p_items: entry.items } });
+  for (const entry of preview.inventory) {
+    // The validated complete replacement already zeroes omitted products.
+    // Keep full all-zero payloads for compatibility with the legacy writer.
+    const nonzero=entry.items.filter(item=>item.quantity>0);
+    jobs.push({ label: `Replace inventory: ${entry.branch}`, rpc: "import_unified_inventory",
+      params: { p_branch: entry.branch, p_reported_at: entry.reportedAt, p_files: entry.source,
+        p_items: nonzero.length ? nonzero : entry.items } });
+  }
   return jobs.map(job => ({ ...job, status: "pending", result: null }));
 }
 
