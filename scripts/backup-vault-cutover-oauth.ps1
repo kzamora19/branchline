@@ -120,14 +120,14 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Could not protect rollback directory." }
         $targets = @($config,$secret,$pin)
         foreach ($p in $targets) { Copy-Item -LiteralPath $p -Destination (Join-Path $rollback ([IO.Path]::GetFileName($p))) }
-        $prepared = @($config+".cutover-new",$secret+".cutover-new",$pin+".cutover-new")
+        $prepared = @(($config+".cutover-new"),($secret+".cutover-new"),($pin+".cutover-new"))
         foreach ($p in $prepared) { if (Test-Path -LiteralPath $p) { throw "Prior cutover temporary file exists; review before retry." } }
         Copy-Item -LiteralPath $candidate -Destination $prepared[0]
         [IO.File]::WriteAllText($prepared[1],(ConvertFrom-SecureString -SecureString $newPassword),[Text.Encoding]::ASCII)
         [IO.File]::WriteAllText($prepared[2],$CandidateFolderId,[Text.Encoding]::ASCII)
         Write-Host "Rollback credentials saved in: $rollback"
         for ($i=0; $i -lt $targets.Count; $i++) {
-            [IO.File]::Replace($prepared[$i],$targets[$i],$null)
+            [IO.File]::Replace($prepared[$i],$targets[$i],(Join-Path $rollback ("replaced-"+[IO.Path]::GetFileName($targets[$i]))))
             $replaced += $targets[$i]
         }
         # Test actual installed config/password and installed folder routing
