@@ -259,7 +259,7 @@ export function prepareCentralInventoryReports(sheets, options, inventoryApi) {
   const sourceNames=stock.config.locationCols?.length ? stock.config.locationCols.map(l=>l.name)
     : [...new Set(parsed.inventory.map(row=>row.location))];
   return {...paired,reportedAt,source:[stock,...(live?serials:[])].map(s=>s.file+" :: "+s.name).join(" + "),
-    catalogItems,referenceLocations:references?buildReferenceLocations(parsed.inventory,sourceNames):[],
+    catalogItems,sourceProducts:Object.fromEntries(parsed.products.map(p=>[inventoryApi.code(p.barcode).toUpperCase(),text(p.description)])),referenceLocations:references?buildReferenceLocations(parsed.inventory,sourceNames):[],
     confirmedContinuations:candidates.length};
 }
 
@@ -270,7 +270,7 @@ export function createCentralInventoryJobs(review) {
     params:{p_items:review.catalogItems.slice(i,i+200)}});
   for(const entry of review.replacements)jobs.push({rpc:"import_unified_inventory",label:"Replace inventory: "+entry.name,
     params:{p_branch:entry.branch,p_reported_at:review.reportedAt,p_files:review.source,
-      p_items:entry.items.map(({keepDescription,...item})=>({...item,source_location:entry.location,category:null,sub_category:null,srp:null}))}});
+      p_items:entry.items.map(({keepDescription,...item})=>({...item,description:review.sourceProducts[item.barcode.toUpperCase()]||item.description,brand:"",source_location:entry.location,category:null,sub_category:null,srp:null}))}});
   if(review.referenceLocations.length)jobs.push({rpc:"import_ptg_location_quantities",
     label:"Branchline reference quantities · "+review.referenceLocations.length+" locations",
     params:{p_reported_at:review.reportedAt,p_locations:review.referenceLocations}});

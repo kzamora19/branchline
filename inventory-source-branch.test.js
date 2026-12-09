@@ -307,3 +307,24 @@ test("central inventory plans keep quantity-only reports independent, reuse pair
  assert.throws(()=>prepareCentralInventoryReports([stock],{...opts,live:true},inventory),/serialized/i);
  assert.throws(()=>prepareCentralInventoryReports([stock,stock],opts,inventory),/exactly one/i);
 });
+
+
+test("central inventory scales a full 8,321-item quantity file without submitting zero rows to live stock",async()=>{
+ const {inspectWorkbook,prepareCentralInventoryReports,createCentralInventoryJobs}=await import("./unified-import.mjs");
+ const read=(rows,file)=>inspectWorkbook({SheetNames:["Data"],Sheets:{Data:{rows}}},file,file,{utils:{sheet_to_json:s=>s.rows}})[0];
+ const rows=[["Item Code","Item Name","Santiago","Tuguegarao","Total"]];
+ for(let i=0;i<8321;i++)rows.push([String(100000+i).padStart(8,"0"),"Product "+i,i<836?1:0,0,i<836?1:0]);
+ const stock=read(rows,"quantity.xlsx");
+ const serial=read([["Item Code","Item Name","Loc Code","serial No","tran Date"],["00100000","Product 0","STG - Santiago","SERIAL-QA","2026-01-01"]],"serial.xlsx");
+ const stamp="2026-11-02T08:00:00+08:00";
+ for(const s of [stock,serial])Object.assign(s.config,{complete:true,reportDate:stamp,blankZero:true});
+ const review=prepareCentralInventoryReports([stock,serial],{branches,today:"2026-11-02",live:true,references:true,catalog:true},inventory);
+ assert.equal(review.catalogItems.length,8321);
+ assert.equal(review.replacements[0].items.length,836);
+ assert.equal(review.replacements[0].quantity,836);
+ assert.equal(review.referenceLocations.find(l=>l.name==="TUGUEGARAO").items.length,0);
+ const jobs=createCentralInventoryJobs(review);
+ const catalog=jobs.filter(job=>job.rpc==="branchline_add_inventory_catalog");
+ assert.equal(catalog.length,42);
+ assert.ok(catalog.every(job=>job.params.p_items.length<=200));
+});
