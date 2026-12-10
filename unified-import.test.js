@@ -547,7 +547,7 @@ test("classification-only original sources keep explicit memo brand/category and
  const memo=await sheet([["BRAND","CATEGORY","BARCODE","MODEL","SRP"],["TCL","TV","101","QA TV",100],["QA","AIRCON","102","QA AC",200]],"MemoList","memo.xlsx",{role:"memo",validFrom:"2026-10-01",validTo:"2026-10-31",memoNumber:"QA-1"});
  const forecast=await sheet([["Item Category","Sub Category","item Code","Item Name","SRP"],["TV","LED","101","QA TV",90],["TV","LCD","102","QA AC",90],["TV","LED","103","NO BRAND",90]],"SalesForecast_w_srp","2026.xlsx",{role:"forecast",forecastYear:2026},"1");
  const review=prepareClassificationEvidence([forecast,memo],"2026-11-02");
- assert.deepEqual(review.rows.map(({barcode,brand,category,sub_category})=>({barcode,brand,category,sub_category})),[{barcode:"00000101",brand:"TCL",category:"TV",sub_category:"LED"},{barcode:"00000102",brand:"QA",category:"AIRCON",sub_category:""}]);
+ assert.deepEqual(review.rows.map(({barcode,brand,category,sub_category})=>({barcode,brand,category,sub_category})),[{barcode:"00000101",brand:"TCL",category:"TV",sub_category:"LED"},{barcode:"00000102",brand:"QA",category:"AIRCON",sub_category:""},{barcode:"00000103",brand:"",category:"TV",sub_category:"LED"}]);
  assert.ok(review.rows.every(row=>!Object.hasOwn(row,"srp")&&!Object.hasOwn(row,"description")));
  assert.deepEqual(prepareClassificationEvidence([memo,forecast],"2026-11-02").rows,review.rows);
 });

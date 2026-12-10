@@ -341,7 +341,7 @@ begin
  if jsonb_array_length(p_items) not between 1 and 200 then raise exception using errcode='22023',message='Review 1–200 products per step';end if;
  if exists(select 1 from jsonb_to_recordset(p_items) x(barcode text,brand text,category text,sub_category text,evidence text)
  where coalesce(public.normalize_barcode(x.barcode),'') !~ '^[A-Za-z0-9-]{1,64}$'
- or coalesce(upper(btrim(x.brand)),'') in ('','UNCLASSIFIED') or coalesce(upper(btrim(x.category)),'') in ('','UNCLASSIFIED')
+ or coalesce(upper(btrim(x.brand)),'')='UNCLASSIFIED' or coalesce(upper(btrim(x.category)),'') in ('','UNCLASSIFIED')
  or length(x.brand)>120 or length(x.category)>160 or length(coalesce(x.sub_category,''))>160
  or coalesce(length(btrim(x.evidence)),0) not between 1 and 240)
  or exists(select 1 from jsonb_to_recordset(p_items) x(barcode text) group by public.normalize_barcode(x.barcode) having count(*)>1)
@@ -353,12 +353,12 @@ begin
    where p.dealer_id=a.dealer_id and p.active order by p.id for update of p;
  end if;
  with evidence as (
-  select public.normalize_barcode(x.barcode) barcode,upper(btrim(x.brand)) brand,upper(btrim(x.category)) category,
+  select public.normalize_barcode(x.barcode) barcode,nullif(upper(btrim(coalesce(x.brand,''))),'') brand,upper(btrim(x.category)) category,
   nullif(upper(btrim(coalesce(x.sub_category,''))),'') sub_category
   from jsonb_to_recordset(p_items) x(barcode text,brand text,category text,sub_category text)
  ), matched as (
   select p.id,p.barcode,p.brand,p.category,p.sub_category,
-   public.confirmed_product_brand(x.brand,p.model_description) candidate_brand,x.category candidate_category,
+   case when x.brand is not null then public.confirmed_product_brand(x.brand,p.model_description) end candidate_brand,x.category candidate_category,
    case when x.sub_category='UNCLASSIFIED' then null else x.sub_category end candidate_sub,
    coalesce(upper(btrim(p.brand)),'') in ('','UNCLASSIFIED') missing_brand,
    coalesce(upper(btrim(p.category)),'') in ('','UNCLASSIFIED') missing_category,
@@ -366,8 +366,8 @@ begin
   from public.products p join evidence x on p.barcode=x.barcode
   where p.dealer_id=a.dealer_id and p.active
  ), eligible as (
-  select *, (upper(btrim(candidate_brand)) not in ('','UNCLASSIFIED','LA','AMERICAN','FISHER','G')
-   and (missing_brand or upper(btrim(brand))=upper(btrim(candidate_brand)))
+  select *, ((candidate_brand is null or upper(btrim(candidate_brand)) not in ('','UNCLASSIFIED','LA','AMERICAN','FISHER','G'))
+   and (candidate_brand is null or missing_brand or upper(btrim(brand))=upper(btrim(candidate_brand)))
    and (missing_category or upper(btrim(category))=candidate_category)) compatible
   from matched
  ), changes as (
@@ -471,7 +471,7 @@ create or replace function public.branchline_unified_inventory_v2_capability()
 returns jsonb language plpgsql security invoker set search_path='' as $function$
 begin
  if (public.unified_import_capabilities()->>'version')::int<>1 then raise exception 'Unified import unavailable';end if;
- return jsonb_build_object('version',2,'catalog_insert_only',true,'reference_receipts',true,'classification_fill_only',true,'preserves_dependent_history',true);
+ return jsonb_build_object('version',2,'catalog_insert_only',true,'reference_receipts',true,'classification_fill_only',true,'classification_category_only',true,'preserves_dependent_history',true);
 end $function$;
 revoke all on function public.branchline_unified_inventory_v2_capability() from public,anon;
 grant execute on function public.branchline_unified_inventory_v2_capability() to authenticated;

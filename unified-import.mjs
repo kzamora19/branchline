@@ -292,13 +292,16 @@ export function prepareClassificationEvidence(sheets, asOf) {
     const memo=records.filter(r=>r.role==="memo"&&r.brand);
     const newest=memo.map(r=>r.date).sort().at(-1);
     const full=records.filter(r=>r.brand);
-    const primary=memo.length?memo.filter(r=>r.date===newest):full;
-    const pair=new Set(primary.map(r=>JSON.stringify([r.brand,r.category])));
-    if(pair.size!==1){
-      issues.push({severity:"WARNING",message:pair.size?"Conflicting supplied brand/category for "+barcode+"; no repair prepared.":"No supplied brand for "+barcode+"; no repair prepared."});
+    // Forecast exports often have no brand column. Agreeing explicit
+    // category evidence can still repair category/subcategory independently.
+    const primary=memo.length?memo.filter(r=>r.date===newest):full.length?full:records;
+    const cats=new Set(primary.map(r=>r.category)),brands=new Set(primary.map(r=>r.brand).filter(Boolean));
+    if(cats.size!==1||brands.size>1){
+      issues.push({severity:"WARNING",message:"Conflicting supplied brand/category for "+barcode+"; no repair prepared."});
       continue;
     }
-    const [brand,category]=JSON.parse([...pair][0]);
+    const brand=[...brands][0]||"",category=[...cats][0];
+    if(!brand)issues.push({severity:"INFO",message:"Category-only evidence for "+barcode+"; missing brand remains unchanged."});
     // Subcategory from an agreeing explicit source only. If a forecast has
     // no brand column, exact barcode + agreeing category is sufficient.
     const compatible=records.filter(r=>r.category===category&&(!r.brand||r.brand===brand)&&r.sub_category);
