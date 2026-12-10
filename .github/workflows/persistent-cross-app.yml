@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/first-megasaver-ptg
-          ref: f3ee704ffeb64d04489d41785136c3e3c361e7d1
+          ref: 02819dcc8297f826b042a7099e31454c4e6d6b54
           path: integration/ptg
           persist-credentials: false
       - uses: actions/checkout@v4
