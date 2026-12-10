@@ -7,8 +7,8 @@ Scope: Branchline Workspace launcher + Sales Tracker shared importer, Branchline
 
 | Repository | Existing production branch / commit | Candidate PR / validated application source |
 | --- | --- | --- |
-| kzamora19/branchline | main / 4d1b2ddedd9a10be7489db1be81362f18f5e9c2e | [draft #130](https://github.com/kzamora19/branchline/pull/130), code baseline 8bde2bdca28d461f0c4386470b277bc2092197a2 (subsequent protection additions require final CI and pin) |
-| kzamora19/first-megasaver-ptg | migration/github-pages / 548a6e63b2f76ba2614cedfc64b733738cbadc49 | [draft #119](https://github.com/kzamora19/first-megasaver-ptg/pull/119), d57ab98ba4440af3c2a0ab49e57879f61ed1aed0 (new classification repair; re-pin after all final checks) |
+| kzamora19/branchline | main / 4d1b2ddedd9a10be7489db1be81362f18f5e9c2e | [draft #130](https://github.com/kzamora19/branchline/pull/130), code baseline 3f6048bb2ba1a1919bd02d28414c99fcd35a6df6 (latest documentation-only updates do not change parser code) |
+| kzamora19/first-megasaver-ptg | migration/github-pages / 548a6e63b2f76ba2614cedfc64b733738cbadc49 | [draft #119](https://github.com/kzamora19/first-megasaver-ptg/pull/119), f3ee704ffeb64d04489d41785136c3e3c361e7d1 (latest evidence-table/browser candidate; verify all checks before release) |
 
 Do not release a moving branch. Reconfirm actual PR heads, file diffs, approved schema units and all latest CI conclusions immediately before requesting owner release authorization. No changes to IDs, base paths, accounts, existing transaction history or saved studio projects are intended.
 
@@ -45,3 +45,26 @@ A rollback restores application code only to the last compatible baseline; prese
 - Remaining gates: authentic original-file review with fresh inventory context, six-app authenticated acceptance and live Backup Management Center visual verification. The previously uploaded quantity report predates the current Santiago snapshot; use it for dry-run only, not a live replacement. No production deployment authorized.
 
 - Workbook classification repair now supports category-only forecast evidence with the new server capability. Re-pin both PR heads and check latest synthetic database/browser workflows; verify original-file review with current catalog. The previous 16 workflow passes applied to revisions bc521dd66ca4cd6462140d3eb7ee15b11da741d1 / 597799b5e3a6cada470178495d62166ce5ba3d50, not subsequent commits. Keep the release on HOLD.
+
+## Final acceptance evidence — updated December 10
+Latest fully green code pair before the evidence-table UI/test addition:
+- Workspace `3f6048bb2ba1a1919bd02d28414c99fcd35a6df6`: 9/9 PR workflows completed successfully; [inventory, classification and actual-trigger safety tests](https://github.com/kzamora19/branchline/actions/runs/48457772596), [rollback protection](https://github.com/kzamora19/branchline/actions/runs/48457772589), [persistent integration](https://github.com/kzamora19/branchline/actions/runs/48457772602).
+- Application `38dbbfb04ea5b0faa99d164b211a16fad4243a57`: 7/7 PR workflows completed successfully; [full browser/build/print/recovery preflight](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/48457816614), [actual memo writer/format/classification evidence tests](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/48457816571), [catalog receipts](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/48457816560).
+- New application head `f3ee704ffeb64d04489d41785136c3e3c361e7d1` adds a searchable, paginated original-file classification evidence table and a browser test with intercepted synthetic Sales Tracker administrator/manager permissions, category-only forecast preview and receipt publication. [Latest preflight](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/48458238850) was initiated; verify its final conclusion and all other checks. Do not carry forward earlier green status to changed code without rerunning checks.
+- No original files, real customer data, real serials, credentials or restricted prices are published to CI. Synthetic auth and RPC responses prove UI behavior, not authenticated production permission.
+
+### Required manual acceptance after isolated candidate availability
+Use authorized System Admin and Sales Tracker dealer administrator sessions; for role-bound checks use a branch manager and restricted user. Do not activate candidate production write flags solely to conduct these checks. Record candidate commit, role, action, result and screenshot with sensitive data masked. No original sample should be published as live inventory if older than the current branch snapshot.
+| Gate | Pass evidence |
+|---|---|
+| Workspace and Branchline | Official launcher, branding, existing routes, session switching; no header flicker or lost app state. |
+| Unified original-file intake | Select the 20 original files; verify six detected formats, supported PDF route separation, regular/kiosk identity, barcode continuations, 66 location references, and Santiago-only paired live eligibility. Review only; do not replace stock with old samples. |
+| Sales Tracker | Classification repair dry-run reports eligible fields and visible evidence; existing curated values and all transactions remain unchanged. Compare source barcode/category, then check branch-specific stock and serial permissions. |
+| MegaFrame Studio | Open an existing project and confirm preserved overlays; do not overwrite project. |
+| MegaFlyer Studio | Open existing project and verify product lookup/photo and export without persisting a test project. |
+| MegaPost Studio | Open existing project and check promo period, price, image and export; verify role-appropriate price visibility. |
+| Data Desk | Verify original-file classification evidence search, preview counts, conflicting source warnings, no writes until confirmation, individual fallback links and same-request recovery. |
+| Backup Management Center | Authorized read-only visual inspection of the published page, existing vault/runner health and controls; do not initiate backup/restore or change schedule. |
+| Rollback | Verify previous compatible application code against isolated records with typed memo IDs, classification and stock receipts; retain protected SQL and newer transactions. |
+
+No code deployment, data repair, backup rerun or configuration changes authorized by this record. Manual authenticated acceptance and live Backup Management Center visual inspection remain open; the release status is HOLD.
