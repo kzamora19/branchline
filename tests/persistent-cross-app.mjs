@@ -184,4 +184,27 @@ try {
  assert.equal(new URL(page.url()).search,"?legacy=1");
  assert.equal(await page.locator("#workspace-header").count(),0);
  console.log("PASS: existing start URL loads persistent shell; explicit legacy fallback remains available.");
+ // Exercise the sixth launch route under a fresh, isolated administrator session.
+ denied=false;
+ identity.role="SYSTEM_ADMIN";
+ identity.legacyRole="ADMINISTRATOR";
+ await page.goto(origin+"/branchline/apps/persistent/");
+ await select("ptg");
+ await page.waitForFunction(()=>document.querySelector("#account-name").textContent==="Synthetic Branchline Test Account",{},{timeout:45000});
+ await page.locator("#workspace-account > summary").click();
+ await page.locator("#workspace-account-tools > summary").click();
+ await page.locator("#workspace-desk").click();
+ const desk=page.frameLocator("iframe[data-app=desk]");
+ await desk.getByRole("heading",{name:"Unified Importer 2.0",exact:true}).waitFor({timeout:45000});
+ await desk.getByText("Choose original sources",{exact:true}).waitFor({timeout:45000});
+ const sales=await select("sales");
+ await sales.getByRole("heading",{name:"Sign in to Branchline",exact:true}).waitFor({timeout:45000});
+ await select("ptg");
+ await page.locator("#workspace-account > summary").click();
+ await page.locator("#workspace-account-tools > summary").click();
+ await page.locator("#workspace-desk").click();
+ await desk.getByRole("heading",{name:"Unified Importer 2.0",exact:true}).waitFor({timeout:45000});
+ assert.equal(documentLoads.get("/first-megasaver-ptg/data-desk/"),2,"Only the denied and fresh admin Data Desk loads occurred");
+ console.log("PASS: administrator can open the actual Data Desk and original-source intake; the Sales Tracker live route requires its own sign-in.");
+
 }finally{await browser.close();}
