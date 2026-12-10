@@ -111,3 +111,16 @@ The published Workspace displayed release 2026.12.08.7. Its Data Desk displayed 
 The [disposable Sales Tracker database rehearsal](https://github.com/kzamora19/branchline/actions/runs/48479942523) passed on Workspace test revision `e68141846ae84b7ede46148dab8627b7df2ab8e6`. It imported inventory through the candidate durable plan, recorded a subsequent sale using the existing sale writer, and checked the previous Sales transaction read and the customer-suggestions RPC from the pinned production source. Both reads recovered the new transaction or customer address in the authorized branch and excluded the record in a different branch. The new sale line and stock deduction were retained. This was a database compatibility rehearsal with an isolated fixture, not a hosted browser rollback.
 
 The published Sales Tracker tab still showed invalid login credentials when rechecked. Administrator authentication remains required for the live Backup Management Center visual check. The original-file candidate review and hosted six-app acceptance still need an authenticated candidate environment with the expected catalog and app mappings. The release remains on HOLD.
+
+## Original-file parser and inventory preview acceptance
+
+Read all 20 original files locally using the pinned candidate parsers and the applications' exact SheetJS 0.20.3, SheetJS 0.18.5 and PDF.js 4.10.38 versions. The harness ran in Node with the package URLs mapped to local copies and printed aggregate counts only. No source files, source rows, prices or serial numbers were uploaded to GitHub or written to any destination.
+
+| Source | Verified outcome |
+| --- | --- |
+| 9 forecast workbooks | 18,176 parsed product rows with no parser errors. |
+| 5 regular memos and 1 kiosk memo | 379 regular and 38 kiosk rows. The format-specific parser distinguished the same printed memo number in both formats. All six had an identity, a period, positive required prices and no within-file duplicate barcodes. |
+| 3 Subdealer PDFs | 21, 26 and 29 extracted rows matched the expected counts. No parser issues. PDF.js logged font warnings and still extracted all expected rows. |
+| Quantity and serialized inventory pair | 8,330 catalog rows, 66 location references, five confirmed continuation rows, and Santiago as the sole proposed live replacement. Santiago preview had 834 positive products, 3,395 units and 1,615 serialized entries. Unconfirmed continuation rows and mismatched snapshot cutoffs were blocked. |
+
+The inventory preview used the four official branch identities, explicit blank-as-zero handling for this report, and a shared cutoff confirmed in the harness. It ran with an empty known-stock/catalog context, so the live known-serialized, catalog precedence and destination authorization checks remain open. Hosted browser acceptance still requires an authenticated candidate environment; the published Sales Tracker session still showed invalid credentials. No deployment or backup change. The release remains on HOLD.
