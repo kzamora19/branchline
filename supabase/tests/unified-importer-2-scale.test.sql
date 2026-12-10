@@ -3,6 +3,8 @@
 -- Production-shaped synthetic scale; never run on a live database.
 do $$begin if current_database()<>'central_test' then raise exception 'Disposable fixture required';end if;end $$;
 begin;
+-- Seed fixture rows directly, without the legacy inventory-sync side effect.
+set local branchline.preserve_catalog_dependents='on';
 insert into public.branches(id,dealer_id,code,name) values
  ('00000000-0000-0000-0000-000000000013','00000000-0000-0000-0000-000000000001','ILA','Ilagan'),
  ('00000000-0000-0000-0000-000000000014','00000000-0000-0000-0000-000000000001','TUG','Tuguegarao');
@@ -13,6 +15,7 @@ from public.branches b cross join generate_series(1,8121) i;
 insert into public.inventory_stock(branch_id,barcode,quantity,serialized,snapshot_id)
 select p.branch_id,p.barcode,case when p.branch_id='00000000-0000-0000-0000-000000000012' then 7 else 0 end,false,'00000000-0000-0000-0000-000000000051'
 from public.products p where p.barcode like '001%';
+set local branchline.preserve_catalog_dependents='off';
 create temp table qa_before as select id,to_jsonb(p) evidence from public.products p;
 create temp table qa_other_stock as select branch_id,barcode,to_jsonb(s) evidence from public.inventory_stock s where branch_id<>'00000000-0000-0000-0000-000000000011';
 select jsonb_agg(jsonb_build_object('barcode',lpad((100000+i)::text,8,'0'),'description','New product '||i) order by i)::text as additions from generate_series(8122,8321) i \gset
