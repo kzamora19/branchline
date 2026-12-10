@@ -40,4 +40,61 @@ do $$begin
  if exists(select 1 from public.inventory_stock where barcode='00009999' and quantity<>0) then raise exception 'Reference import changed live stock';end if;
  if has_function_privilege('anon','public.branchline_add_inventory_catalog(jsonb)','execute') then raise exception 'Anon catalog write granted';end if;
 end $$;
+
+-- Rehearse the previous reader against records created after the candidate
+-- inventory import. The customer RPC migration matches the production baseline.
+create or replace function public.is_active_ps_for_branch(p_branch uuid)
+returns boolean language sql stable as $$
+  select exists(select 1 from public.profiles
+    where id=auth.uid() and branch_id=p_branch and active and role='ps')
+$$;
+\ir ../migrations/20261112123000_branch_sale_customer_suggestions.sql
+
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000022',true);
+set local role authenticated;
+select public.save_inventory_sale(
+  'Synthetic Rollback Customer','QA-CUTBACK-1',(now() at time zone 'Asia/Manila')::date,
+  '[{"barcode":"00000529","srp":59.95,"selling_price":49.95,"quantity":1}]'::jsonb,
+  null,'CASH','Synthetic City','Synthetic Barangay'
+);
+
+-- The prior Sales client reads sales directly under RLS and calls the branch customer RPC.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000021',true);
+do $$
+declare branch uuid:='00000000-0000-0000-0000-000000000011';
+begin
+  if not exists(select 1 from public.sales where invoice_number='QA-CUTBACK-1'
+      and customer_name='Synthetic Rollback Customer' and branch_id=branch) then
+    raise exception 'Previous Sales read did not find the new transaction';
+  end if;
+  if not exists(select 1 from public.branch_sale_customer_suggestions(branch,'Synthetic Rollback')
+      where customer_name='Synthetic Rollback Customer' and city='Synthetic City'
+        and barangay='Synthetic Barangay') then
+    raise exception 'Previous customer RPC did not find the new customer address';
+  end if;
+end $$;
+
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000023',true);
+do $$
+begin
+  if exists(select 1 from public.sales where invoice_number='QA-CUTBACK-1')
+    or exists(select 1 from public.branch_sale_customer_suggestions(
+      '00000000-0000-0000-0000-000000000011','Synthetic Rollback')) then
+    raise exception 'Previous Sales reads exposed a transaction or customer to another branch';
+  end if;
+end $$;
+reset role;
+
+do $$
+begin
+  if (select st.quantity from public.inventory_stock st
+      where st.branch_id='00000000-0000-0000-0000-000000000011' and st.barcode='00000529')
+      is distinct from 3 then
+    raise exception 'Inventory did not retain the new sale deduction';
+  end if;
+  if not exists(select 1 from public.sale_lines l join public.sales s on s.id=l.sale_id
+      where s.invoice_number='QA-CUTBACK-1' and l.barcode='00000529' and l.selling_price=49.95) then
+    raise exception 'The new sale line was not retained';
+  end if;
+end $$;
 rollback;
