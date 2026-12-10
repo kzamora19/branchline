@@ -8,8 +8,8 @@ const manifests={sales:"updates/release.json",ptg:"public/updates/release.json",
 // Conservative file-level fences: do not discard newer write/recovery clients.
 // A finer-grained rollback of these files needs a separately reviewed release.
 const protectedPaths={
- sales:["supabase","auth-app.js","unified-import.mjs","unified-import-ui.mjs"],
- ptg:["supabase","app/data-desk","app/studios/megapost/page.tsx","lib/ptg","lib/supabase"],
+ sales:["supabase","auth-app.js","unified-import.mjs","unified-import-ui.mjs","branch-inventory-import.mjs","import-engine","inventory.js","sales-history.js","daily-history.js"],
+ ptg:["supabase","app/data-desk","app/price-memos","app/studios/megapost/page.tsx","lib/price-memos","lib/ptg","lib/supabase"],
  megaframe:["supabase","studio/draft-vault.js","studio/launch.js","private-release"],
  flyer:["supabase","site/studio/draft-vault.js","site/studio/launch.js"]
 };
