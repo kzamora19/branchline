@@ -307,6 +307,11 @@ begin
 end $function$;
 revoke all on function public.branchline_add_inventory_catalog(jsonb) from public,anon;
 grant execute on function public.branchline_add_inventory_catalog(jsonb) to authenticated;
+-- Explicit catalog imports also preserve original transaction metadata and stock.
+-- These ALTERs retain the existing writer bodies, privileges and validation.
+alter function public.import_unified_products(jsonb) set branchline.preserve_catalog_dependents='on';
+alter function public.import_products(jsonb) set branchline.preserve_catalog_dependents='on';
+
 -- Explicit, administrator-reviewed classification repair. No additions, price
 -- changes, descriptions, historical sale lines, stock, or serial mutations.
 create or replace function public.branchline_missing_classification_codes()

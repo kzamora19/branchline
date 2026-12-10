@@ -28,3 +28,18 @@ do $$begin
  if has_function_privilege('anon','public.branchline_classification_review(jsonb,boolean)','execute') then raise exception 'Anon classification repair access';end if;
 end $$;
 rollback;
+-- Existing full catalog correction retains its explicit catalog semantics but
+-- must not rewrite historical metadata or stock through the trigger.
+begin;
+insert into public.sale_lines(id,dealer_id,branch_id,barcode,model_description,brand,category,sub_category,quantity,selling_price,srp) values('00000000-0000-0000-0000-000000000096','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000011','00000529','HISTORICAL ORIGINAL','OLD','OLD CAT','OLD SUB',1,42,42);
+create temp table catalog_history_before as select id,to_jsonb(l) evidence from public.sale_lines l;
+create temp table catalog_stock_before as select branch_id,barcode,to_jsonb(s) evidence from public.inventory_stock s;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000024',false);
+set local role authenticated;
+select public.import_unified_products('[{"barcode":"00000529","brand":"QA BRAND","description":"QA CORRECTED CATALOG","category":"TV","sub_category":"LED","srp":99}]'::jsonb);
+reset role;
+do $$begin
+ if exists(select 1 from catalog_history_before b left join public.sale_lines l using(id) where to_jsonb(l) is distinct from b.evidence) then raise exception 'Explicit catalog correction changed historical transaction';end if;
+ if exists(select 1 from catalog_stock_before b full join public.inventory_stock s using(branch_id,barcode) where to_jsonb(s) is distinct from b.evidence) then raise exception 'Explicit catalog correction changed stock';end if;
+end $$;
+rollback;
