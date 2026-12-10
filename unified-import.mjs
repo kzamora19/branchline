@@ -258,6 +258,61 @@ export function prepareImport(sheets, options, apis) {
   };
 }
 
+
+// Fill-only classification evidence from original workbooks. Unlike full
+// catalog consolidation this path never guesses brands/subcategories from
+// descriptions, applies prices, or creates products. Stable evidence is
+// independent of existing catalog state, so lost-response receipts can replay.
+export function prepareClassificationEvidence(sheets, asOf) {
+  if (!dateISO(asOf)) throw Error("Valid classification review date required.");
+  const issues=[], groups=new Map();
+  const clean=value=>text(value).toUpperCase();
+  const supplied=value=>{const v=clean(value);return ["","UNCLASSIFIED"].includes(v)?"":v;};
+  const normalize=value=>{const code=text(value);return /^\d{1,7}$/.test(code)?code.padStart(8,"0"):code;};
+  for(const original of sheets){
+    if(!["memo","forecast","products"].includes(original.config.role))continue;
+    const sheet={...original,rows:original.rows.map(row=>[...row])};
+    const part=extractSheet(sheet,original.config);
+    issues.push(...part.issues.filter(i=>i.severity==="ERROR"));
+    for(const row of part.products){
+      if(row.role==="memo"&&(!dateISO(row.valid_from)||row.valid_from>asOf||!dateISO(row.valid_to)||row.valid_to<row.valid_from))continue;
+      if(row.role==="forecast"&&Number(row.forecast_year)>Number(asOf.slice(0,4)))continue;
+      const code=normalize(row.barcode),category=supplied(row.category);
+      if(!/^[A-Za-z0-9-]{1,64}$/.test(code)||!category)continue;
+      const rawBrand=supplied(row.brand);
+      const brand=rawBrand?supplied(canonicalBrand(rawBrand,row.description||row.model)):"";
+      if(brand&&isAmbiguousBrand(brand)){issues.push({severity:"WARNING",message:"Ambiguous brand excluded from classification evidence for "+code,source_file:row.source_file});continue;}
+      if(!groups.has(code))groups.set(code,[]);
+      groups.get(code).push({brand,category,sub_category:supplied(row.subcategory),role:row.role,
+       date:row.role==="memo"?row.valid_from:row.role==="forecast"?String(row.forecast_year):"",source:text(row.source_file||sheet.file),memo:text(row.memo_number)});
+    }
+  }
+  const rows=[];
+  for(const [barcode,records] of groups){
+    const memo=records.filter(r=>r.role==="memo"&&r.brand);
+    const newest=memo.map(r=>r.date).sort().at(-1);
+    const full=records.filter(r=>r.brand);
+    const primary=memo.length?memo.filter(r=>r.date===newest):full;
+    const pair=new Set(primary.map(r=>JSON.stringify([r.brand,r.category])));
+    if(pair.size!==1){
+      issues.push({severity:"WARNING",message:pair.size?"Conflicting supplied brand/category for "+barcode+"; no repair prepared.":"No supplied brand for "+barcode+"; no repair prepared."});
+      continue;
+    }
+    const [brand,category]=JSON.parse([...pair][0]);
+    // Subcategory from an agreeing explicit source only. If a forecast has
+    // no brand column, exact barcode + agreeing category is sufficient.
+    const compatible=records.filter(r=>r.category===category&&(!r.brand||r.brand===brand)&&r.sub_category);
+    const subs=new Set(compatible.map(r=>r.sub_category));
+    if(subs.size>1)issues.push({severity:"WARNING",message:"Conflicting subcategory evidence for "+barcode+"; subcategory left unchanged."});
+    const sub_category=subs.size===1?[...subs][0]:"";
+    const origins=[...new Set(primary.map(r=>r.source+(r.memo?" / "+r.memo:"")))].sort();
+    if(sub_category)origins.push(...[...new Set(compatible.map(r=>r.source))].sort());
+    rows.push({barcode,brand,category,sub_category,evidence:[...new Set(origins)].join(" · ").slice(0,240)});
+  }
+  rows.sort((a,b)=>a.barcode<b.barcode?-1:a.barcode>b.barcode?1:0);
+  return {rows,issues};
+}
+
 export function createImportJobs(preview, uuid) {
   if (!preview.valid) throw new Error("Resolve all blocking review issues before importing.");
   const jobs = [];

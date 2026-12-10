@@ -541,3 +541,20 @@ test("annual MACSBE SalesForecast_w_srp uses source classification and SRP, not 
  assert.equal(result.catalog.length,2);assert.equal(result.catalog[1].srp,120);assert.equal(result.catalog[1].category,"TV");assert.equal(result.catalog[1].sub_category,"LED");
  assert.deepEqual(result.sales,[]);assert.deepEqual(result.inventory,[]);
 });
+
+test("classification-only original sources keep explicit memo brand/category and compatible forecast subcategory; never copy prices",async()=>{
+ const {prepareClassificationEvidence}=await engine;
+ const memo=await sheet([["BRAND","CATEGORY","BARCODE","MODEL","SRP"],["TCL","TV","101","QA TV",100],["QA","AIRCON","102","QA AC",200]],"MemoList","memo.xlsx",{role:"memo",validFrom:"2026-10-01",validTo:"2026-10-31",memoNumber:"QA-1"});
+ const forecast=await sheet([["Item Category","Sub Category","item Code","Item Name","SRP"],["TV","LED","101","QA TV",90],["TV","LCD","102","QA AC",90],["TV","LED","103","NO BRAND",90]],"SalesForecast_w_srp","2026.xlsx",{role:"forecast",forecastYear:2026},"1");
+ const review=prepareClassificationEvidence([forecast,memo],"2026-11-02");
+ assert.deepEqual(review.rows.map(({barcode,brand,category,sub_category})=>({barcode,brand,category,sub_category})),[{barcode:"00000101",brand:"TCL",category:"TV",sub_category:"LED"},{barcode:"00000102",brand:"QA",category:"AIRCON",sub_category:""}]);
+ assert.ok(review.rows.every(row=>!Object.hasOwn(row,"srp")&&!Object.hasOwn(row,"description")));
+ assert.deepEqual(prepareClassificationEvidence([memo,forecast],"2026-11-02").rows,review.rows);
+});
+test("classification repair rejects equally recent conflicting memo evidence and future memo evidence",async()=>{
+ const {prepareClassificationEvidence}=await engine;
+ const make=async (brand,date,id)=>sheet([["BRAND","CATEGORY","BARCODE","MODEL","SRP"],[brand,"TV","101","QA TV",100]],"MemoList",id+".xlsx",{role:"memo",validFrom:date,validTo:"2027-01-31",memoNumber:"QA-1"},id);
+ const a=await make("QA A","2026-10-01","a"),b=await make("QA B","2026-10-01","b"),future=await make("QA C","2027-01-01","c");
+ const review=prepareClassificationEvidence([a,b,future],"2026-11-02");
+ assert.equal(review.rows.length,0);assert.ok(review.issues.some(i=>i.message.includes("Conflicting supplied")));
+});
