@@ -68,3 +68,16 @@ Use authorized System Admin and Sales Tracker dealer administrator sessions; for
 | Rollback | Verify previous compatible application code against isolated records with typed memo IDs, classification and stock receipts; retain protected SQL and newer transactions. |
 
 No code deployment, data repair, backup rerun or configuration changes authorized by this record. Manual authenticated acceptance and live Backup Management Center visual inspection remain open; the release status is HOLD.
+
+## Consolidated candidate handoff — December 10, 2026 (PHT)
+
+| Component | Reviewed candidate | GitHub Actions |
+| --- | --- | --- |
+| Workspace and Sales Tracker | `d8e9edc875c766407ac2851b3bc4c6d7633ac036` | 9 of 9 workflows passed, including [paired integration](https://github.com/kzamora19/branchline/actions/runs/48458588731) |
+| Branchline application and Data Desk | `f3ee704ffeb64d04489d41785136c3e3c361e7d1` | 7 of 7 workflows passed, including [browser preflight](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/48458238850) and [disposable memo database](https://github.com/kzamora19/first-megasaver-ptg/actions/runs/48458238796) |
+
+[Forward rollback preparation](https://github.com/kzamora19/branchline/actions/runs/48458589108) passed on the Workspace candidate. It constructs rollback Git objects using fixture repositories. Final rollback acceptance requires both baseline clients to run against isolated records written under the candidate and confirmation that sales, inventory, customer records, projects, typed memos and receipts remain readable after cutback.
+
+The published Workspace displayed release 2026.12.08.7. Its Data Desk displayed the sign-in screen. The Backup Management Center visual check is pending authorized access. Supabase accepted a resume request for Branchline Unified Integration Staging. The Backup Vault was left untouched. Staging still needs a verified candidate frontend and backend mapping, authorized role sessions, and an approved data fixture before authenticated acceptance can be recorded.
+
+**Release disposition: HOLD.** Keep both PRs paired. The original-source review, six-app authenticated acceptance, backup visual review and isolated retained-record rollback remain open. A documentation-only update to this manifest does not alter the reviewed executable revisions above.
