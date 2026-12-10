@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 const origin="https://kzamora19.github.io";
@@ -12,6 +12,27 @@ const roots=[
  ["/flyer-studio/",path.join(root,"integration/flyer/site")],
 ];
 const mime={".html":"text/html",".js":"application/javascript",".mjs":"application/javascript",".css":"text/css",".json":"application/json",".png":"image/png",".svg":"image/svg+xml",".webp":"image/webp",".woff2":"font/woff2",".txt":"text/plain"};
+const salesApi=process.env.SALES_QA_URL;
+assert.equal(salesApi,"http://127.0.0.1:54321","Sales QA must use disposable Supabase on loopback");
+const salesAnon=process.env.SALES_QA_ANON_KEY;
+const salesService=process.env.SALES_QA_SERVICE_ROLE_KEY;
+assert.ok(salesAnon&&salesService,"Disposable Supabase keys are required");
+const salesEmail="workspace-operator@example.invalid";
+const salesPassword=randomUUID()+"-Aa9!";
+const salesName="Isolated Sales Operator";
+const createUser=await fetch(salesApi+"/auth/v1/admin/users",{
+ method:"POST",headers:{apikey:salesService,authorization:"Bearer "+salesService,"content-type":"application/json"},
+ body:JSON.stringify({email:salesEmail,password:salesPassword,email_confirm:true})
+});
+assert.equal(createUser.status,200,"Create disposable Sales user");
+const salesUser=await createUser.json();
+const createProfile=await fetch(salesApi+"/rest/v1/profiles",{
+ method:"POST",headers:{apikey:salesService,authorization:"Bearer "+salesService,"content-type":"application/json"},
+ body:JSON.stringify({id:salesUser.id,full_name:salesName,role:"admin",active:true})
+});
+assert.equal(createProfile.status,201,"Create disposable Sales profile");
+let salesTokenAccepted=false;
+let salesProfileRead=false;
 const browser=await chromium.launch({headless:true,args:["--no-sandbox"]});
 try {
  const ctx=await browser.newContext({viewport:{width:1440,height:920},serviceWorkers:"block"});
@@ -41,6 +62,23 @@ try {
  const json=(r,body,status=200)=>r.fulfill({status,headers:cors,body:JSON.stringify(body)});
  await ctx.route("**/*",async route=>{
    const req=route.request(),u=new URL(req.url());
+   if(u.hostname==="sales-test.supabase.co"){
+     if(req.method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
+     if(u.pathname.startsWith("/auth/v1/")||u.pathname==="/rest/v1/profiles"){
+       const incoming=req.headers();
+       const response=await fetch(salesApi+u.pathname+u.search,{
+         method:req.method(),headers:{apikey:salesAnon,authorization:incoming.authorization||"Bearer "+salesAnon,
+           accept:incoming.accept||"application/json","content-type":incoming["content-type"]||"application/json"},
+         body:["GET","HEAD"].includes(req.method())?undefined:req.postDataBuffer()
+       });
+       if(u.pathname==="/auth/v1/token"&&response.ok)salesTokenAccepted=true;
+       if(u.pathname==="/rest/v1/profiles"&&response.ok)salesProfileRead=true;
+       const headers={...cors};
+       if(response.headers.has("content-range"))headers["content-range"]=response.headers.get("content-range");
+       return route.fulfill({status:response.status,headers,body:Buffer.from(await response.arrayBuffer())});
+     }
+     return json(route,[]);
+   }
    if(u.hostname.endsWith(".supabase.co")){
      if(req.method()==="OPTIONS")return route.fulfill({status:204,headers:cors});
      let body={};try{body=req.postDataJSON()||{};}catch{}
@@ -76,6 +114,14 @@ try {
      }
      // No unhandled backend call can reach any real service.
      return json(route,{ok:false,message:"Blocked unmocked test service"},403);
+   }
+   if(u.href==="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"){
+     return route.fulfill({status:200,contentType:"application/javascript",
+       body:await readFile(path.join(root,".sales-qa-supabase.js"))});
+   }
+   if(u.origin===origin&&u.pathname==="/branchline/supabase-config.js"){
+     return route.fulfill({status:200,contentType:"application/javascript",
+       body:"window.BRANCHLINE_SUPABASE_CONFIG="+JSON.stringify({url:"https://sales-test.supabase.co",publishableKey:salesAnon})+";"});
    }
    if(u.origin!==origin)return route.abort();
    const match=roots.find(([prefix])=>u.pathname.startsWith(prefix));
@@ -199,12 +245,20 @@ try {
  await desk.getByText("Choose original sources",{exact:true}).waitFor({timeout:45000});
  const sales=await select("sales");
  await sales.getByRole("heading",{name:"Sign in to Branchline",exact:true}).waitFor({timeout:45000});
+ await sales.getByLabel("Email, username or mobile number",{exact:true}).fill(salesEmail);
+ await sales.getByLabel("Password",{exact:true}).fill(salesPassword);
+ await sales.getByRole("button",{name:"Sign in",exact:true}).click();
+ await sales.locator("#connected-shell").waitFor({state:"visible",timeout:35000});
+ await page.waitForFunction(expected=>document.querySelector("#account-name").textContent===expected,salesName);
+ assert.equal(salesTokenAccepted,true,"Sales login reached the real disposable Auth service");
+ assert.equal(salesProfileRead,true,"Sales profile was read through disposable PostgREST");
+
  await select("ptg");
  await page.locator("#workspace-account > summary").click();
  await page.locator("#workspace-account-tools > summary").click();
  await page.locator("#workspace-desk").click();
  await desk.getByRole("heading",{name:"Unified Importer 2.0",exact:true}).waitFor({timeout:45000});
  assert.equal(documentLoads.get("/first-megasaver-ptg/data-desk/"),2,"Only the denied and fresh admin Data Desk loads occurred");
- console.log("PASS: administrator can open the actual Data Desk and original-source intake; the Sales Tracker live route requires its own sign-in.");
+ console.log("PASS: administrator can open the actual Data Desk and original-source intake; Sales Tracker signed in with disposable Supabase Auth and read its role through PostgREST.");
 
 }finally{await browser.close();}
