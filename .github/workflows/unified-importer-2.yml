@@ -8,6 +8,7 @@ on:
       - 'supabase/unified-importer-2-stock-safety.sql'
       - 'supabase/tests/unified-importer-2-stock-safety.test.sql'
       - 'supabase/tests/unified-importer-2-scale.test.sql'
+      - 'supabase/tests/classification-repair*'
       - '.github/workflows/unified-importer-2.yml'
 permissions:
   contents: read
@@ -47,6 +48,8 @@ jobs:
             -f supabase/tests/official-history-writer-fixture.sql \
             -f supabase/official-import-recovery-plans.sql \
             -f supabase/ptg-location-quantity-import.sql \
+            -f supabase/tests/classification-repair-trigger-fixture.sql \
             -f supabase/unified-importer-2-stock-safety.sql \
             -f supabase/tests/unified-importer-2-stock-safety.test.sql \
-            -f supabase/tests/unified-importer-2-scale.test.sql
+            -f supabase/tests/unified-importer-2-scale.test.sql \
+            -f supabase/tests/classification-repair.test.sql

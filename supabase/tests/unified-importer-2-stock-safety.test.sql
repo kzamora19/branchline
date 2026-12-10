@@ -4,6 +4,7 @@ begin;
 update public.products set model_description='CURATED TV',brand='CURATED BRAND',category='CURATED CATEGORY',sub_category='CURATED SUBCATEGORY' where barcode='00000529';
 insert into public.sale_lines(id,dealer_id,branch_id,barcode,model_description,brand,category,sub_category,quantity,selling_price,srp)
  values('00000000-0000-0000-0000-000000000099','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000011','00000529','HISTORICAL NAME','HISTORICAL BRAND','HISTORICAL CATEGORY','HISTORICAL SUBCATEGORY',1,45,59.95);
+insert into public.sale_lines(id,dealer_id,branch_id,barcode,model_description,brand,category,sub_category,quantity,selling_price,srp) values('00000000-0000-0000-0000-000000000097','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000011','00009999','HISTORY ONLY','HISTORIC BRAND','HISTORIC CATEGORY','HISTORIC SUBCATEGORY',1,42,42);
 create temp table before_products as select id,to_jsonb(p) as evidence from public.products p;
 create temp table before_lines as select id,to_jsonb(l) as evidence from public.sale_lines l;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000024',false);
