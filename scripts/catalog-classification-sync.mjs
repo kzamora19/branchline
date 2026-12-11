@@ -91,6 +91,12 @@ export async function syncClassification({apply=false,env=process.env,read=readJ
   const vault=checkedDbConnection(env.BRANCHLINE_BACKUP_VAULT_DB_URL,VAULT);
   const health=read(vault,`select coalesce((select jsonb_build_object('ok',status='VERIFIED_WITHIN_POLICY' and last_full_checksum_verified_capture>=now()-interval '7 days' and last_restore_verified_at>=now()-interval '30 days') from backup_vault.recovery_health where source_group='sales'),'{"ok":false}'::jsonb);`);
   assert(health.ok===true,"Sales recovery verification gate failed");
+  const protectedWriter=read(sales,`select jsonb_build_object('ok',
+   exists(select 1 from pg_proc where oid=to_regprocedure('branchline_private.apply_catalog_classification_repair(uuid,jsonb,integer,text)')
+     and 'branchline.preserve_catalog_dependents=on'=any(proconfig))
+   and exists(select 1 from pg_proc where oid=to_regprocedure('public.inventory_products_sync_statement()')
+     and strpos(prosrc,'branchline.preserve_catalog_dependents')>0));`);
+  assert(protectedWriter.ok===true,"Protected catalog writer is not installed; release the reviewed history-preserving SQL before repair.");
  }
  const scope=read(sales,`select coalesce(jsonb_agg(to_jsonb(s)),'[]'::jsonb) from (select dealer_id,array_agg(distinct barcode order by barcode) codes from public.products where coalesce(upper(trim(brand)),'') in ('','UNCLASSIFIED') or coalesce(upper(trim(category)),'') in ('','UNCLASSIFIED') or coalesce(upper(trim(sub_category)),'') in ('','UNCLASSIFIED') group by dealer_id) s;`);
  assert(Array.isArray(scope)&&scope.length<=1,"Unexpected dealer scope; owner review required");
