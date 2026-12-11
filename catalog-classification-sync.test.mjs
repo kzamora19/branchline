@@ -13,6 +13,8 @@ test("PTG evidence refuses ambiguous brands, categories, bundles and unrelated b
  assert.throws(()=>chooseEvidence([evidence],["different"]),/Unexpected/);
  assert.throws(()=>chooseEvidence([evidence,evidence],[evidence.barcode]),/Unexpected/);
  assert.ok(evidenceQuery(["A'B"]).includes("'A''B'"));
+ const query=evidenceQuery([evidence.barcode]);
+ for(const required of ["KIOSK_MEMO_LIST","SUBDEALER","effective_rank=1","ptg_period_start","ptg_period_end","generate_series(1,8)"])assert.ok(query.includes(required));
 });
 function reader({healthy=true,records=4,failApply=false}={}){
  const calls=[];
@@ -21,6 +23,7 @@ function reader({healthy=true,records=4,failApply=false}={}){
   if(sql.includes("backup_vault.recovery_health"))return {ok:healthy};
   if(sql.includes("array_agg(distinct barcode order by barcode) codes"))return [{dealer_id:dealer,codes:[evidence.barcode]}];
   if(sql.includes("public.product_master"))return [evidence];
+  if(sql.includes("bounded as"))return [];
   if(sql.includes("catalog_classification_plan"))return {...plan,records};
   if(sql.includes("apply_catalog_classification_repair"))return {batch_id:batch,corrected_records:failApply?0:records,plan_sha256:plan.hash};
   throw Error("Unexpected query");
@@ -46,4 +49,23 @@ test("disabled writes, unhealthy backup, oversized plans and wrong receipt fail 
  x=reader({records:501});await assert.rejects(syncClassification({apply:true,env,read:x.read}),/batch limit/);assert.ok(x.calls.every(c=>c.options.readOnly!==false));
  x=reader({failApply:true});await assert.rejects(syncClassification({apply:true,env,read:x.read}),/outcome uncertain/);
  x=reader();await assert.rejects(syncClassification({env:{...env,BRANCHLINE_SOURCE_PTG_DB_URL:url(SOURCES.sales)},read:x.read}),/pinned project/);
+});
+
+test("large reviewed backlogs apply one bounded whole-barcode batch instead of stalling",async()=>{
+ const calls=[],other={...evidence,barcode:"00065653"};
+ const read=(connection,sql,options={})=>{
+  calls.push({sql,options});
+  if(sql.includes("backup_vault.recovery_health"))return {ok:true};
+  if(sql.includes("array_agg(distinct barcode order by barcode) codes"))return [{dealer_id:dealer,codes:[evidence.barcode,other.barcode]}];
+  if(sql.includes("public.product_master"))return [evidence,other];
+  if(sql.includes("bounded as"))return [evidence.barcode];
+  if(sql.includes("catalog_classification_plan"))return sql.includes(other.barcode)?{...plan,records:504,barcodes:2}:plan;
+  if(sql.includes("apply_catalog_classification_repair"))return {batch_id:batch,corrected_records:4,plan_sha256:plan.hash};
+  throw Error("Unexpected query");
+ };
+ const result=await syncClassification({apply:true,env,read});
+ assert.equal(result.eligible_records,504);assert.equal(result.corrected_records,4);
+ assert.equal(result.remaining_preview_records,500);
+ assert.equal(calls.filter(c=>c.options.readOnly===false).length,1);
+ assert.ok(!calls.at(-1).sql.includes(other.barcode));
 });
