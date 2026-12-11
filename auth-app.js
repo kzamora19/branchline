@@ -6642,6 +6642,22 @@
     });
   }
 
+  // Only new, exact-barcode single-product promotions may use the reviewed
+  // memo SRP when the standard catalog value is missing. Ordinary sales and
+  // saved invoice snapshots retain their existing behavior.
+  function promotionComponentReferenceSrp(offer, product) {
+    const srp = product.srp;
+    const part = offer?.components?.length === 1 ? offer.components[0] : null;
+    const memo = Number(offer?.memo_srp);
+    const tag = Number(offer?.tag_price);
+    if (!offer?.centralOffer && part && !part.free && Number(part.quantity) === 1 &&
+        part.barcode === product.barcode && normBarcode(offer.barcode) === product.barcode &&
+        (srp == null || Number(srp) === 0) && offer.price_conflict === false &&
+        Number.isFinite(memo) && memo > 0 && memo <= 9999999999.99 &&
+        Math.abs(memo-Math.round(memo*100)/100)<1e-8 && Number.isFinite(tag) && tag>0) return memo;
+    return srp;
+  }
+
   function openSaleModal(sale, promotion = null, test = null, catalog = test?.catalog ?? saleProducts(), savedPromotions = []) {
     const saleBranch = test?.branch.id ?? sale?.branch_id ?? currentProfile.branch_id;
     const centralSale=promotion?.centralOffer===true;
@@ -6666,7 +6682,7 @@
       lines = [...quantities].map(([barcode, quantity]) => {
         const product = catalog.find(item => item.barcode === barcode);
         if (!product) throw new Error(`Promotion product ${barcode} is unavailable in your branch catalog. Ask a manager to review it.`);
-        return { barcode, quantity, srp: product.srp, selling_price: 0 };
+        return { barcode, quantity, srp: promotionComponentReferenceSrp(promotion, product), selling_price: 0 };
       });
     }
     const savedLineIds = new Set();
@@ -6992,7 +7008,7 @@
           const components = [...quantities].map(([barcode, quantity]) => {
             const product = catalog.find(entry => entry.barcode === barcode);
             if (!product) throw new Error(`Promotion product ${barcode} is unavailable. Ask a manager to review it.`);
-            return { barcode, quantity, srp: product.srp, selling_price: 0 };
+            return { barcode, quantity, srp: promotionComponentReferenceSrp(item, product), selling_price: 0 };
           });
           if (!components.length) throw new Error("This promotion has no reviewed products.");
           if (row.dataset.outdoorRow) form.querySelector(`[data-outdoor-of="${row.dataset.outdoorRow}"]`)?.remove();
