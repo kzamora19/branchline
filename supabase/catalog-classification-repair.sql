@@ -95,7 +95,7 @@ revoke all on function branchline_private.catalog_classification_plan(uuid,jsonb
 
 create or replace function branchline_private.apply_catalog_classification_repair(
   p_dealer uuid,p_evidence jsonb,p_expected_count integer,p_expected_hash text
-) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public set branchline.preserve_catalog_dependents=\'on\' as $
+) returns jsonb language plpgsql security invoker set search_path=pg_catalog,public set branchline.preserve_catalog_dependents='on' as $$
 declare
   v_batch uuid:=gen_random_uuid();
   v_plan jsonb;
