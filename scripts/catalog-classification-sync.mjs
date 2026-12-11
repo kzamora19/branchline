@@ -112,8 +112,9 @@ export async function syncClassification({apply=false,env=process.env,read=readJ
  if(plan.records>limit){
   // Keep all branch copies of a barcode together and never relax the row cap.
   const chosen=read(sales,`with plan as materialized (select * from branchline_private.catalog_classification_plan(${dealer},${input})), counts as (select barcode,count(*) n from plan group by barcode), bounded as (select barcode,sum(n) over(order by barcode) running from counts where n<=${limit}) select coalesce(jsonb_agg(barcode order by barcode),'[]'::jsonb) from bounded where running<=${limit};`);
+  assert(Array.isArray(chosen)&&chosen.length>0,"No safe whole-barcode batch within the unattended batch limit; owner review required");
   const selected=new Set(chosen);
-  assert(Array.isArray(chosen)&&chosen.length>0&&selected.size===chosen.length&&chosen.every(code=>evidence.some(row=>row.barcode===code)),"No safe whole-barcode batch within the unattended batch limit; owner review required");
+  assert(selected.size===chosen.length&&chosen.every(code=>evidence.some(row=>row.barcode===code)),"Invalid bounded classification scope");
   input=sqlString(JSON.stringify(evidence.filter(row=>selected.has(row.barcode))))+"::jsonb";
   plan=review(input);verifyPlan(plan);
   assert(plan.records>0&&plan.records<=limit,"Catalog changed since bounded preview; review again");
