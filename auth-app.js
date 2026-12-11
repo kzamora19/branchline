@@ -5669,13 +5669,19 @@
             ? " PTG reference quantities updated for " + review.referenceLocations.length + " locations."
             : " PTG reference quantities not yet confirmed.") : "");
         try {
-          // Small batches stay within the database statement time limit. Adding a
-          // product is an idempotent upsert of a new barcode, so a retry is safe.
+          // The quantity report may add missing products, never change an
+          // existing product. Require the server-side insert-only writer; a
+          // previous preview cannot authorize overwriting newer catalog edits.
+          if (review.catalogAdditions.length) {
+            const capability = mustRpc(await importClient.rpc("branchline_unified_inventory_v2_capability", {}));
+            if (capability?.version !== 2 || capability?.catalog_insert_only !== true) throw Error("Inventory catalog safety update is unavailable. No products were submitted.");
+          }
           while (review.catalogSaved < review.catalogAdditions.length) {
             if (!canSaveReferences || !isCurrent() || preview !== review || !form.elements.complete.checked ||
                 !form.elements.catalog_additions?.checked) throw Error("Account or import scope changed. Remaining new products were not added.");
             const batch = review.catalogAdditions.slice(review.catalogSaved, review.catalogSaved + 200);
-            mustRpc(await importClient.rpc("import_unified_products", { p_items: batch }));
+            const receipt = mustRpc(await importClient.rpc("branchline_add_inventory_catalog", { p_items: batch }));
+            if (receipt?.products !== batch.length || !Number.isSafeInteger(receipt.rows_added)) throw Error("Catalog addition result not confirmed. Revalidate before retrying.");
             review.catalogSaved += batch.length;
             status.textContent = progress();
           }

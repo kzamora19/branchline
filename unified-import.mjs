@@ -1,6 +1,7 @@
 import { detect, extractSheet, consolidate, dateISO, filenameYear, text, key, FIELDS, canonicalBrand, isAmbiguousBrand } from "./import-engine/core.mjs";
 
 export { FIELDS };
+export { stockBarcodeContinuations, prepareCentralInventoryReports, createCentralInventoryJobs } from "./branch-inventory-import.mjs";
 export const TYPES = {
   products: "Product catalog", memo: "Memo / kiosk memo", forecast: "Sales forecast",
   reference: "Sales database", inventory: "Inventory quantities", serials: "Serialized items",
@@ -257,6 +258,64 @@ export function prepareImport(sheets, options, apis) {
   };
 }
 
+
+// Fill-only classification evidence from original workbooks. Unlike full
+// catalog consolidation this path never guesses brands/subcategories from
+// descriptions, applies prices, or creates products. Stable evidence is
+// independent of existing catalog state, so lost-response receipts can replay.
+export function prepareClassificationEvidence(sheets, asOf) {
+  if (!dateISO(asOf)) throw Error("Valid classification review date required.");
+  const issues=[], groups=new Map();
+  const clean=value=>text(value).toUpperCase();
+  const supplied=value=>{const v=clean(value);return ["","UNCLASSIFIED"].includes(v)?"":v;};
+  const normalize=value=>{const code=text(value);return /^\d{1,7}$/.test(code)?code.padStart(8,"0"):code;};
+  for(const original of sheets){
+    if(!["memo","forecast","products"].includes(original.config.role))continue;
+    const sheet={...original,rows:original.rows.map(row=>[...row])};
+    const part=extractSheet(sheet,original.config);
+    issues.push(...part.issues.filter(i=>i.severity==="ERROR"));
+    for(const row of part.products){
+      if(row.role==="memo"&&(!dateISO(row.valid_from)||row.valid_from>asOf||!dateISO(row.valid_to)||row.valid_to<row.valid_from))continue;
+      if(row.role==="forecast"&&Number(row.forecast_year)>Number(asOf.slice(0,4)))continue;
+      const code=normalize(row.barcode),category=supplied(row.category);
+      if(!/^[A-Za-z0-9-]{1,64}$/.test(code)||!category)continue;
+      const rawBrand=supplied(row.brand);
+      const brand=rawBrand?supplied(canonicalBrand(rawBrand,row.description||row.model)):"";
+      if(brand&&isAmbiguousBrand(brand)){issues.push({severity:"WARNING",message:"Ambiguous brand excluded from classification evidence for "+code,source_file:row.source_file});continue;}
+      if(!groups.has(code))groups.set(code,[]);
+      groups.get(code).push({brand,category,sub_category:supplied(row.subcategory),role:row.role,
+       date:row.role==="memo"?row.valid_from:row.role==="forecast"?String(row.forecast_year):"",source:text(row.source_file||sheet.file),memo:text(row.memo_number)});
+    }
+  }
+  const rows=[];
+  for(const [barcode,records] of groups){
+    const memo=records.filter(r=>r.role==="memo"&&r.brand);
+    const newest=memo.map(r=>r.date).sort().at(-1);
+    const full=records.filter(r=>r.brand);
+    // Forecast exports often have no brand column. Agreeing explicit
+    // category evidence can still repair category/subcategory independently.
+    const primary=memo.length?memo.filter(r=>r.date===newest):full.length?full:records;
+    const cats=new Set(primary.map(r=>r.category)),brands=new Set(primary.map(r=>r.brand).filter(Boolean));
+    if(cats.size!==1||brands.size>1){
+      issues.push({severity:"WARNING",message:"Conflicting supplied brand/category for "+barcode+"; no repair prepared."});
+      continue;
+    }
+    const brand=[...brands][0]||"",category=[...cats][0];
+    if(!brand)issues.push({severity:"INFO",message:"Category-only evidence for "+barcode+"; missing brand remains unchanged."});
+    // Subcategory from an agreeing explicit source only. If a forecast has
+    // no brand column, exact barcode + agreeing category is sufficient.
+    const compatible=records.filter(r=>r.category===category&&(!r.brand||r.brand===brand)&&r.sub_category);
+    const subs=new Set(compatible.map(r=>r.sub_category));
+    if(subs.size>1)issues.push({severity:"WARNING",message:"Conflicting subcategory evidence for "+barcode+"; subcategory left unchanged."});
+    const sub_category=subs.size===1?[...subs][0]:"";
+    const origins=[...new Set(primary.map(r=>r.source+(r.memo?" / "+r.memo:"")))].sort();
+    if(sub_category)origins.push(...[...new Set(compatible.map(r=>r.source))].sort());
+    rows.push({barcode,brand,category,sub_category,evidence:[...new Set(origins)].join(" · ").slice(0,240)});
+  }
+  rows.sort((a,b)=>a.barcode<b.barcode?-1:a.barcode>b.barcode?1:0);
+  return {rows,issues};
+}
+
 export function createImportJobs(preview, uuid) {
   if (!preview.valid) throw new Error("Resolve all blocking review issues before importing.");
   const jobs = [];
@@ -274,8 +333,14 @@ export function createImportJobs(preview, uuid) {
     chunks(entry.rows, 400, rows => jobs.push({ label: `Daily totals: ${entry.source} (${rows.length} days)`, rpc: "import_daily_history_with_payments",
       params: { p_batch: batch, p_label: entry.source.slice(0, 80), p_file: entry.source, p_branch: entry.branch, p_rows: rows } }));
   }
-  for (const entry of preview.inventory) jobs.push({ label: `Replace inventory: ${entry.branch}`, rpc: "import_unified_inventory",
-    params: { p_branch: entry.branch, p_reported_at: entry.reportedAt, p_files: entry.source, p_items: entry.items } });
+  for (const entry of preview.inventory) {
+    // The validated complete replacement already zeroes omitted products.
+    // Keep full all-zero payloads for compatibility with the legacy writer.
+    const nonzero=entry.items.filter(item=>item.quantity>0);
+    jobs.push({ label: `Replace inventory: ${entry.branch}`, rpc: "import_unified_inventory",
+      params: { p_branch: entry.branch, p_reported_at: entry.reportedAt, p_files: entry.source,
+        p_items: nonzero.length ? nonzero : entry.items } });
+  }
   return jobs.map(job => ({ ...job, status: "pending", result: null }));
 }
 
@@ -306,7 +371,7 @@ export async function executeImportJobs(jobs, rpc, progress = () => {}) {
       if (/^(?:22[A-Z0-9]{3}|23[A-Z0-9]{3}|40[A-Z0-9]{3}|42501|42883|P0001|57014|PGRST202)$/.test(response.error.code || "")) job.status = "pending";
       throw new Error(`${job.label}: ${response.error.message}. Earlier completed steps remain saved.`);
     }
-    const countField = { import_products:"products", import_sales_history:"sales", import_unified_products: "products", import_unified_sales_history: "sales", import_daily_history: "days", import_daily_history_with_payments: "days" }[job.rpc];
+    const countField = { branchline_add_inventory_catalog:"products", branchline_fill_missing_classifications:"products", import_ptg_location_quantities:"locations", import_products:"products", import_sales_history:"sales", import_unified_products: "products", import_unified_sales_history: "sales", import_daily_history: "days", import_daily_history_with_payments: "days" }[job.rpc];
     const snapshot = typeof response.data === "string" ? response.data : response.data?.snapshot;
     const validResult = countField ? Number.isSafeInteger(response.data?.[countField]) && response.data[countField] >= 0
       : job.rpc === "import_unified_inventory" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(snapshot || "");

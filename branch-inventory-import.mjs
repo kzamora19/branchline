@@ -219,3 +219,60 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
     catalogAdditions: addCatalogProducts ? buildCatalogAdditions(stock.products, knownCatalog, inventoryApi) : [],
     reportedAt, mergedBarcodes, confirmedContinuations: confirmedContinuations.length };
 }
+
+
+// Central intake reuses the paired-report validator rather than the legacy
+// all-location mapping algorithm. One quantity report is authoritative per batch.
+export function prepareCentralInventoryReports(sheets, options, inventoryApi) {
+  const { branches, today, live = false, references = false, catalog = false,
+    knownStock = [], knownCatalog = [], confirmedContinuations = [] } = options;
+  if (!live && !references && !catalog) throw Error("Select an inventory destination.");
+  const stocks=sheets.filter(s=>s.config.role==="inventory");
+  const serials=sheets.filter(s=>s.config.role==="serials");
+  if (stocks.length!==1) throw Error("Select exactly one complete original quantity report per inventory batch.");
+  const stock=stocks[0], reportedAt=stock.config.reportDate;
+  if (!stock.config.complete || !Number.isFinite(Date.parse(reportedAt)) ||
+      reportedAt.slice(0,10)>today || Date.parse(reportedAt)>Date.now())
+    throw Error("Confirm the complete quantity report and its nonfuture printed timestamp.");
+  if (stock.reportDate && Date.parse(stock.reportDate)!==Date.parse(reportedAt))
+    throw Error("The confirmed quantity timestamp differs from the printed report.");
+  const candidates=stockBarcodeContinuations(stock);
+  const reviewed=confirmStockBarcodeContinuations(stock,confirmedContinuations);
+  const parsed=extractSheet({...reviewed,rows:reviewed.rows.map(row=>[...row])},
+    {...reviewed.config,role:"inventory",complete:true,reportDate:reportedAt});
+  const errors=parsed.issues.filter(issue=>issue.severity==="ERROR");
+  if (errors.length) throw Error(errors.slice(0,5).map(issue=>issue.message+" "+(issue.details||"")).join(" "));
+  if (!parsed.inventory.length) throw Error("The quantity report contains no items.");
+  let paired={replacements:[],skippedBranches:[],excluded:[],excludedSerials:[]};
+  if (live) {
+    if (!serials.length || serials.some(s=>!s.config.complete || Date.parse(s.config.reportDate)!==Date.parse(reportedAt)))
+      throw Error("Confirm complete serialized reports and the same snapshot cutoff as the quantity report.");
+    paired=prepareBranchInventoryReports(reviewed,serials,{branches,allLocations:true,blankZero:stock.config.blankZero,
+      reportedAt,today,knownStock,knownCatalog},inventoryApi);
+  }
+  // Send the full distinct product list (including zero-quantity products) in
+  // bounded batches. The server inserts absent rows only, so stale reviews
+  // cannot overwrite a product added or edited after the preview.
+  const catalogItems=catalog ? [...new Map(parsed.products.map(p=>[inventoryApi.code(p.barcode).toUpperCase(),
+    {barcode:inventoryApi.code(p.barcode),description:text(p.description)}])).values()] : [];
+  if (catalogItems.some(p=>!p.barcode || !p.description)) throw Error("Incomplete product identity in quantity report.");
+  const sourceNames=stock.config.locationCols?.length ? stock.config.locationCols.map(l=>l.name)
+    : [...new Set(parsed.inventory.map(row=>row.location))];
+  return {...paired,reportedAt,source:[stock,...(live?serials:[])].map(s=>s.file+" :: "+s.name).join(" + "),
+    catalogItems,sourceProducts:Object.fromEntries(parsed.products.map(p=>[inventoryApi.code(p.barcode).toUpperCase(),text(p.description)])),referenceLocations:references?buildReferenceLocations(parsed.inventory,sourceNames):[],
+    confirmedContinuations:candidates.length};
+}
+
+export function createCentralInventoryJobs(review) {
+  const jobs=[];
+  for(let i=0;i<review.catalogItems.length;i+=200)jobs.push({rpc:"branchline_add_inventory_catalog",
+    label:"Add missing catalog products · "+Math.min(200,review.catalogItems.length-i),
+    params:{p_items:review.catalogItems.slice(i,i+200)}});
+  for(const entry of review.replacements)jobs.push({rpc:"import_unified_inventory",label:"Replace inventory: "+entry.name,
+    params:{p_branch:entry.branch,p_reported_at:review.reportedAt,p_files:review.source,
+      p_items:entry.items.map(({keepDescription,...item})=>({...item,description:review.sourceProducts[item.barcode.toUpperCase()]||item.description,brand:"",source_location:entry.location,category:null,sub_category:null,srp:null}))}});
+  if(review.referenceLocations.length)jobs.push({rpc:"import_ptg_location_quantities",
+    label:"Branchline reference quantities · "+review.referenceLocations.length+" locations",
+    params:{p_reported_at:review.reportedAt,p_locations:review.referenceLocations}});
+  return jobs.map(job=>({...job,status:"pending",result:null}));
+}

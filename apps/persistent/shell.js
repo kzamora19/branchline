@@ -4,7 +4,7 @@
 (() => {
   "use strict";
   const apps = [
-    {id:"ptg",name:"Price Tag Generator",icon:"ptg.png",path:"/first-megasaver-ptg/"},
+    {id:"ptg",name:"Branchline",icon:"ptg.png",path:"/first-megasaver-ptg/"},
     {id:"sales",name:"Sales Tracker",icon:"sales.png",path:"/branchline/"},
     {id:"megaframe",name:"MegaFrame Studio",icon:"megaframe.png",path:"/first-megasaver-ptg/studios/?studio=megaframe"},
     {id:"flyer",name:"MegaFlyer Studio",icon:"megaflyer.png",path:"/first-megasaver-ptg/studios/?studio=flyer"},
@@ -194,8 +194,8 @@
     const sales=doc.querySelector("#connected-shell:not([hidden]) #sign-out");
     if(sales)return {label:sales.textContent.trim()||"Sign out of Sales Tracker",button:sales};
     const ptg=[...doc.querySelectorAll(".ptg-r6-account button.secondary-button,.mp-account button.secondary-button")].find(button=>!button.closest("[hidden]"));
-    if(ptg)return {label:ptg.textContent.trim()||"Sign out of PTG",button:ptg};
-    if(doc.querySelector("#workspace-account:not([hidden]) summary"))return {label:"Manage PTG account",gateway:true};
+    if(ptg)return {label:ptg.textContent.trim()||"Sign out of Branchline",button:ptg};
+    if(doc.querySelector("#workspace-account:not([hidden]) summary"))return {label:"Manage Branchline account",gateway:true};
     return null;
   }
   function passwordAction(doc){

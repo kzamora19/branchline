@@ -18,19 +18,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/first-megasaver-ptg
-          ref: 2bbe76146f556fdae7f7743ce1004447f911295d
+          ref: 84c2c0a213135d82293a2b7bd7a19bc0619e5af4
           path: integration/ptg
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/megaframe-studio
-          ref: 63e70efdf5a701473b610fe0c7b07cdcde2551bc
+          ref: 13635195b9f1675551c9564df5655346a3e5aa25
           path: integration/megaframe
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: kzamora19/flyer-studio
-          ref: 0ecc8e9f435995503680ec40d55fa5c6407d33b1
+          ref: 7a839249cb0676b79a89261bda46fc8e15f3497b
           path: integration/flyer
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -57,9 +57,47 @@ jobs:
           npm pkg set "overrides.@aws-sdk/credential-provider-ini=3.973.32"
           npm install
           npm run build
+      - uses: supabase/setup-cli@v3
+        with:
+          version: '2.84.2'
+      - name: Start disposable Sales Auth and profile backend
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/sales-auth"
+          cd "$RUNNER_TEMP/sales-auth"
+          supabase init
+          supabase start > "$RUNNER_TEMP/sales-auth-start.log" 2>&1
+          supabase status -o env > "$RUNNER_TEMP/sales-auth.env"
+          source "$RUNNER_TEMP/sales-auth.env"
+          test "$API_URL" = 'http://127.0.0.1:54321'
+          case "$DB_URL" in postgresql://*@127.0.0.1:54322/postgres) ;; *) exit 1;; esac
+          psql "$DB_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          create table public.profiles (
+            id uuid primary key references auth.users(id),
+            full_name text not null, role text not null, active boolean not null,
+            dealer_id uuid, district_id uuid, branch_id uuid, assigned_brand text,
+            salesperson_code text, login_id text, email text
+          );
+          alter table public.profiles enable row level security;
+          grant select on public.profiles to authenticated;
+          grant select,insert on public.profiles to service_role;
+          create policy own_profile on public.profiles for select to authenticated using (id=(select auth.uid()));
+          notify pgrst, 'reload schema';
+          SQL
+          curl -fsS --retry 2 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/dist/umd/supabase.js' -o "$GITHUB_WORKSPACE/.sales-qa-supabase.js"
       - name: Install Chromium
         run: |
           npm install --no-save --no-package-lock playwright@1.56.1
           npx playwright install chromium --only-shell
       - name: Verify actual application code with isolated synthetic authorization
-        run: node tests/persistent-cross-app.mjs
+        run: |
+          source "$RUNNER_TEMP/sales-auth.env"
+          export SALES_QA_URL="$API_URL" SALES_QA_ANON_KEY="$ANON_KEY" SALES_QA_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
+          node tests/persistent-cross-app.mjs
+      - name: Stop disposable Sales services
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/sales-auth/supabase" ]; then
+            cd "$RUNNER_TEMP/sales-auth"
+            supabase stop --no-backup
+          fi
