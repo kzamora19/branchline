@@ -12,7 +12,7 @@ declare
     {"barcode":"00000005","brand":"TCL","category":"TV","master_rows":1,"memo_rows":1},
     {"barcode":"00000006","brand":"TCL","category":"TV","master_rows":1,"memo_rows":1}]';
   plan jsonb; digest text; n integer; result jsonb;
-  stock_before jsonb; serials_before jsonb; money_before jsonb;
+  stock_before jsonb; serials_before jsonb; history_before jsonb;
 begin
   select jsonb_agg(to_jsonb(p) order by p.barcode,p.product_id),count(*)::int into plan,n
     from branchline_private.catalog_classification_plan(d,e) p;
@@ -22,7 +22,7 @@ begin
   digest:=encode(sha256(convert_to(plan::text,'UTF8')),'hex');
   select jsonb_agg(to_jsonb(s) order by s.branch_id,s.barcode) into stock_before from inventory_stock s;
   select jsonb_agg(to_jsonb(s) order by s.branch_id,s.barcode,s.serial) into serials_before from inventory_serials s;
-  select jsonb_agg(jsonb_build_array(id,quantity,selling_price) order by id) into money_before from sale_lines;
+  select jsonb_agg(to_jsonb(l) order by id) into history_before from sale_lines l;
   begin
     perform branchline_private.apply_catalog_classification_repair(d,e,n,repeat('0',64));
     raise exception 'Unreviewed plan accepted';
@@ -34,10 +34,11 @@ begin
   if (select count(*) from products where dealer_id=d and barcode='00065652' and brand='TCL' and category='TV' and sub_category='SMART')<>2 then
     raise exception 'Expected both branch products to be classified';end if;
   if not exists(select 1 from products where dealer_id<>d and barcode='00065652' and brand='Unclassified') then raise exception 'Cross-dealer mutation';end if;
-  if not exists(select 1 from sale_lines where barcode='00065652' and brand='TCL' and category='TV' and sub_category='SMART') then raise exception 'Sale classification not synchronized';end if;
+  if history_before is distinct from (select jsonb_agg(to_jsonb(l) order by id) from sale_lines l) then raise exception 'Historical sale line changed';end if;
+  if exists(select 1 from branchline_private.catalog_preservation_scope) then raise exception 'Catalog preservation marker leaked';end if;
   if stock_before is distinct from (select jsonb_agg(to_jsonb(s) order by s.branch_id,s.barcode) from inventory_stock s)
     or serials_before is distinct from (select jsonb_agg(to_jsonb(s) order by s.branch_id,s.barcode,s.serial) from inventory_serials s)
-    or money_before is distinct from (select jsonb_agg(jsonb_build_array(id,quantity,selling_price) order by id) from sale_lines)
+    or history_before is distinct from (select jsonb_agg(to_jsonb(l) order by id) from sale_lines l)
     or exists(select 1 from products where dealer_id=d and srp<>1000) then raise exception 'Stock, serial or recorded price/quantity changed';end if;
   if (select count(*) from branchline_private.catalog_classification_repairs where batch_id=(result->>'batch_id')::uuid)<>2 then raise exception 'Missing audit';end if;
   if exists(select 1 from branchline_private.catalog_classification_plan(d,e)) then raise exception 'Replay is not empty';end if;
@@ -45,6 +46,7 @@ begin
 end $test$;
 set local role authenticated;
 select set_config('branchline.catalog_metadata_repair','on',true);
+select set_config('branchline.preserve_catalog_dependents','on',true);
 do $test$
 begin
   begin

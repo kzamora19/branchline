@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'supabase/catalog-classification-repair.sql'
+      - 'supabase/unified-importer-2-stock-safety.sql'
       - 'supabase/tests/catalog-classification-*.sql'
       - '.github/workflows/catalog-classification.yml'
 permissions:
@@ -27,8 +28,13 @@ jobs:
           persist-credentials: false
       - name: Test classification plan, authorization and audited correction
         run: |
+          # Extract the exact shared guard and sync trigger from the self-contained stock migration.
+          awk '/^CREATE OR REPLACE FUNCTION public.import_inventory\(/ { exit } { print }' supabase/unified-importer-2-stock-safety.sql > /tmp/catalog-preservation-test.sql
+          grep -q 'catalog_preservation_scope' /tmp/catalog-preservation-test.sql
+          printf '\ncommit;\n' >> /tmp/catalog-preservation-test.sql
           psql -h 127.0.0.1 -U postgres -d classification_test -v ON_ERROR_STOP=1 \
             -f supabase/tests/catalog-classification-fixture.sql \
+            -f /tmp/catalog-preservation-test.sql \
             -f supabase/catalog-classification-repair.sql \
             -f supabase/catalog-classification-repair.sql \
             -f supabase/tests/catalog-classification-repair.test.sql

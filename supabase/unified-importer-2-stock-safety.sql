@@ -39,7 +39,7 @@ CREATE OR REPLACE FUNCTION public.inventory_products_sync_statement()
 AS $function$
 begin
   -- Only the protected inventory and classification writers opt out of
-  -- the legacy synchronization. Function-local settings reset on exit.
+  -- the legacy synchronization. The private transaction marker is cleared on exit.
   if exists(select 1 from branchline_private.catalog_preservation_scope where backend_pid=pg_backend_pid() and transaction_id=pg_current_xact_id_if_assigned()) then return null;end if;
   if tg_op='UPDATE' then
     if not exists(
