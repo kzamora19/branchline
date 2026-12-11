@@ -93,9 +93,13 @@ export async function syncClassification({apply=false,env=process.env,read=readJ
   assert(health.ok===true,"Sales recovery verification gate failed");
   const protectedWriter=read(sales,`select jsonb_build_object('ok',
    exists(select 1 from pg_proc where oid=to_regprocedure('branchline_private.apply_catalog_classification_repair(uuid,jsonb,integer,text)')
-     and 'branchline.preserve_catalog_dependents=on'=any(proconfig))
+     and strpos(prosrc,'branchline_private.catalog_preservation_enter()')>0
+     and strpos(prosrc,'branchline_private.catalog_preservation_exit(')>0)
+   and to_regclass('branchline_private.catalog_preservation_scope') is not null
+   and not has_table_privilege('authenticated','branchline_private.catalog_preservation_scope','INSERT')
+   and not has_function_privilege('authenticated','branchline_private.catalog_preservation_enter()','EXECUTE')
    and exists(select 1 from pg_proc where oid=to_regprocedure('public.inventory_products_sync_statement()')
-     and strpos(prosrc,'branchline.preserve_catalog_dependents')>0));`);
+     and strpos(prosrc,'branchline_private.catalog_preservation_scope')>0));`);
   assert(protectedWriter.ok===true,"Protected catalog writer is not installed; release the reviewed history-preserving SQL before repair.");
  }
  const scope=read(sales,`select coalesce(jsonb_agg(to_jsonb(s)),'[]'::jsonb) from (select dealer_id,array_agg(distinct barcode order by barcode) codes from public.products where coalesce(upper(trim(brand)),'') in ('','UNCLASSIFIED') or coalesce(upper(trim(category)),'') in ('','UNCLASSIFIED') or coalesce(upper(trim(sub_category)),'') in ('','UNCLASSIFIED') group by dealer_id) s;`);

@@ -39,6 +39,8 @@ do $$begin
  if (select quantity from public.ptg_location_quantities where location_name='QA WAREHOUSE' and barcode='00009999') is distinct from 7 then raise exception 'Reference missing';end if;
  if exists(select 1 from public.inventory_stock where barcode='00009999' and quantity<>0) then raise exception 'Reference import changed live stock';end if;
  if has_function_privilege('anon','public.branchline_add_inventory_catalog(jsonb)','execute') then raise exception 'Anon catalog write granted';end if;
+ if exists(select 1 from branchline_private.catalog_preservation_scope) then raise exception 'Protected import marker leaked';end if;
+ if has_table_privilege('authenticated','branchline_private.catalog_preservation_scope','INSERT') or has_function_privilege('authenticated','branchline_private.catalog_preservation_enter()','EXECUTE') or has_function_privilege('authenticated','branchline_private.catalog_preservation_exit(boolean)','EXECUTE') then raise exception 'Authenticated role can manipulate private marker';end if;
 end $$;
 
 -- Rehearse the previous reader against records created after the candidate

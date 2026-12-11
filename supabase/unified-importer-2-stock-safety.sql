@@ -2,6 +2,35 @@
 -- Requires the existing inventory writers, reference quantities and durable import plan.
 -- No schema data rewrite. CREATE OR REPLACE retains existing function signatures/grants.
 begin;
+-- The hosted database rejects function-level custom GUC SET clauses. Use an
+-- owner-only transaction marker instead. Nested protected calls inherit the
+-- marker; only its creator clears it. Any exception rolls back marker changes.
+create schema if not exists branchline_private;
+create table if not exists branchline_private.catalog_preservation_scope (
+  backend_pid integer not null,
+  transaction_id xid8 not null,
+  primary key(backend_pid,transaction_id)
+);
+alter table branchline_private.catalog_preservation_scope enable row level security;
+revoke all on table branchline_private.catalog_preservation_scope from public,anon,authenticated,service_role;
+
+create or replace function branchline_private.catalog_preservation_enter()
+returns boolean language plpgsql security invoker set search_path='' as $guard$
+declare owned boolean;
+begin
+  insert into branchline_private.catalog_preservation_scope(backend_pid,transaction_id)
+    values(pg_backend_pid(),pg_current_xact_id()) on conflict do nothing returning true into owned;
+  return coalesce(owned,false);
+end $guard$;
+create or replace function branchline_private.catalog_preservation_exit(owned boolean)
+returns void language plpgsql security invoker set search_path='' as $guard$
+begin
+  if owned then
+    delete from branchline_private.catalog_preservation_scope
+      where backend_pid=pg_backend_pid() and transaction_id=pg_current_xact_id();
+  end if;
+end $guard$;
+revoke all on function branchline_private.catalog_preservation_enter(),branchline_private.catalog_preservation_exit(boolean) from public,anon,authenticated,service_role;
 CREATE OR REPLACE FUNCTION public.inventory_products_sync_statement()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -11,7 +40,7 @@ AS $function$
 begin
   -- Only the protected inventory and classification writers opt out of
   -- the legacy synchronization. Function-local settings reset on exit.
-  if current_setting('branchline.preserve_catalog_dependents',true)='on' then return null;end if;
+  if exists(select 1 from branchline_private.catalog_preservation_scope where backend_pid=pg_backend_pid() and transaction_id=pg_current_xact_id_if_assigned()) then return null;end if;
   if tg_op='UPDATE' then
     if not exists(
       select 1 from inventory_changed_products n
@@ -50,10 +79,11 @@ CREATE OR REPLACE FUNCTION public.import_inventory(p_branch uuid, p_reported_at 
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'public'
- SET branchline.preserve_catalog_dependents TO 'on'
 AS $function$
-declare v_id uuid; v_dealer uuid; v_items jsonb; v_units jsonb; v_admin boolean;
+declare v_catalog_scope_owned boolean;
+  v_id uuid; v_dealer uuid; v_items jsonb; v_units jsonb; v_admin boolean;
 begin
+  v_catalog_scope_owned := branchline_private.catalog_preservation_enter();
   if not public.can_manage_inventory(p_branch) then raise exception 'Inventory import is not permitted for this branch.'; end if;
   perform public.inventory_lock(p_branch); select public.is_dealer_admin(dealer_id) into v_admin from public.branches where id=p_branch;
   if p_reported_at is null or p_reported_at>now()+interval '5 minutes' then raise exception 'A valid report date/time is required.'; end if;
@@ -157,6 +187,7 @@ begin
   update public.inventory_sale_allocations set snapshot_id=v_id,base_quantity=quantity,base_serials=serials where branch_id=p_branch;
   update public.inventory_snapshots set quantity=(select sum(quantity) from public.inventory_stock where branch_id=p_branch) where id=v_id;
   insert into public.inventory_events(branch_id,actor_id,kind,note) values(p_branch,auth.uid(),'snapshot',p_files);
+  perform branchline_private.catalog_preservation_exit(v_catalog_scope_owned);
   return v_id;
 end;
 $function$;
@@ -166,10 +197,11 @@ CREATE OR REPLACE FUNCTION public.import_unified_inventory(p_branch uuid, p_repo
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'public'
- SET branchline.preserve_catalog_dependents TO 'on'
 AS $function$
-declare v_id uuid; v_dealer uuid; v_items jsonb; v_units jsonb; v_admin boolean;
+declare v_catalog_scope_owned boolean;
+  v_id uuid; v_dealer uuid; v_items jsonb; v_units jsonb; v_admin boolean;
 begin
+  v_catalog_scope_owned := branchline_private.catalog_preservation_enter();
   if not public.can_manage_inventory(p_branch) then raise exception 'Inventory import is not permitted for this branch.'; end if;
   perform public.inventory_lock(p_branch); select public.is_dealer_admin(dealer_id) into v_admin from public.branches where id=p_branch;
   if p_reported_at is null or p_reported_at>now()+interval '5 minutes' then raise exception 'A valid report date/time is required.'; end if;
@@ -277,15 +309,18 @@ begin
   update public.inventory_sale_allocations set snapshot_id=v_id,base_quantity=quantity,base_serials=serials where branch_id=p_branch;
   update public.inventory_snapshots set quantity=(select sum(quantity) from public.inventory_stock where branch_id=p_branch) where id=v_id;
   insert into public.inventory_events(branch_id,actor_id,kind,note) values(p_branch,auth.uid(),'snapshot',p_files);
+  perform branchline_private.catalog_preservation_exit(v_catalog_scope_owned);
   return v_id;
 end;
 $function$;
 -- Inventory quantity reports provide product identity, not authority to replace
 -- existing names, classifications, prices, status or historical transaction fields.
 create or replace function public.branchline_add_inventory_catalog(p_items jsonb)
-returns jsonb language plpgsql security definer set search_path='' set branchline.preserve_catalog_dependents='on' as $function$
-declare a public.profiles%rowtype; n integer;
+returns jsonb language plpgsql security definer set search_path='' as $function$
+declare v_catalog_scope_owned boolean;
+  a public.profiles%rowtype; n integer;
 begin
+  v_catalog_scope_owned := branchline_private.catalog_preservation_enter();
  select * into a from public.profiles where id=auth.uid() and active;
  if auth.uid() is null or not found or a.role<>'admin' or not coalesce(public.is_dealer_admin(a.dealer_id),false) then
   raise exception using errcode='42501',message='Active dealer administrator required';
@@ -303,14 +338,327 @@ begin
  where b.dealer_id=a.dealer_id
  on conflict(branch_id,barcode) do nothing;
  get diagnostics n=row_count;
+  perform branchline_private.catalog_preservation_exit(v_catalog_scope_owned);
  return jsonb_build_object('products',jsonb_array_length(p_items),'rows_added',n);
 end $function$;
 revoke all on function public.branchline_add_inventory_catalog(jsonb) from public,anon;
 grant execute on function public.branchline_add_inventory_catalog(jsonb) to authenticated;
 -- Explicit catalog imports also preserve original transaction metadata and stock.
--- These ALTERs retain the existing writer bodies, privileges and validation.
-alter function public.import_unified_products(jsonb) set branchline.preserve_catalog_dependents='on';
-alter function public.import_products(jsonb) set branchline.preserve_catalog_dependents='on';
+-- Preserve the verified writer logic and grants; fail closed on baseline drift.
+DO $check$ BEGIN
+  IF replace((SELECT prosrc FROM pg_proc WHERE oid='public.import_unified_products(jsonb)'::regprocedure),chr(13),'') NOT IN ($before$
+declare v_profile public.profiles; v_count integer; v_rows integer;
+begin
+  select * into v_profile from public.profiles where id=auth.uid() and active;
+  if v_profile.id is null or v_profile.role<>'admin' then raise exception 'Only administrators can import products.'; end if;
+  if p_items is null or jsonb_typeof(p_items)<>'array' then raise exception 'Products must be an array.'; end if;
+  if jsonb_array_length(p_items)=0 or jsonb_array_length(p_items)>1000 then raise exception 'Import 1-1000 products per step.'; end if;
+  if exists(select 1 from jsonb_to_recordset(p_items) x(barcode text,srp numeric)
+    where nullif(btrim(x.barcode),'') is null or x.srp<0 or x.srp::text in ('NaN','Infinity','-Infinity')) then raise exception 'Invalid barcode or SRP.'; end if;
+  if exists(select 1 from jsonb_to_recordset(p_items) x(barcode text)
+    group by lower(public.normalize_barcode(x.barcode)) having count(*)>1) then raise exception 'Consolidate duplicate barcodes before saving.'; end if;
+  if exists (
+    select 1 from public.branches b cross join jsonb_to_recordset(p_items)
+      x(barcode text,brand text,description text)
+    left join public.products p on p.branch_id=b.id and p.barcode=public.normalize_barcode(x.barcode)
+    where b.dealer_id=v_profile.dealer_id
+      and (coalesce(nullif(btrim(x.brand),''),nullif(btrim(p.brand),'')) is null
+        or coalesce(nullif(btrim(x.description),''),nullif(btrim(p.model_description),'')) is null)
+  ) then raise exception 'New catalog items require brand and description. Missing values remain blank in review; correct their sources first.'; end if;
+
+  insert into public.products(dealer_id,branch_id,barcode,brand,model_description,category,sub_category,srp)
+  select b.dealer_id,b.id,public.normalize_barcode(x.barcode),
+    coalesce(nullif(btrim(x.brand),''),p.brand),
+    coalesce(nullif(btrim(x.description),''),p.model_description),
+    nullif(btrim(x.category),''),
+    nullif(btrim(x.sub_category),''),
+    x.srp
+  from public.branches b cross join jsonb_to_recordset(p_items)
+    x(barcode text,brand text,description text,category text,sub_category text,srp numeric)
+  left join public.products p on p.branch_id=b.id and p.barcode=public.normalize_barcode(x.barcode)
+  where b.dealer_id=v_profile.dealer_id
+  on conflict(branch_id,barcode) do update set
+    brand=excluded.brand,model_description=excluded.model_description,
+    category=coalesce(excluded.category,public.products.category),
+    sub_category=coalesce(excluded.sub_category,public.products.sub_category),
+    srp=coalesce(excluded.srp,public.products.srp),active=true,updated_at=now();
+  get diagnostics v_rows=row_count;
+  v_count:=jsonb_array_length(p_items);
+  return jsonb_build_object('products',v_count,'rows_written',v_rows);
+end;
+$before$, $after$
+declare v_catalog_scope_owned boolean;
+  v_profile public.profiles; v_count integer; v_rows integer;
+begin
+  v_catalog_scope_owned := branchline_private.catalog_preservation_enter();
+  select * into v_profile from public.profiles where id=auth.uid() and active;
+  if v_profile.id is null or v_profile.role<>'admin' then raise exception 'Only administrators can import products.'; end if;
+  if p_items is null or jsonb_typeof(p_items)<>'array' then raise exception 'Products must be an array.'; end if;
+  if jsonb_array_length(p_items)=0 or jsonb_array_length(p_items)>1000 then raise exception 'Import 1-1000 products per step.'; end if;
+  if exists(select 1 from jsonb_to_recordset(p_items) x(barcode text,srp numeric)
+    where nullif(btrim(x.barcode),'') is null or x.srp<0 or x.srp::text in ('NaN','Infinity','-Infinity')) then raise exception 'Invalid barcode or SRP.'; end if;
+  if exists(select 1 from jsonb_to_recordset(p_items) x(barcode text)
+    group by lower(public.normalize_barcode(x.barcode)) having count(*)>1) then raise exception 'Consolidate duplicate barcodes before saving.'; end if;
+  if exists (
+    select 1 from public.branches b cross join jsonb_to_recordset(p_items)
+      x(barcode text,brand text,description text)
+    left join public.products p on p.branch_id=b.id and p.barcode=public.normalize_barcode(x.barcode)
+    where b.dealer_id=v_profile.dealer_id
+      and (coalesce(nullif(btrim(x.brand),''),nullif(btrim(p.brand),'')) is null
+        or coalesce(nullif(btrim(x.description),''),nullif(btrim(p.model_description),'')) is null)
+  ) then raise exception 'New catalog items require brand and description. Missing values remain blank in review; correct their sources first.'; end if;
+
+  insert into public.products(dealer_id,branch_id,barcode,brand,model_description,category,sub_category,srp)
+  select b.dealer_id,b.id,public.normalize_barcode(x.barcode),
+    coalesce(nullif(btrim(x.brand),''),p.brand),
+    coalesce(nullif(btrim(x.description),''),p.model_description),
+    nullif(btrim(x.category),''),
+    nullif(btrim(x.sub_category),''),
+    x.srp
+  from public.branches b cross join jsonb_to_recordset(p_items)
+    x(barcode text,brand text,description text,category text,sub_category text,srp numeric)
+  left join public.products p on p.branch_id=b.id and p.barcode=public.normalize_barcode(x.barcode)
+  where b.dealer_id=v_profile.dealer_id
+  on conflict(branch_id,barcode) do update set
+    brand=excluded.brand,model_description=excluded.model_description,
+    category=coalesce(excluded.category,public.products.category),
+    sub_category=coalesce(excluded.sub_category,public.products.sub_category),
+    srp=coalesce(excluded.srp,public.products.srp),active=true,updated_at=now();
+  get diagnostics v_rows=row_count;
+  v_count:=jsonb_array_length(p_items);
+  perform branchline_private.catalog_preservation_exit(v_catalog_scope_owned);
+  return jsonb_build_object('products',v_count,'rows_written',v_rows);
+end;
+$after$) THEN
+    RAISE EXCEPTION 'Reviewed import_unified_products baseline changed; recheck before applying stock protection';
+  END IF;
+END $check$;
+CREATE OR REPLACE FUNCTION public.import_unified_products(p_items jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+declare v_catalog_scope_owned boolean;
+  v_profile public.profiles; v_count integer; v_rows integer;
+begin
+  v_catalog_scope_owned := branchline_private.catalog_preservation_enter();
+  select * into v_profile from public.profiles where id=auth.uid() and active;
+  if v_profile.id is null or v_profile.role<>'admin' then raise exception 'Only administrators can import products.'; end if;
+  if p_items is null or jsonb_typeof(p_items)<>'array' then raise exception 'Products must be an array.'; end if;
+  if jsonb_array_length(p_items)=0 or jsonb_array_length(p_items)>1000 then raise exception 'Import 1-1000 products per step.'; end if;
+  if exists(select 1 from jsonb_to_recordset(p_items) x(barcode text,srp numeric)
+    where nullif(btrim(x.barcode),'') is null or x.srp<0 or x.srp::text in ('NaN','Infinity','-Infinity')) then raise exception 'Invalid barcode or SRP.'; end if;
+  if exists(select 1 from jsonb_to_recordset(p_items) x(barcode text)
+    group by lower(public.normalize_barcode(x.barcode)) having count(*)>1) then raise exception 'Consolidate duplicate barcodes before saving.'; end if;
+  if exists (
+    select 1 from public.branches b cross join jsonb_to_recordset(p_items)
+      x(barcode text,brand text,description text)
+    left join public.products p on p.branch_id=b.id and p.barcode=public.normalize_barcode(x.barcode)
+    where b.dealer_id=v_profile.dealer_id
+      and (coalesce(nullif(btrim(x.brand),''),nullif(btrim(p.brand),'')) is null
+        or coalesce(nullif(btrim(x.description),''),nullif(btrim(p.model_description),'')) is null)
+  ) then raise exception 'New catalog items require brand and description. Missing values remain blank in review; correct their sources first.'; end if;
+
+  insert into public.products(dealer_id,branch_id,barcode,brand,model_description,category,sub_category,srp)
+  select b.dealer_id,b.id,public.normalize_barcode(x.barcode),
+    coalesce(nullif(btrim(x.brand),''),p.brand),
+    coalesce(nullif(btrim(x.description),''),p.model_description),
+    nullif(btrim(x.category),''),
+    nullif(btrim(x.sub_category),''),
+    x.srp
+  from public.branches b cross join jsonb_to_recordset(p_items)
+    x(barcode text,brand text,description text,category text,sub_category text,srp numeric)
+  left join public.products p on p.branch_id=b.id and p.barcode=public.normalize_barcode(x.barcode)
+  where b.dealer_id=v_profile.dealer_id
+  on conflict(branch_id,barcode) do update set
+    brand=excluded.brand,model_description=excluded.model_description,
+    category=coalesce(excluded.category,public.products.category),
+    sub_category=coalesce(excluded.sub_category,public.products.sub_category),
+    srp=coalesce(excluded.srp,public.products.srp),active=true,updated_at=now();
+  get diagnostics v_rows=row_count;
+  v_count:=jsonb_array_length(p_items);
+  perform branchline_private.catalog_preservation_exit(v_catalog_scope_owned);
+  return jsonb_build_object('products',v_count,'rows_written',v_rows);
+end;
+$function$;
+
+DO $check$ BEGIN
+  IF replace((SELECT prosrc FROM pg_proc WHERE oid='public.import_products(jsonb)'::regprocedure),chr(13),'') NOT IN ($before$
+declare
+  v_profile public.profiles;
+  v_items integer;
+  v_rows integer;
+begin
+  select * into v_profile from public.profiles where id = (select auth.uid()) and active;
+  if v_profile.id is null or v_profile.role <> 'admin' then
+    raise exception 'Only administrators can import products.';
+  end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+    raise exception 'The import contains no products.';
+  end if;
+  if jsonb_array_length(p_items) > 5000 then
+    raise exception 'Import at most 5000 products at a time.';
+  end if;
+
+  create temporary table tmp_import_products on commit drop as
+  select distinct on (lower(public.normalize_barcode(x.barcode)))
+    trim(x.brand) as brand,
+    trim(x.description) as description,
+    public.normalize_barcode(x.barcode) as barcode,
+    nullif(trim(coalesce(x.category, '')), '') as category,
+    nullif(trim(coalesce(x.sub_category, '')), '') as sub_category,
+    x.srp as srp
+  from jsonb_to_recordset(p_items) as x(brand text, description text, barcode text, category text, sub_category text, srp numeric)
+  where trim(coalesce(x.brand, '')) <> ''
+    and trim(coalesce(x.description, '')) <> ''
+    and trim(coalesce(x.barcode, '')) <> ''
+  order by lower(public.normalize_barcode(x.barcode));
+
+  select count(*) into v_items from tmp_import_products;
+  if v_items = 0 then
+    raise exception 'No valid rows found. Each row needs brand, description and barcode.';
+  end if;
+
+  insert into public.products (dealer_id, branch_id, barcode, model_description, brand, category, sub_category, srp)
+  select b.dealer_id, b.id, t.barcode, t.description, t.brand, t.category, t.sub_category, t.srp
+  from public.branches b
+  cross join tmp_import_products t
+  where b.dealer_id = v_profile.dealer_id
+  on conflict (branch_id, barcode) do update
+    set model_description = excluded.model_description,
+        brand = excluded.brand,
+        category = coalesce(excluded.category, public.products.category),
+        sub_category = coalesce(excluded.sub_category, public.products.sub_category),
+        srp = coalesce(excluded.srp,public.products.srp),
+        active = true,
+        updated_at = now();
+  get diagnostics v_rows = row_count;
+
+  return jsonb_build_object('products', v_items, 'rows_written', v_rows);
+end;
+$before$, $after$
+declare v_catalog_scope_owned boolean;
+  
+  v_profile public.profiles;
+  v_items integer;
+  v_rows integer;
+begin
+  v_catalog_scope_owned := branchline_private.catalog_preservation_enter();
+  select * into v_profile from public.profiles where id = (select auth.uid()) and active;
+  if v_profile.id is null or v_profile.role <> 'admin' then
+    raise exception 'Only administrators can import products.';
+  end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+    raise exception 'The import contains no products.';
+  end if;
+  if jsonb_array_length(p_items) > 5000 then
+    raise exception 'Import at most 5000 products at a time.';
+  end if;
+
+  create temporary table tmp_import_products on commit drop as
+  select distinct on (lower(public.normalize_barcode(x.barcode)))
+    trim(x.brand) as brand,
+    trim(x.description) as description,
+    public.normalize_barcode(x.barcode) as barcode,
+    nullif(trim(coalesce(x.category, '')), '') as category,
+    nullif(trim(coalesce(x.sub_category, '')), '') as sub_category,
+    x.srp as srp
+  from jsonb_to_recordset(p_items) as x(brand text, description text, barcode text, category text, sub_category text, srp numeric)
+  where trim(coalesce(x.brand, '')) <> ''
+    and trim(coalesce(x.description, '')) <> ''
+    and trim(coalesce(x.barcode, '')) <> ''
+  order by lower(public.normalize_barcode(x.barcode));
+
+  select count(*) into v_items from tmp_import_products;
+  if v_items = 0 then
+    raise exception 'No valid rows found. Each row needs brand, description and barcode.';
+  end if;
+
+  insert into public.products (dealer_id, branch_id, barcode, model_description, brand, category, sub_category, srp)
+  select b.dealer_id, b.id, t.barcode, t.description, t.brand, t.category, t.sub_category, t.srp
+  from public.branches b
+  cross join tmp_import_products t
+  where b.dealer_id = v_profile.dealer_id
+  on conflict (branch_id, barcode) do update
+    set model_description = excluded.model_description,
+        brand = excluded.brand,
+        category = coalesce(excluded.category, public.products.category),
+        sub_category = coalesce(excluded.sub_category, public.products.sub_category),
+        srp = coalesce(excluded.srp,public.products.srp),
+        active = true,
+        updated_at = now();
+  get diagnostics v_rows = row_count;
+
+  perform branchline_private.catalog_preservation_exit(v_catalog_scope_owned);
+  return jsonb_build_object('products', v_items, 'rows_written', v_rows);
+end;
+$after$) THEN
+    RAISE EXCEPTION 'Reviewed import_products baseline changed; recheck before applying stock protection';
+  END IF;
+END $check$;
+CREATE OR REPLACE FUNCTION public.import_products(p_items jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+declare v_catalog_scope_owned boolean;
+  
+  v_profile public.profiles;
+  v_items integer;
+  v_rows integer;
+begin
+  v_catalog_scope_owned := branchline_private.catalog_preservation_enter();
+  select * into v_profile from public.profiles where id = (select auth.uid()) and active;
+  if v_profile.id is null or v_profile.role <> 'admin' then
+    raise exception 'Only administrators can import products.';
+  end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+    raise exception 'The import contains no products.';
+  end if;
+  if jsonb_array_length(p_items) > 5000 then
+    raise exception 'Import at most 5000 products at a time.';
+  end if;
+
+  create temporary table tmp_import_products on commit drop as
+  select distinct on (lower(public.normalize_barcode(x.barcode)))
+    trim(x.brand) as brand,
+    trim(x.description) as description,
+    public.normalize_barcode(x.barcode) as barcode,
+    nullif(trim(coalesce(x.category, '')), '') as category,
+    nullif(trim(coalesce(x.sub_category, '')), '') as sub_category,
+    x.srp as srp
+  from jsonb_to_recordset(p_items) as x(brand text, description text, barcode text, category text, sub_category text, srp numeric)
+  where trim(coalesce(x.brand, '')) <> ''
+    and trim(coalesce(x.description, '')) <> ''
+    and trim(coalesce(x.barcode, '')) <> ''
+  order by lower(public.normalize_barcode(x.barcode));
+
+  select count(*) into v_items from tmp_import_products;
+  if v_items = 0 then
+    raise exception 'No valid rows found. Each row needs brand, description and barcode.';
+  end if;
+
+  insert into public.products (dealer_id, branch_id, barcode, model_description, brand, category, sub_category, srp)
+  select b.dealer_id, b.id, t.barcode, t.description, t.brand, t.category, t.sub_category, t.srp
+  from public.branches b
+  cross join tmp_import_products t
+  where b.dealer_id = v_profile.dealer_id
+  on conflict (branch_id, barcode) do update
+    set model_description = excluded.model_description,
+        brand = excluded.brand,
+        category = coalesce(excluded.category, public.products.category),
+        sub_category = coalesce(excluded.sub_category, public.products.sub_category),
+        srp = coalesce(excluded.srp,public.products.srp),
+        active = true,
+        updated_at = now();
+  get diagnostics v_rows = row_count;
+
+  perform branchline_private.catalog_preservation_exit(v_catalog_scope_owned);
+  return jsonb_build_object('products', v_items, 'rows_written', v_rows);
+end;
+$function$;
 
 -- Explicit, administrator-reviewed classification repair. No additions, price
 -- changes, descriptions, historical sale lines, stock, or serial mutations.
@@ -332,9 +680,11 @@ revoke all on function public.branchline_missing_classification_codes() from pub
 grant execute on function public.branchline_missing_classification_codes() to authenticated;
 
 create or replace function public.branchline_classification_review(p_items jsonb,p_apply boolean default false)
-returns jsonb language plpgsql security definer set search_path='' set branchline.preserve_catalog_dependents='on' as $fn$
-declare a public.profiles%rowtype; rows jsonb; n integer:=0; v_brand integer:=0; v_category integer:=0; v_sub integer:=0;
+returns jsonb language plpgsql security definer set search_path='' as $fn$
+declare v_catalog_scope_owned boolean;
+  a public.profiles%rowtype; rows jsonb; n integer:=0; v_brand integer:=0; v_category integer:=0; v_sub integer:=0;
 begin
+  v_catalog_scope_owned := branchline_private.catalog_preservation_enter();
  select * into a from public.profiles where id=auth.uid() and active;
  if auth.uid() is null or not found or a.role<>'admin' or not coalesce(public.is_dealer_admin(a.dealer_id),false) then raise exception using errcode='42501',message='Active dealer administrator required';end if;
  if jsonb_typeof(p_items) is distinct from 'array' or p_apply is null then raise exception using errcode='22023',message='Reviewed product evidence required';end if;
@@ -388,6 +738,7 @@ begin
   update public.products p set category=coalesce(x.new_category,p.category),sub_category=coalesce(x.new_sub,p.sub_category),updated_at=now()
    from jsonb_to_recordset(rows) x(id uuid,new_category text,new_sub text) where p.id=x.id and (x.new_category is not null or x.new_sub is not null);
  end if;
+  perform branchline_private.catalog_preservation_exit(v_catalog_scope_owned);
  return jsonb_build_object('products',jsonb_array_length(p_items),'rows',n,'brand_fields',v_brand,'category_fields',v_category,'subcategory_fields',v_sub);
 end $fn$;
 revoke all on function public.branchline_classification_review(jsonb,boolean) from public,anon;
