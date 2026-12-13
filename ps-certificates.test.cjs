@@ -263,3 +263,17 @@ test("certificate renders every brand assignment in uppercase without mutating s
     assert.equal(person.brand, brand, "Original brand value must not be changed");
   }
 });
+
+test("certificate label follows selected award group and preserves individual Top 10 awards", async () => {
+ const {certificateDocument}=await import("./ps-certificates.mjs");
+ const people=Array.from({length:10},(_,i)=>({id:String(i),name:"Sample PS",rank:i+1,total:1000,branch:"Santiago",brand:"LG"}));
+ for(let count=1;count<=10;count++){
+  const doc=certificateDocument(people.slice(0,count),{awardCount:count});
+  assert.equal(doc.content.length,count);
+  for(let i=0;i<count;i++)assert.ok(doc.content[i].stack.some(n=>n.text==="RANK #"+(i+1)+"  •  TOP "+count+" PRODUCT SPECIALIST"+(count===1?"":"S")));
+ }
+ const individual=certificateDocument([people[4]],{awardCount:10});
+ assert.ok(individual.content[0].stack.some(n=>n.text==="RANK #5  •  TOP 10 PRODUCT SPECIALISTS"));
+ assert.throws(()=>certificateDocument([people[4]],{awardCount:1}),/Invalid certificate/);
+ assert.match(app,/awardCount: awardeeCount/);
+});
