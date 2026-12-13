@@ -21,6 +21,10 @@ export function queueCatalogSync(profile, codes, storage=globalThis.localStorage
 export async function syncNativeCatalog({createClient,salesClient,profile,salesUrl,codes,current,loadCore=()=>import("/first-megasaver-ptg/catalog-sync-core.mjs")}){
   if(salesUrl?.replace(/\/$/,"")!==productionSales||!profile?.dealer_id||!current())return null;
   queueCatalogSync(profile,codes);
+  const key=queuePrefix+profile.dealer_id;
+  let pendingCodes=[];
+  try{pendingCodes=JSON.parse(localStorage.getItem(key)||"[]").map(codeKey).filter(Boolean);}catch{return {pending:true,message:"Catalog synchronization queue needs review."};}
+  if(!pendingCodes.length)return null;
   if(profile.role!=="admin")return {pending:true,message:"Catalog classification queued for the next administrator session."};
   if(running)return {pending:true,message:"Catalog synchronization already running."};
   running=(async()=>{
@@ -43,7 +47,6 @@ export async function syncNativeCatalog({createClient,salesClient,profile,salesU
       if(scope.error||!scope.data?.active||scope.data.role!=="admin"||scope.data.dealer_id!==profile.dealer_id)throw Error("Sales Tracker administrator access required.");
       const branches=await salesClient.from("branches").select("id").eq("dealer_id",profile.dealer_id).order("id");
       if(branches.error||!branches.data?.length)throw Error("Sales Tracker branch scope unavailable.");
-      const key=queuePrefix+profile.dealer_id;
       const pending=JSON.parse(localStorage.getItem(key)||"[]").map(codeKey).filter(Boolean);
       if(!pending.length)return null;
       const core=await loadCore();
