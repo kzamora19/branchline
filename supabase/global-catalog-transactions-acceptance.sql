@@ -81,6 +81,57 @@ begin
 end
 $sale$;
 reset role;
+do $protected$
+declare
+  b uuid:=current_setting('qa.future')::uuid;
+  actor uuid:=current_setting('qa.admin')::uuid;
+  snapshot uuid;
+begin
+  insert into public.inventory_snapshots(branch_id,imported_by,reported_at,files,products,quantity)
+    values(b,actor,now(),'QA CUTBACK',1,1) returning id into snapshot;
+  insert into public.inventory_stock(branch_id,barcode,quantity,serialized,snapshot_id)
+    values(b,'99009632',1,true,snapshot);
+  insert into public.inventory_serials(branch_id,barcode,serial,status)
+    values(b,'99009632','QA-CUTBACK-SERIAL','available');
+  insert into public.customer_master_records(branch_id,name,updated_by)
+    values(b,'QA CUTBACK CUSTOMER',actor);
+end
+$protected$;
+create temporary view qa_protected_data as
+  select to_jsonb(u) as record from public.inventory_serials u
+  union all select to_jsonb(s) from public.inventory_stock s
+  union all select to_jsonb(c) from public.customer_master_records c;
+create temporary table qa_before on commit drop as select * from qa_protected_data;
+create temporary table qa_receipt_baseline on commit drop as
+  select to_jsonb(s) as row from public.sales s where s.branch_id=current_setting('qa.future')::uuid;
+create temporary table qa_line_baseline on commit drop as
+  select to_jsonb(l) as row from public.sale_lines l where l.branch_id=current_setting('qa.future')::uuid;
+\ir global-catalog-client-cutback.sql
+\ir global-catalog-client-cutback.sql
+set local role authenticated;
+do $legacy_read$
+declare
+  b uuid:=current_setting('qa.future')::uuid;
+begin
+  if (select count(*) from public.products where branch_id=b and barcode='99009632'
+    and model_description='QA FUTURE PRODUCT' and srp=650 and active)<>1 then
+    raise exception 'Old client cannot read the shared product after cutback';
+  end if;
+end
+$legacy_read$;
+reset role;
+do $preserve$
+begin
+  if exists(select * from qa_before except all select * from qa_protected_data)
+    or exists(select * from qa_protected_data except all select * from qa_before) then
+    raise exception 'Cutback changed customer, serial or inventory data';
+  end if;
+  if exists(select row from qa_receipt_baseline except all select to_jsonb(s) from public.sales s)
+    or exists(select row from qa_line_baseline except all select to_jsonb(l) from public.sale_lines l) then
+    raise exception 'Cutback modified sales or lines';
+  end if;
+end
+$preserve$;
 select set_config('request.jwt.claim.sub',current_setting('qa.admin'),true);
 set local role authenticated;
 do $legacy$
@@ -98,4 +149,4 @@ begin
 end
 $legacy$;
 rollback;
-select 'Future branch sale with shared product and no copied catalog passed' as result;
+select 'Future branch sale, promotion, receipt replay, SRP and client cutback passed' as result;

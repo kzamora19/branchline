@@ -34,3 +34,11 @@
 
 ## Rollback
 Before any production cutover the candidate can be removed independently because no production clients or writers depend on it. In staging, remove the two phase-2 functions, then the phase-1 function and table only if no canonical records are present. After cutover, a destructive drop is NOT an acceptable rollback: preserve any new records and replay verified writes into legacy compatibility structures first.
+
+## Transaction and application integration rehearsal
+
+- Both staging branch-creation overloads omit catalog copies. A synthetic future branch sold a shared-only product through the receipt writer, replayed the same request as one invoice, and reviewed a promotion within that branch. Standard-price tests rejected a conflicting replacement and a salesperson write. A later legacy import preserved the historical line description and price.
+- The staging statement trigger mirrors consistent administrator product writes. Optional-field handling on staging still differs from production. Compatibility imports continue to populate legacy branch records. Concurrent writers and the remaining inventory and return paths require acceptance before cutover.
+- The cutback fixture calls the projection twice inside a rolled-back transaction. It compares full stock, serial, and customer rows and checks that the invoice and line survive. The projection takes table locks and temporarily suspends the insert-only inventory initializer during its own insert to avoid manufacturing zero-stock records. It restores the initializer before returning. It must run under the migration owner during a coordinated cutback.
+- A read-only planner pass found 9,951 compatible identities and retained 1,170 conflicts at their original destinations. The retained entries contain 1,170 Sales identities, 1,818 PTG aliases and 697 price references. The planner excludes them from shared writes. It does not publish data.
+- The paired Data Desk draft is kzamora19/first-megasaver-ptg#127. The shared reader is limited to paired staging URLs. Hosted authenticated browser acceptance, the complete two-app cutback, and fresh recovery verification remain open. The last backup run reported VAULT_CAPACITY_GUARD.
