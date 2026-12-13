@@ -5984,18 +5984,30 @@
   let saleProductsCache = { source: null, list: [] };
 
   // Suggest only the best few matches instead of putting thousands of options in the page.
-  function productSuggestions(text, available = () => true, catalog = saleProducts()) {
-    const words = String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
+  function productSuggestions(text, catalog = saleProducts()) {
+    const query = String(text || "").trim().toLowerCase();
+    const words = query.split(/\s+/).filter(Boolean);
     if (!words.length) return [];
-    const out = [];
+    // Catalog discovery is independent of branch stock and historical sales.
+    // Exact barcodes (including omitted leading zeros) always rank first.
+    const exact = catalog.find(item => String(item.barcode).toLowerCase() === normBarcode(query).toLowerCase());
+    const out = exact ? [exact] : [];
     for (const item of catalog) {
+      if (item.barcode === exact?.barcode) continue;
       const haystack = `${item.brand} ${item.model_description} ${item.barcode}`.toLowerCase();
-      if (words.every(word => haystack.includes(word)) && available(item)) {
+      if (words.every(word => haystack.includes(word))) {
         out.push(item);
         if (out.length >= 30) break;
       }
     }
     return out;
+  }
+  function saleSearchStockLabel(stock, inventoryReady) {
+    if (!inventoryReady) return "Stock not verified";
+    if (!stock || stock.quantity == null) return "Inventory not initialized";
+    const quantity = Number(stock.quantity);
+    if (!Number.isFinite(quantity) || quantity < 0) return "Stock not verified";
+    return quantity === 0 ? "Out of stock · 0 available" : `Available: ${quantity} in selected branch`;
   }
   const productLabel = product => `${product.barcode} · ${product.brand} · ${product.model_description}`;
 
@@ -6762,7 +6774,8 @@
         <datalist id="sale-cities"></datalist>
         <datalist id="sale-barangays"></datalist>
         <datalist id="sale-products"></datalist>
-        <label class="check-row sale-unlisted-toggle"><input type="checkbox" name="show_unavailable"> Show unavailable products for manual late-sale serial entry</label>
+        <label class="check-row sale-unlisted-toggle"><input type="checkbox" name="show_unavailable"> Enable manual late-sale stock exception (products are always searchable)</label>
+        <p class="muted">Search the complete branch catalog, including products with no sale history or stock. Availability is shown for the selected branch; normal sale validation still applies.</p>
         <p data-sale-promotion-status role="status"></p>
         ${promotion ? promotionHeader(promotion, nextPromotionGroup) : ""}
         <div id="sale-rows">${lines.filter(line => !savedLineIds.has(line.id)).map(renderLine).join("")}${savedBundleRows.join("")}</div>
@@ -7092,8 +7105,8 @@
             const promoOptions = search ? applicablePromotions().filter(item => `${item.barcode} ${item.description}`.toLowerCase().includes(search)
               || item.barcode === normBarcode(search)).slice(0, 30) : [];
             form.querySelector("#sale-products").innerHTML = promoOptions.map(item => `<option value="${escapeHTML(promotionLabel(item))}"></option>`).join("") +
-              productSuggestions(event.target.value, item => form.elements.show_unavailable.checked || !stockState(item, 1).blocked, catalog)
-                .map(item => `<option value="${escapeHTML(productLabel(item))}"></option>`).join("");
+              productSuggestions(event.target.value, catalog)
+                .map(item => `<option value="${escapeHTML(productLabel(item))}" label="${escapeHTML(saleSearchStockLabel(inventoryStockFor(saleBranch, item.barcode), !liveData.inventoryPending && !liveData.inventoryError))}"></option>`).join("");
             const row = event.target.closest(".sale-row");
             const exact = promotionChoices(search);
             if (exact.length > 1) event.target.setCustomValidity("Choose a specific promotion from the suggestions, including its price and source.");
