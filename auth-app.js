@@ -1418,7 +1418,7 @@
           ? String(form.elements.certificate_year.value).trim()
           : String(form.elements.certificate_month.value).trim();
         const window = certificatePeriodRange(kind, value, today);
-        const { topSpecialistAwardees, certificateDocument } = await import("./ps-certificates.mjs?v=certificate-label-20261121");
+        const { topSpecialistAwardees, certificateDocument } = await import("./ps-certificates.mjs?v=certificate-count-20261213");
         if (currentProfile?.id !== profileId || client !== sessionClient || !["overview", "targets"].includes(activePage)) {
           throw new Error("Your session or selected page changed. Open the certificate form again.");
         }
@@ -1435,6 +1435,7 @@
             : "There are no eligible Product Specialists with positive sales for this period.");
         }
         const doc = certificateDocument(selected, {
+          awardCount: awardeeCount,
           period: window.label,
           issuedOn: today,
           branchManagerName: String(form.elements.branch_manager_name.value || "").trim().replace(/\s+/g, " ").toLocaleUpperCase("en-PH"),
