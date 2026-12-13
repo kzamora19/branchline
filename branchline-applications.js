@@ -15,10 +15,10 @@
     },
     {
       id: "price-tag-generator",
-      name: "Price Tag Generator",
+      name: "Branchline",
       monogram: "PT",
       description: "Find products, review selling prices, prepare and print price tags.",
-      access: "Existing PTG account permissions apply",
+      access: "Existing Branchline account permissions apply",
       kind: "external",
       url: "https://kzamora19.github.io/first-megasaver-ptg/",
     },
@@ -27,7 +27,7 @@
       name: "MegaFrame Studio",
       monogram: "MF",
       description: "Edit photos, build personalized frames and export print-ready layouts.",
-      access: "Requires active PTG Team Leader, Branch Admin or System Admin access",
+      access: "Requires active Branchline Team Leader, Branch Admin or System Admin access",
       kind: "external",
       url: "https://kzamora19.github.io/first-megasaver-ptg/studios/?studio=megaframe", // PTG authorization; editor is never public
     },
@@ -36,11 +36,11 @@
       name: "MegaFlyer Studio",
       monogram: "FS",
       description: "Create promotional flyers, manage product bundles and export PDF artwork.",
-      access: "Requires active PTG Team Leader, Branch Admin or System Admin access",
+      access: "Requires active Branchline Team Leader, Branch Admin or System Admin access",
       kind: "external",
       url: "https://kzamora19.github.io/first-megasaver-ptg/studios/?studio=flyer", // PTG authorization; editor is never public
     },
-    {id:"megapost-studio",name:"MegaPost Studio",monogram:"MP",description:"Create product advertisements and social media posts from approved promotions.",access:"Requires active PTG Team Leader, Branch Admin or System Admin access",kind:"external",url:"https://kzamora19.github.io/first-megasaver-ptg/studios/megapost/"},
+    {id:"megapost-studio",name:"MegaPost Studio",monogram:"MP",description:"Create product advertisements and social media posts from approved promotions.",access:"Requires active Branchline Team Leader, Branch Admin or System Admin access",kind:"external",url:"https://kzamora19.github.io/first-megasaver-ptg/studios/megapost/"},
   ];
   for (const app of list) {
     if (app.kind === "external") {

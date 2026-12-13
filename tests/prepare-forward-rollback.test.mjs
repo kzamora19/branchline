@@ -90,5 +90,14 @@ test("forward rollback objects preserve refs, backend, and exact compatibility t
  run(d,"add","--all");run(d,"commit","-qm","unsafe synthetic compatibility");
  const unsafe=structuredClone(input);unsafe.current.sales.compatibilityCommit=run(d,"rev-parse","HEAD");
  assert.throws(()=>prepareForwardObjects(unsafe,repositories),/protected write\/recovery source/);
+ // New unified importer files must be protected even when the candidate changes
+ // only a parser or individual fallback, rather than a database migration.
+ for(const [group,relative] of [["sales","branch-inventory-import.mjs"],["sales","import-engine/qa-unsafe.mjs"],["ptg","app/price-memos/qa-unsafe.tsx"],["ptg","lib/price-memos/qa-unsafe.ts"]]){
+  const directory=repositories[group];run(directory,"checkout","-q","--detach",input.current[group].compatibilityCommit);
+  mkdirSync(join(directory,relative,".."),{recursive:true});writeFileSync(join(directory,relative),"// unsafe synthetic rollback\n");
+  run(directory,"add","--all");run(directory,"commit","-qm","unsafe parser cutback");
+  const attempt=structuredClone(input);attempt.current[group].compatibilityCommit=run(directory,"rev-parse","HEAD");
+  assert.throws(()=>prepareForwardObjects(attempt,repositories),/protected write\/recovery source/);
+ }
  }finally{rmSync(root,{recursive:true,force:true});}
 });

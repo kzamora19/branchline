@@ -7,8 +7,10 @@ on:
       - tests/prepare-forward-rollback.test.mjs
       - .github/workflows/rollback-forward-objects-validation.yml
   pull_request:
-    branches: [official-improvements-candidate-20261202]
+    branches: [main, official-improvements-candidate-20261202]
     paths:
+      - scripts/prepare-forward-rollback.mjs
+      - tests/prepare-forward-rollback.test.mjs
       - .github/workflows/rollback-forward-objects-validation.yml
 permissions:
   contents: read
@@ -50,4 +52,4 @@ jobs:
       - name: Prepare synthetic forward objects without pushing or touching production
         env:
           ROLLBACK_FIXTURE_ROOT: ${{ github.workspace }}/qa-rollback-fixtures
-        run: node --test tests/rollback-preflight.test.mjs tests/prepare-forward-rollback.test.mjs
+        run: node --test tests/rollback-preflight.test.mjs tests/prepare-forward-rollback.test.mjs tests/backup-center.test.cjs

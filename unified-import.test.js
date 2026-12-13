@@ -519,3 +519,42 @@ test("official application sources and offline cache include the import modules"
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
   for (const name of ["unified-import.mjs", "unified-import-ui.mjs", "import-engine/core.mjs", "import-engine/brand-reference.mjs"]) assert.ok(sw.includes(`"./${name}"`), name);
 });
+
+test("validated fallback unified inventory submits positive rows only when present",async()=>{
+ const {createImportJobs}=await engine;
+ const base={valid:true,catalog:[],sales:[],daily:[],inventory:[{branch:"one",source:"stock",reportedAt:"2026-11-02T08:00:00+08:00",items:[{barcode:"1",quantity:0},{barcode:"2",quantity:1}]}]};
+ assert.deepEqual(createImportJobs(base,()=> "fixture")[0].params.p_items,[{barcode:"2",quantity:1}]);
+ base.inventory[0].items[1].quantity=0;
+ assert.equal(createImportJobs(base,()=> "fixture")[0].params.p_items.length,2);
+});
+
+test("annual MACSBE SalesForecast_w_srp uses source classification and SRP, not costs, monthly totals or Cur Inv",async()=>{
+ const row=(values)=>Object.assign(Array(43).fill(""),values);
+ const rows=[row({5:"QA COMPANY\nDivision : STG-QA BRANCH"}),[],[],[],
+ row({1:"Item Category",3:"Sub Category",6:"item Code",7:"Item Name",8:"Model",9:"Cost",10:"Srp",11:"Jan",13:"Feb",15:"Mar",17:"Apr",19:"May",21:"Jun",23:"Jul",25:"Aug",28:"Sep",30:"Oct",32:"Nov",34:"Dec",36:"T. Sell Out Qty",37:"T. Sell Out Amt",38:"Total Cost",39:"Cur Inv",40:"Open PO",41:"Forecast Qty",42:"Forecast Amt"}),
+ row({1:"TV",3:"LED",6:"00000001",7:"TCL QA MODEL A",8:"QA MODEL A",9:50,10:100,11:10,12:500,36:30,37:2000,39:40}),
+ row({6:"00000002",7:"TCL QA MODEL B",8:"QA MODEL B",9:70,10:120,11:5,39:50})];
+ const {inspectWorkbook}=await engine;
+ const source=inspectWorkbook({SheetNames:["SalesForecast_w_srp"],Sheets:{SalesForecast_w_srp:{rows,"!merges":[{s:{r:4,c:1},e:{r:4,c:2}},{s:{r:4,c:3},e:{r:4,c:5}},{s:{r:5,c:1},e:{r:6,c:2}},{s:{r:5,c:3},e:{r:6,c:5}}]}}},"QA 2026.xlsx","fixture",{utils:{sheet_to_json:s=>s.rows}})[0];
+ assert.equal(source.config.role,"forecast");assert.equal(Number(source.config.forecastYear),2026);
+ const result=await prepare([source]);assert.equal(result.valid,true,JSON.stringify(result.issues));
+ assert.equal(result.catalog.length,2);assert.equal(result.catalog[1].srp,120);assert.equal(result.catalog[1].category,"TV");assert.equal(result.catalog[1].sub_category,"LED");
+ assert.deepEqual(result.sales,[]);assert.deepEqual(result.inventory,[]);
+});
+
+test("classification-only original sources keep explicit memo brand/category and compatible forecast subcategory; never copy prices",async()=>{
+ const {prepareClassificationEvidence}=await engine;
+ const memo=await sheet([["BRAND","CATEGORY","BARCODE","MODEL","SRP"],["TCL","TV","101","QA TV",100],["QA","AIRCON","102","QA AC",200]],"MemoList","memo.xlsx",{role:"memo",validFrom:"2026-10-01",validTo:"2026-10-31",memoNumber:"QA-1"});
+ const forecast=await sheet([["Item Category","Sub Category","item Code","Item Name","SRP"],["TV","LED","101","QA TV",90],["TV","LCD","102","QA AC",90],["TV","LED","103","NO BRAND",90]],"SalesForecast_w_srp","2026.xlsx",{role:"forecast",forecastYear:2026},"1");
+ const review=prepareClassificationEvidence([forecast,memo],"2026-11-02");
+ assert.deepEqual(review.rows.map(({barcode,brand,category,sub_category})=>({barcode,brand,category,sub_category})),[{barcode:"00000101",brand:"TCL",category:"TV",sub_category:"LED"},{barcode:"00000102",brand:"QA",category:"AIRCON",sub_category:""},{barcode:"00000103",brand:"",category:"TV",sub_category:"LED"}]);
+ assert.ok(review.rows.every(row=>!Object.hasOwn(row,"srp")&&!Object.hasOwn(row,"description")));
+ assert.deepEqual(prepareClassificationEvidence([memo,forecast],"2026-11-02").rows,review.rows);
+});
+test("classification repair rejects equally recent conflicting memo evidence and future memo evidence",async()=>{
+ const {prepareClassificationEvidence}=await engine;
+ const make=async (brand,date,id)=>sheet([["BRAND","CATEGORY","BARCODE","MODEL","SRP"],[brand,"TV","101","QA TV",100]],"MemoList",id+".xlsx",{role:"memo",validFrom:date,validTo:"2027-01-31",memoNumber:"QA-1"},id);
+ const a=await make("QA A","2026-10-01","a"),b=await make("QA B","2026-10-01","b"),future=await make("QA C","2027-01-01","c");
+ const review=prepareClassificationEvidence([a,b,future],"2026-11-02");
+ assert.equal(review.rows.length,0);assert.ok(review.issues.some(i=>i.message.includes("Conflicting supplied")));
+});

@@ -101,6 +101,7 @@ declare
   v_plan jsonb;
   v_count integer;
   v_changed integer;
+  v_catalog_scope_owned boolean;
 begin
   if session_user<>'postgres' or current_user<>'postgres' or current_setting('role',true)<>'none' or auth.uid() is not null then
     raise exception 'Direct database-owner maintenance session required.';
@@ -120,6 +121,7 @@ begin
   if v_count<>p_expected_count or encode(sha256(convert_to(v_plan::text,'UTF8')),'hex') is distinct from p_expected_hash then
     raise exception 'Catalog or evidence changed since preview; review the new plan before applying.';
   end if;
+  v_catalog_scope_owned:=branchline_private.catalog_preservation_enter();
   perform set_config('branchline.catalog_metadata_repair','on',true);
   update public.products p set brand=r.after_fields->>'brand',category=r.after_fields->>'category',
     sub_category=r.after_fields->>'sub_category',updated_at=now()
@@ -137,6 +139,7 @@ begin
   insert into branchline_private.catalog_classification_repairs(batch_id,product_id,dealer_id,barcode,before_fields,after_fields,evidence,operator_role)
   select v_batch,r.product_id,p_dealer,r.barcode,r.before_fields,r.after_fields,r.evidence,session_user
   from jsonb_to_recordset(v_plan) r(product_id uuid,barcode text,before_fields jsonb,after_fields jsonb,evidence jsonb);
+  perform branchline_private.catalog_preservation_exit(v_catalog_scope_owned);
   return jsonb_build_object('batch_id',v_batch,'corrected_records',v_changed,'plan_sha256',p_expected_hash);
 end;
 $$;

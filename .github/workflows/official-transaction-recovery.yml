@@ -1,7 +1,7 @@
 name: Official transaction recovery (DISPOSABLE DATABASE ONLY)
 on:
   push:
-    branches: [official-improvements-candidate-20261202]
+    branches: [official-improvements-candidate-20261202, feature/unified-importer-2-20261209]
 
 permissions:
   contents: read
