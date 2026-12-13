@@ -602,6 +602,11 @@
       setHealthSignal("auth",isDemoLoad?"demo":"verified");
       loading.update(10, "Loading your workspace...");
       if (!isDemoLoad && resumeVerifiedOauthConsent()) return;
+      if (!isDemoLoad && profile.role==="admin") {
+        const pending=await reconcileNativeCatalog();
+        if(sequence!==loadSequence||!currentSession)return;
+        if(pending?.pending)console.info("Catalog reconciliation pending an authorized reference session.");
+      }
       restoreAccountFilters();
       document.querySelector("#connected-user-name").textContent = connectedUserLabel();
       document.querySelector("#connected-user-role").textContent = roleLabels[profile.role];
