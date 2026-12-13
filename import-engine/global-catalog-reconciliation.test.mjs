@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {canonicalBarcode,planGlobalCatalog} from "./global-catalog-reconciliation.mjs";
+import {canonicalBarcode,planGlobalCatalog,conflictFingerprint,applyCatalogResolutions} from "./global-catalog-reconciliation.mjs";
 const complete={barcode:"00000528",description:"ASAHI DESK FAN",brand:"ASAHI",category:"ELECTRIC FAN",sub_category:"DESK FAN"};
 test("normalized aliases collapse without discarding confirmed metadata",()=>{
  const r=planGlobalCatalog({ptg:[complete,{barcode:"528",description:complete.description,brand:"",category:"",sub_category:""}],sales:[{...complete,model_description:complete.description,srp:1200}]});
@@ -26,4 +26,19 @@ test("conflicting identities, taxonomy and SRP never overwrite source data",()=>
 test("missing description and invalid prices are rejected",()=>{
  assert.equal(planGlobalCatalog({ptg:[{barcode:"1"}]}).review.length,1);
  assert.equal(planGlobalCatalog({sales:[{...complete,srp:-1}]}).review.length,1);
+});
+
+test("explicit conflict resolution preserves evidence and rejects stale snapshots",()=>{
+ const plan=planGlobalCatalog({sales:[complete],ptg:[{...complete,description:"OTHER MODEL"}]});
+ const entry=plan.review[0];
+ const decision={barcode:entry.barcode,fingerprint:conflictFingerprint(entry),evidence:"Verified supplier register",product:{...complete,srp:1200}};
+ const result=applyCatalogResolutions(plan,[decision]);
+ assert.equal(result.rows.length,1);
+ assert.equal(result.review.length,0);
+ assert.deepEqual(result.resolved[0].entry,entry);
+ assert.equal(applyCatalogResolutions(plan,[{...decision,evidence:""}]).review.length,1);
+ assert.equal(applyCatalogResolutions(plan,[{...decision,product:{...complete,srp:-1}}]).review.length,1);
+ const changed=planGlobalCatalog({sales:[complete],ptg:[{...complete,description:"NEW MODEL"}]});
+ assert.equal(applyCatalogResolutions(changed,[decision]).review.length,1);
+ assert.throws(()=>applyCatalogResolutions(plan,[decision,decision]),/Duplicate resolution/);
 });
