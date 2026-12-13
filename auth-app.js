@@ -657,6 +657,13 @@
           const probe = await client.from("products").select("branch_id").eq("active", true).limit(1);
           catalogBranch = probe.data?.[0]?.branch_id || null;
         }
+        if (useGlobalCatalogCandidate(client)) {
+          if (!catalogBranch) {
+            const available = await client.from("branches").select("id").order("id").limit(1);
+            catalogBranch = checkResult(available, "Unable to determine catalog branch")[0]?.id;
+          }
+          return {data:await loadGlobalCatalogCandidate(client,catalogBranch),error:null};
+        }
         return fetchAll("products", "id,branch_id,barcode,model_description,brand,category,sub_category,active,srp", [["model_description", true], ["id", true]], query => (catalogBranch ? query.eq("branch_id", catalogBranch) : query).eq("active", true));
       })();
       const requests = [
@@ -6619,7 +6626,25 @@
     return `PROMOTION · ${item.barcode} · ${item.description} · ${price} · ${item.source_name}, p. ${item.source_page} · ${item.id}`;
   }
 
+  // Explicit opt-in for isolated acceptance only. Never switch live transaction
+  // clients to the canonical catalog before their writers are migrated.
+  function useGlobalCatalogCandidate(lookupClient) {
+    return !demoStore && lookupClient?.supabaseUrl?.replace(/\/$/, "") === "https://wghvwtpdlxtlvdveejpd.supabase.co"
+      && globalThis.BRANCHLINE_GLOBAL_CATALOG_ACCEPTANCE === true;
+  }
+
+  async function loadGlobalCatalogCandidate(lookupClient, branchId) {
+    if (!branchId) throw new Error("Select an authorized branch for catalog acceptance.");
+    const response = await fetchPagedRows(offset => lookupClient.rpc("global_catalog_for_branch", {p_branch_id: branchId})
+      .order("barcode").range(offset, offset + 999));
+    return checkResult(response, "Unable to load shared catalog").map(row => ({...row,id:row.legacy_product_id}));
+  }
+
   async function loadSaleCatalog(lookupClient, branchId) {
+    if (useGlobalCatalogCandidate(lookupClient)) {
+      return normalizeProductRows(await loadGlobalCatalogCandidate(lookupClient, branchId))
+        .sort((a,b) => natural(a.brand,b.brand) || natural(a.model_description,b.model_description));
+    }
     const response = await fetchAllFrom(lookupClient, "products", "id,branch_id,barcode,model_description,brand,category,sub_category,active,srp",
       [["model_description", true], ["id", true]], query => query.eq("branch_id", branchId).eq("active", true));
     return normalizeProductRows(checkResult(response, "Unable to load the selected branch's products"))
