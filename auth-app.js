@@ -5706,7 +5706,8 @@
             if (!canSaveReferences || !isCurrent() || preview !== review || !form.elements.complete.checked ||
                 !form.elements.catalog_additions?.checked) throw Error("Account or import scope changed. Remaining new products were not added.");
             const batch = review.catalogAdditions.slice(review.catalogSaved, review.catalogSaved + 200);
-            mustRpc(await importClient.rpc("import_unified_products", { p_items: batch }));
+            const operation = useGlobalCatalogCandidate(importClient) ? "branchline_add_inventory_catalog" : "import_unified_products";
+            mustRpc(await importClient.rpc(operation, { p_items: batch }));
             review.catalogSaved += batch.length;
             status.textContent = progress();
           }

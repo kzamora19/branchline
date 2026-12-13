@@ -50,3 +50,11 @@ The staging inventory reader now resolves active shared products in authorized i
 The synthetic staging transaction verified both stock writers, receipt replay, a sale and return replay, a cancelled transfer, and receipt of a serialized transfer. Both branches were created inside the fixture. The same assertions passed with the production versions of the inventory writers temporarily loaded and patched in a rolled-back staging transaction. The installed migration passed the four catalog SQL fixtures and a separate 8,321-row inventory import with 821 nonzero units under an eight-second statement timeout. All fixtures were rolled back.
 
 The local return tests used a disposable schema built from staging table, function, trigger and policy definitions. The repository migration folder alone lacks the foundational schema. The paired application tests and hosted database tests do not establish signed-in browser acceptance or a verified production backup.
+
+## Shared writers and history preservation
+
+Install global-catalog-writers.sql after the inventory bridge, followed by global-catalog-preservation.sql in the same release transaction. The latter removes the legacy metadata update path that rewrites sale lines in production. The insert initializer remains in place. The migration rejects an unexpected initializer structure. An isolated staging transaction with the production initializer definition passed the future-branch sale, edit, import and cutback fixture.
+
+Sales Tracker staging passed the writers, receipts, transactions, cutback, branch-read, inventory and volume acceptance scripts. These run as synthetic database roles and roll back. The stock-only addition path uses an insert-only RPC under the existing staging switch. Existing active branch copies are synchronized on import. Missing copies are projected only during explicit legacy-client cutback. No historical invoice edits are needed for classification.
+
+The staging results do not authorize a release. Production lacks parts of the staging import-plan schema. Verify those dependencies, both authenticated browser sessions and role isolation, concurrent import behavior, the paired application cutback, and fresh encrypted backup restores before enabling the clients. The Backup Vault still reports stale recovery evidence for both sources.

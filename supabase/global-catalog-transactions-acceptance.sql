@@ -136,6 +136,7 @@ select set_config('request.jwt.claim.sub',current_setting('qa.admin'),true);
 set local role authenticated;
 do $legacy$
 begin
+  perform public.update_product('99009632','QA','QA EDIT','99009632','AUDIO','OTHER',700);
   perform public.import_unified_products(
     '[{"barcode":"99009632","description":"QA REVISED PRODUCT","brand":"QA","srp":750}]');
   if not exists(select 1 from public.global_products where barcode='99009632'
@@ -143,7 +144,8 @@ begin
     raise exception 'Legacy catalog was not synchronized';
   end if;
   if not exists(select 1 from public.sale_lines where branch_id=current_setting('qa.future')::uuid
-    and barcode='99009632' and model_description='QA FUTURE PRODUCT' and srp=650 and selling_price=600) then
+    and barcode='99009632' and model_description='QA FUTURE PRODUCT' and srp=650 and selling_price=600
+    and category is null and sub_category is null) then
     raise exception 'Historical sale changed after import';
   end if;
 end

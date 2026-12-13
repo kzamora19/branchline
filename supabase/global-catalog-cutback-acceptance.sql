@@ -1,6 +1,6 @@
 -- Run on isolated Sales Tracker staging where the compatibility writer is installed.
 begin;
-\ir global-catalog-branch-read-candidate.sql
+
 
 create temporary view qa_catalog_protected_evidence as
 select jsonb_build_array(
@@ -42,8 +42,14 @@ begin
     raise exception 'Candidate client cannot read the imported product';
   end if;
   perform public.import_global_catalog_compatible(payload);
+  if exists(select 1 from public.products where barcode='99009621') then
+    raise exception 'Import created unnecessary branch records';
+  end if;
 end
 $write$;
+reset role;
+\ir global-catalog-client-cutback.sql
+set local role authenticated;
 
 -- Simulate switching the read path back to the old client. Both stores retain
 -- the imported row and each branch still has one stable compatibility record.
