@@ -96,3 +96,11 @@ begin
 end $function$;
 revoke all on function public.branchline_classification_review(jsonb,boolean) from public,anon;
 grant execute on function public.branchline_classification_review(jsonb,boolean) to authenticated;
+
+-- Production lacks the staging convenience wrapper.
+create or replace function public.branchline_fill_missing_classifications(p_items jsonb)
+returns jsonb language sql security invoker set search_path='' as $$
+  select public.branchline_classification_review(p_items,true)
+$$;
+revoke all on function public.branchline_fill_missing_classifications(jsonb) from public,anon;
+grant execute on function public.branchline_fill_missing_classifications(jsonb) to authenticated;
