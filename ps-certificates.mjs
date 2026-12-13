@@ -32,6 +32,12 @@ export function certificateDocument(awardees, options = {}) {
   if (!Array.isArray(awardees) || !awardees.length) throw new Error("There are no eligible Product Specialists to award.");
   if (awardees.length > 10) throw new Error("Certificates are limited to the top 10 Product Specialists.");
 
+  const awardCount = options.awardCount ?? Math.max(...awardees.map(person => person.rank));
+  if (!Number.isInteger(awardCount) || awardCount < 1 || awardCount > 10 ||
+      awardees.some(person => !Number.isInteger(person.rank) || person.rank < 1 || person.rank > awardCount)) {
+    throw new Error("Invalid certificate award count or rank.");
+  }
+  const awardLabel = "TOP " + awardCount + " PRODUCT SPECIALIST" + (awardCount === 1 ? "" : "S");
   const period = String(options.period || "Selected reporting period");
   const date = String(options.issuedOn || "");
   const branchManagerName = String(options.branchManagerName ?? "").trim().replace(/\s+/g, " ").toLocaleUpperCase("en-PH").slice(0, 80);
@@ -59,7 +65,7 @@ export function certificateDocument(awardees, options = {}) {
           color: color.gray, characterSpacing: 1.5,
         }),
         centered(person.name, 218, recipientSize, { color: color.navy, bold: true }),
-        centered("RANK #" + person.rank + "  •  TOP 10 PRODUCT SPECIALISTS", 272, 19, {
+        centered("RANK #" + person.rank + "  •  " + awardLabel, 272, 19, {
           color: color.gold, bold: true, characterSpacing: 0.5,
         }),
         centered("In grateful recognition of your outstanding sales performance, unwavering dedication,\nand valuable contributions to the continued success of 1st Megasaver.", 300, 16.3, {
@@ -98,7 +104,7 @@ export function certificateDocument(awardees, options = {}) {
   });
 
   return {
-    info: { title: "1st Megasaver Top 10 Product Specialist Certificates", author: "Branchline Sales Tracker" },
+    info: { title: "1st Megasaver Top " + awardCount + " Product Specialist Certificates", author: "Branchline Sales Tracker" },
     pageSize: "A4",
     pageOrientation: "landscape",
     pageMargins: [0, 0, 0, 0],
