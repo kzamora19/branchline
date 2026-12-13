@@ -13,6 +13,7 @@ on:
       - 'styles.css'
       - 'sw.js'
       - 'tests/applications.test.mjs'
+      - 'tests/global-sale-search.test.mjs'
       - 'updates/**'
       - 'scripts/prepare-web-release.py'
       - 'tests/web-release.test.cjs'
@@ -31,6 +32,7 @@ on:
       - 'styles.css'
       - 'sw.js'
       - 'tests/applications.test.mjs'
+      - 'tests/global-sale-search.test.mjs'
       - 'updates/**'
       - 'scripts/prepare-web-release.py'
       - 'tests/web-release.test.cjs'
@@ -53,7 +55,7 @@ jobs:
           node --check branchline-applications.js
           node --check sw.js
       - name: Verify application links, role navigation and offline cache
-        run: node --test tests/applications.test.mjs tests/web-release.test.cjs daily-dialog.test.js daily-traffic.test.js daily-history.test.js
+        run: node --test tests/global-sale-search.test.mjs tests/applications.test.mjs tests/web-release.test.cjs daily-dialog.test.js daily-traffic.test.js daily-history.test.js
       - name: Install browser smoke test dependencies
         run: |
           npm install --no-save --no-package-lock playwright@1.56.1
