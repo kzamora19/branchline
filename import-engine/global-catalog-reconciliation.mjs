@@ -43,7 +43,7 @@ export function planGlobalCatalog({sales=[],ptg=[],srps=[]}){
   const prices=[...new Set(raw.map(Number))];
   if(prices.length>1)conflicts.push("SRP");
   if(conflicts.length){
-   review.push({barcode,fields:conflicts,sourceRows:group.length,referenceRows:references.length});
+   review.push({barcode,fields:conflicts,sourceRows:group.length,referenceRows:references.length, candidates:group.map(({source,barcode,description,brand,category,sub_category,srp})=>({source,barcode,description,brand,category,sub_category,srp})), srpCandidates:references.map(({barcode,model_description,description,srp})=>({barcode,description:model_description??description,srp}))});
    continue;
   }
   rows.push({barcode,description:description.value,brand:brand.value,category:category.value,sub_category:subcategory.value,srp:prices[0]??null});
