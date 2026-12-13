@@ -16,6 +16,14 @@
 - New staging catalog has zero persisted fixture records.
 - Security advisor returned no findings naming the new catalog objects; pre-existing advisory findings remain outside this change.
 
+## Candidate compatibility follow-up
+
+- The staging catalog reader retains active branch-only products and current branch metadata, including legacy product IDs. Canonical-only products remain available in an authorized branch context. Legacy-deletion audit inserts mark the canonical row so catalog fallback cannot resurrect a product deleted through the legacy deletion RPC. The canonical row stays available for migration reconciliation.
+- Canonical imports reject null barcodes, acquire catalog row locks in barcode order, and preserve the current description on a blank update even when the insert snapshot predates a concurrent edit. This ordering covers the canonical upsert. It does not coordinate independently deployed legacy writers.
+- The foundation acceptance script includes the actual candidate SQL. Sales Tracker staging acceptance uses synthetic transaction fixtures and rolls them back. The branch-read fixture checks legacy visibility, deletion, inactive records and branch isolation. The cutback fixture verifies candidate and legacy readback after import replay and compares sales, sales lines, stock, serial and customer rows before and after the write.
+- The Backup Vault registry reports the 2026-12-11 Sales Tracker and PTG full sets as checksum-verified. Both sources are marked stale, with 2026-12-07 as the latest restore verification. Fresh recovery evidence must come from the enrolled runner and an isolated restore of the exact release backups.
+- Production still uses the legacy branch-creation RPC that copies product rows. PTG product master, SRP and promotion catalog paths were identified for integration. Neither application has cut over to the shared catalog.
+
 ## Release HOLD
 1. Resolve or explicitly retain conflicting cross-app product identities, descriptions and SRPs using authorized source precedence. Do not drop existing searchable products just because they need review.
 2. Integrate canonical reads and writes into both applications; migrate or bridge every legacy writer (inventory, classification, SRP, deletion, branch creation, import receipts) before treating the new table as authoritative. Do not activate the candidate direct global writer in production while legacy writers can bypass it.

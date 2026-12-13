@@ -46,31 +46,35 @@ end $guard$;
 -- until their compatibility and cross-project synchronization are tested.
 create function public.import_global_products(p_dealer_id uuid,p_items jsonb)
 returns jsonb language plpgsql security invoker set search_path=pg_catalog,public as $$
-declare v_rows integer;
 begin
  if auth.uid() is null or not public.is_dealer_admin(p_dealer_id) then raise exception 'Administrator required' using errcode='42501';end if;
  if p_items is null or jsonb_typeof(p_items)<>'array' then raise exception 'Expected product array' using errcode='22023';end if;
  if jsonb_array_length(p_items) not between 1 and 1000 then raise exception 'Import 1-1000 items per batch' using errcode='22023';end if;
  if exists(select 1 from jsonb_to_recordset(p_items) x(barcode text,srp numeric)
-    where public.normalize_barcode(x.barcode)='' or x.srp<0 or x.srp::text in ('NaN','Infinity','-Infinity')) then raise exception 'Invalid barcode or SRP' using errcode='22023';end if;
+    where coalesce(public.normalize_barcode(x.barcode),'')='' or x.srp<0 or x.srp::text in ('NaN','Infinity','-Infinity')) then raise exception 'Invalid barcode or SRP' using errcode='22023';end if;
  if exists(select 1 from jsonb_to_recordset(p_items) x(barcode text)
     group by public.normalize_barcode(x.barcode) having count(*)>1) then raise exception 'Duplicate normalized barcode' using errcode='22023';end if;
  if exists(select 1 from jsonb_to_recordset(p_items) x(barcode text,description text)
     left join public.global_products g on g.dealer_id=p_dealer_id and g.barcode=public.normalize_barcode(x.barcode)
     where coalesce(nullif(btrim(x.description),''),g.model_description) is null) then raise exception 'New product requires description' using errcode='22023';end if;
+ with input as (
+   select public.normalize_barcode(x.barcode) as barcode,nullif(btrim(x.description),'') as description,
+     nullif(btrim(x.brand),'') as brand,nullif(btrim(x.category),'') as category,
+     nullif(btrim(x.sub_category),'') as sub_category,x.srp
+   from jsonb_to_recordset(p_items) x(barcode text,description text,brand text,category text,sub_category text,srp numeric)
+ )
  insert into public.global_products(dealer_id,barcode,model_description,brand,category,sub_category,srp)
- select p_dealer_id,public.normalize_barcode(x.barcode),coalesce(nullif(btrim(x.description),''),g.model_description),
- nullif(btrim(x.brand),''),nullif(btrim(x.category),''),nullif(btrim(x.sub_category),''),x.srp
- from jsonb_to_recordset(p_items) x(barcode text,description text,brand text,category text,sub_category text,srp numeric)
- left join public.global_products g on g.dealer_id=p_dealer_id and g.barcode=public.normalize_barcode(x.barcode)
+ select p_dealer_id,x.barcode,coalesce(x.description,g.model_description),x.brand,x.category,x.sub_category,x.srp
+ from input x
+ left join public.global_products g on g.dealer_id=p_dealer_id and g.barcode=x.barcode
+ order by x.barcode
  on conflict(dealer_id,barcode) do update set
- model_description=excluded.model_description,
+ model_description=coalesce((select i.description from input i where i.barcode=excluded.barcode),global_products.model_description),
  brand=coalesce(excluded.brand,global_products.brand),
  category=coalesce(excluded.category,global_products.category),
  sub_category=coalesce(excluded.sub_category,global_products.sub_category),
  srp=coalesce(excluded.srp,global_products.srp),updated_at=now();
- get diagnostics v_rows=row_count;
- return jsonb_build_object('products',v_rows,'scope','global_catalog');
+ return jsonb_build_object('products',jsonb_array_length(p_items),'scope','global_catalog');
 end $$;
 revoke all on function public.import_global_products(uuid,jsonb) from public,anon,authenticated;
 grant execute on function public.import_global_products(uuid,jsonb) to authenticated;
