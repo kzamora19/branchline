@@ -5374,6 +5374,22 @@
     });
   }
 
+  async function reconcileNativeCatalog(codes = []) {
+    if (demoStore || !currentProfile || !client) return null;
+    const profile = currentProfile, activeClient = client;
+    try {
+      const { syncNativeCatalog } = await import("./catalog-sync-native.mjs");
+      return await syncNativeCatalog({createClient:window.supabase.createClient,salesClient:activeClient,
+        profile,salesUrl:config.url,codes,current:()=>currentProfile?.id===profile.id&&client===activeClient});
+    } catch (error) { return {pending:true,message:error.message||"Catalog synchronization pending."}; }
+  }
+  async function queueNativeCatalog(codes) {
+    if (demoStore || !currentProfile) return;
+    try {
+      const { queueCatalogSync } = await import("./catalog-sync-native.mjs");
+      queueCatalogSync(currentProfile,codes);
+    } catch { /* Original confirmed import is not repeated. */ }
+  }
   async function openImportCenter() {
     if (workspaceWrites) { alert("Please wait for the current save to finish before importing."); return; }
     if (!managesInventory()) { alert("You do not have permission to import these files."); return; }
@@ -5388,7 +5404,7 @@
         today: window.BranchlineDemo.philippineDate(), XLSX: window.XLSX,
         apis: { sales: window.BranchlineSalesHistory, daily: window.BranchlineDailyHistory, inventory: window.BranchlineInventory },
         openLegacy: openLegacyImportCenter, confirm: message => window.confirm(message),
-        uuid: () => crypto.randomUUID(), refresh: refreshData,
+        uuid: () => crypto.randomUUID(), refresh: async()=>{ const result=await reconcileNativeCatalog(); await refreshData(); if(result?.message)document.querySelector('#live-results')?.insertAdjacentHTML('afterbegin','<p role="status">'+escapeHTML(result.message)+'</p>'); },
         prepareRecovery: demoStore ? null : initial => prepareImportRecovery(initial, importClient, profileId),
         checkPermission: operations => {
           if (currentProfile?.id !== profileId || client !== importClient || !managesInventory() ||
@@ -5397,7 +5413,7 @@
           }
 
         },
-        rpc: (name, params, receipt) => {
+        rpc: async (name, params, receipt) => {
           if (currentProfile?.id !== profileId || client !== importClient || !managesInventory() ||
               (!["unified_import_capabilities", "import_unified_inventory"].includes(name) && currentProfile.role !== "admin")) {
             throw new Error("The active account changed or no longer has permission. No further steps were started.");
@@ -5412,8 +5428,11 @@
               category: uppercaseEntry(line.category), sub_category: uppercaseEntry(line.sub_category) })) })) } : {}),
           ...(params.p_label ? { p_label: uppercaseEntry(params.p_label) } : {}),
           };
-          if (receipt) return importPlanStepRpc(importClient, profileId, name, payload, receipt);
-          return name === "import_unified_inventory" ? inventoryWriteRpc(importClient, name, payload) : importClient.rpc(name, payload);
+          const result=await (receipt ? importPlanStepRpc(importClient, profileId, name, payload, receipt)
+            : name === "import_unified_inventory" ? inventoryWriteRpc(importClient, name, payload) : importClient.rpc(name, payload));
+          if(result && !result.error && ["import_unified_inventory","import_unified_products"].includes(name))
+            await queueNativeCatalog((payload.p_items||[]).map(row=>row.barcode));
+          return result;
         },
       });
     } catch (error) {
@@ -5703,6 +5722,8 @@
             review.referenceSaved = true;
             status.textContent = progress();
           }
+          const sync=await reconcileNativeCatalog([...review.catalogAdditions,...review.replacements.flatMap(entry=>entry.items)].map(row=>row.barcode));
+          if(sync?.message)status.textContent=progress()+" "+sync.message;
           await refreshConfirmedWrite("Inventory replacement");
           if (review.referenceSaved) return `<p>${escapeHTML(progress())}</p>`;
         } catch (error) {
@@ -9141,8 +9162,9 @@
         const parts=await executeLegacyImportPlan(initial,job=>{const status=document.querySelector("#import-preview");if(status) status.textContent=job.label+": "+job.status;});
         const imported=parts.reduce((sum,part)=>sum+Number(part.products||0),0);
         const result = { products: imported };
+        const sync=await reconcileNativeCatalog(parsed.items.map(row=>row.barcode));
         await refreshData();
-        return `<p>Confirmed <strong>${escapeHTML(result.products)}</strong> imported product(s) into every branch, including recovered receipts.</p>`;
+        return `<p>Confirmed <strong>${escapeHTML(result.products)}</strong> imported product(s) into every branch, including recovered receipts.</p>${sync?.message?`<p role="status">${escapeHTML(sync.message)}</p>`:""}`;
       },
     });
   }
