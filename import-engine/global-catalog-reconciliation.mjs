@@ -50,3 +50,33 @@ export function planGlobalCatalog({sales=[],ptg=[],srps=[]}){
  }
  return {rows,review};
 }
+
+// Explicit, evidence-backed resolutions only. A resolution is bound to the
+// exact source snapshot; changed source data must be reviewed again.
+export function conflictFingerprint(entry){
+ const stable=rows=>rows.map(row=>JSON.stringify(Object.keys(row).sort().map(key=>[key,row[key]??null]))).sort();
+ return JSON.stringify([entry.barcode,[...entry.fields].sort(),stable(entry.candidates),stable(entry.srpCandidates)]);
+}
+export function applyCatalogResolutions(plan,resolutions=[]){
+ const rows=[...plan.rows],review=[],resolved=[];
+ const byBarcode=new Map();
+ for(const decision of resolutions){
+  if(byBarcode.has(decision.barcode))throw new Error("Duplicate resolution: "+decision.barcode);
+  byBarcode.set(decision.barcode,decision);
+ }
+ for(const entry of plan.review){
+  const decision=byBarcode.get(entry.barcode);
+  if(!decision||!entry.candidates||decision.fingerprint!==conflictFingerprint(entry)||!clean(decision.evidence)){
+   review.push(entry);continue;
+  }
+  const selected=decision.product;
+  if(!selected||canonicalBarcode(selected.barcode)!==entry.barcode||!clean(selected.description)
+    ||(selected.srp!=null&&(typeof selected.srp!=="number"||!Number.isFinite(selected.srp)||selected.srp<0))){
+   review.push(entry);continue;
+  }
+  rows.push({barcode:entry.barcode,description:clean(selected.description),brand:classification(selected.brand)||null,
+   category:classification(selected.category)||null,sub_category:classification(selected.sub_category)||null,srp:selected.srp??null});
+  resolved.push({entry,decision});
+ }
+ return {rows,review,resolved};
+}
