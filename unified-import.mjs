@@ -205,10 +205,10 @@ export function prepareImport(sheets, options, apis) {
     category: item.category, sub_category: item.subcategory, srp: item.srp,
   })) : [];
   for (const item of catalog) {
-    if ((!item.brand || !item.description) && branches.some(branch => {
+    if (!item.description && branches.some(branch => {
       const previous = knownProducts.find(product => product.branch_id === branch.id && normalized(product.barcode) === normalized(item.barcode));
-      return !(item.brand || previous?.brand) || !(item.description || previous?.model_description);
-    })) issues.push(error(`Barcode ${item.barcode}: a new catalog item needs brand and description in Branchline. The missing fields remain blank; correct the source or import another data type.`));
+      return !previous?.model_description;
+    })) issues.push(error(`Barcode ${item.barcode}: a new catalog item needs a description in Branchline. Missing classifications may remain blank.`));
   }
   const inventory = [];
   if (operations.includes("inventory") && result) {
