@@ -1,0 +1,25 @@
+name: Forecast catalog parser (synthetic only)
+on:
+  push:
+    branches: [fix/forecast-five-field-catalog-20261213]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'unified-import.mjs'
+      - 'unified-import.test.js'
+      - 'import-engine/**'
+      - '.github/workflows/forecast-five-field-catalog.yml'
+permissions:
+  contents: read
+jobs:
+  parser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test unified-import.test.js

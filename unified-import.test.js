@@ -519,3 +519,34 @@ test("official application sources and offline cache include the import modules"
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
   for (const name of ["unified-import.mjs", "unified-import-ui.mjs", "import-engine/core.mjs", "import-engine/brand-reference.mjs"]) assert.ok(sw.includes(`"./${name}"`), name);
 });
+
+
+test("forecast-only catalog isolates incomplete products, ignores extra fields and preserves existing brands", async () => {
+  const header = ["Item Category", "Sub Category", "item Code", "Item Name", "Model", "Cost", "Srp", "Jan", "Feb"];
+  const input = await sheet([header,
+    ["TV", "LED", "101", "TCL fixture TV", "MODEL-X", 20, 0, 99, 10],
+    ["UNASSIGNED", "", "102", "Unrecognized fixture product", "MODEL-Y", 10, 100, 8, 9],
+    ["TV", "LED", "103", "TCL second fixture", "", 20, 150, 6, 7],
+    ["TV", "LED", "104", "", "", 0, 200, 1, 2]],
+    "SalesForecast_w_srp", "2026.xlsx", { forecastYear: 2026 });
+  const preview = await prepare([input], { knownProducts: [
+    { branch_id: "one", barcode: "00000101", brand: "Existing A" },
+    { branch_id: "two", barcode: "00000101", brand: "Existing B" }
+  ], allowForecastPtg: true });
+  assert.equal(preview.valid, true);
+  assert.deepEqual(preview.forecastCatalog.map(row => row.barcode), ["00000101","00000102","00000103"]);
+  assert.deepEqual(Object.keys(preview.forecastCatalog[0]).sort(), ["barcode","category","description","srp","sub_category"]);
+  assert.equal(preview.forecastCatalog[0].srp,0);
+  assert.equal(preview.forecastCatalog[1].category,"");
+  assert.equal(preview.catalog.find(row=>row.barcode==="00000101").brand,"");
+  assert.ok(!preview.catalog.some(row=>row.barcode==="00000102"));
+  assert.ok(preview.issues.some(row=>row.barcode==="00000102" && row.severity==="WARNING"));
+  assert.deepEqual([preview.sales,preview.daily,preview.inventory],[[],[],[]]);
+  const { createImportJobs } = await engine;
+  const jobs=createImportJobs(preview,()=>"fixture");
+  assert.ok(jobs.length && jobs.every(job=>job.rpc==="import_unified_products"));
+  const ptgOnly=await prepare([input],{branches:[],allowForecastPtg:true});
+  assert.equal(ptgOnly.valid,true);
+  assert.deepEqual(ptgOnly.catalog,[]);
+  assert.equal(ptgOnly.forecastCatalog.length,3);
+});

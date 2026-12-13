@@ -199,16 +199,71 @@ export function prepareImport(sheets, options, apis) {
     }
   }
   const result = parts.length ? consolidate(parts, mappings, `${today}T12:00:00+08:00`, asOf) : null;
-  if (result) issues.push(...result.issues);
-  const catalog = operations.includes("catalog") ? (result?.products || []).map(item => ({
+  // Forecast workbooks are catalog references, never historical sales or stock.
+  // Keep the PTG five-field rows separate from the Sales Tracker writer's
+  // required creation metadata. Do not let an unusable product block its peers.
+  const forecastOnly = operations.length === 1 && operations[0] === "catalog" &&
+    sheets.some(sheet => sheet.config.role === "forecast") &&
+    sheets.every(sheet => ["forecast", "skip"].includes(sheet.config.role));
+  const excluded = new Set();
+  if (result) for (const note of result.issues) {
+    if (forecastOnly && note.severity === "ERROR" && note.barcode) {
+      // Model and brand are not forecast import fields. A brand may still be
+      // necessary to create a new Sales Tracker product; validate it below.
+      const unused = note.issue === "BRAND_AMBIGUOUS" ||
+        (note.issue === "CLASSIFICATION_CONFLICT" && /ranked (brand|model) values/i.test(note.message));
+      if (!unused) excluded.add(normalized(note.barcode));
+      issues.push({ ...note, severity: "WARNING",
+        message: `Barcode ${note.barcode}: ${unused ? "Non-imported metadata: " : "Excluded from forecast catalog: "}${note.message}` });
+    } else issues.push(note);
+  }
+  const presentClass = value => /^(?:\*?UNASSIGNED|UNCLASSIFIED|UNKNOWN|N\/A)$/i.test(text(value)) ? "" : text(value);
+  let catalog = operations.includes("catalog") ? (result?.products || []).map(item => ({
     barcode: item.barcode, brand: item.brand, description: item.description,
     category: item.category, sub_category: item.subcategory, srp: item.srp,
   })) : [];
-  for (const item of catalog) {
-    if ((!item.brand || !item.description) && branches.some(branch => {
-      const previous = knownProducts.find(product => product.branch_id === branch.id && normalized(product.barcode) === normalized(item.barcode));
-      return !(item.brand || previous?.brand) || !(item.description || previous?.model_description);
-    })) issues.push(error(`Barcode ${item.barcode}: a new catalog item needs brand and description in Branchline. The missing fields remain blank; correct the source or import another data type.`));
+  let forecastCatalog;
+  if (forecastOnly) {
+    const sourceByCode = new Map((result?.products || []).map(row => [normalized(row.barcode), row]));
+    catalog = catalog.filter(item => {
+      const original = sourceByCode.get(normalized(item.barcode));
+      if (excluded.has(normalized(item.barcode))) return false;
+      if (!item.barcode || !text(item.description) || original?.description_resolution === "ASSEMBLED_FROM_FIELDS") {
+        issues.push({ severity: "WARNING", issue: "FORECAST_CATALOG_EXCLUDED", barcode: item.barcode,
+          message: `Barcode ${item.barcode}: excluded; an original item description is required.` });
+        return false;
+      }
+      return true;
+    }).map(item => ({ ...item, category: presentClass(item.category), sub_category: presentClass(item.sub_category) }));
+    forecastCatalog = catalog.map(({ barcode, description, category, sub_category, srp }) =>
+      ({ barcode, description, category, sub_category, srp }));
+    const byCode = new Map();
+    for (const product of knownProducts) {
+      const code = normalized(product.barcode);
+      if (!byCode.has(code)) byCode.set(code, new Map());
+      byCode.get(code).set(product.branch_id, product);
+    }
+    catalog = catalog.flatMap(item => {
+      const existing = byCode.get(normalized(item.barcode)) || new Map();
+      if (!branches.length) return [];
+      const known = branches.map(branch => text(existing.get(branch.id)?.brand)).filter(Boolean);
+      // Blank brand tells the existing writer to retain each branch's own brand.
+      if (known.length === branches.length) return [{ ...item, brand: "" }];
+      const unique = new Map(known.map(brand => [brand.toUpperCase(), brand]));
+      const brand = unique.size === 1 ? [...unique.values()][0] :
+        unique.size === 0 && !isAmbiguousBrand(item.brand) ? text(item.brand) : "";
+      if (brand && !isAmbiguousBrand(brand)) return [{ ...item, brand }];
+      issues.push({ severity: "WARNING", issue: "FORECAST_CATALOG_EXCLUDED", barcode: item.barcode,
+        message: `Barcode ${item.barcode}: excluded from Sales Tracker only; no verified, consistent brand for new branch catalog records.` });
+      return [];
+    });
+  } else {
+    for (const item of catalog) {
+      if ((!item.brand || !item.description) && branches.some(branch => {
+        const previous = knownProducts.find(product => product.branch_id === branch.id && normalized(product.barcode) === normalized(item.barcode));
+        return !(item.brand || previous?.brand) || !(item.description || previous?.model_description);
+      })) issues.push(error(`Barcode ${item.barcode}: a new catalog item needs brand and description in Branchline. The missing fields remain blank; correct the source or import another data type.`));
+    }
   }
   const inventory = [];
   if (operations.includes("inventory") && result) {
@@ -249,9 +304,9 @@ export function prepareImport(sheets, options, apis) {
   for (const person of directory.values()) if (person.names.size > 1) {
     issues.push({ severity: "WARNING", issue: "SALESPERSON_NAMES", message: `Salesperson code ${person.salespersoncode} has multiple source names: ${[...person.names].join(" / ")}. The code and original names will be retained.` });
   }
-  if (!catalog.length && !sales.length && !daily.length && !inventory.length) issues.push(error("No selected import operation contains usable data."));
+  if (!catalog.length && !(forecastCatalog?.length && options.allowForecastPtg) && !sales.length && !daily.length && !inventory.length) issues.push(error("No selected import operation contains usable data."));
   return {
-    catalog, sales, daily, inventory, issues, sources: sourceSummary, result,
+    catalog, forecastCatalog, sales, daily, inventory, issues, sources: sourceSummary, result,
     salespeople: [...directory.values()].map(person => ({ ...person, names: [...person.names], divisions: [...person.divisions] })),
     operations: [...operations], valid: !issues.some(item => item.severity === "ERROR"),
   };
