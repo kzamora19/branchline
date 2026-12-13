@@ -317,9 +317,15 @@ test("known serialized stock cannot be converted to nonserialized by an incomple
   assert.equal(result.valid, false);
 });
 
-test("new catalog items missing required database fields are flagged, not fabricated", async () => {
+test("new catalog items accept missing optional metadata without fabricating SRP", async () => {
   const missing = await sheet([catalogHeader, ["101", "GENERIC MODEL", "", "", "", ""]]);
-  assert.equal((await prepare([missing])).valid, false);
+  const result = await prepare([missing]);
+  assert.equal(result.valid, true);
+  assert.equal(result.catalog.length, 1);
+  assert.equal(result.catalog[0].barcode, "00000101");
+  assert.equal(result.catalog[0].srp, null);
+  assert.equal(result.catalog[0].category || "", "");
+  assert.equal(result.catalog[0].sub_category || "", "");
 });
 
 test("jobs preserve separate RPCs, stable batch IDs and sales-before-daily ordering", async () => {
