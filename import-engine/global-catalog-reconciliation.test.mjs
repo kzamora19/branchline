@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {canonicalBarcode,planGlobalCatalog,conflictFingerprint,applyCatalogResolutions} from "./global-catalog-reconciliation.mjs";
+import {planCatalogCutover,canonicalBarcode,planGlobalCatalog,conflictFingerprint,applyCatalogResolutions} from "./global-catalog-reconciliation.mjs";
 const complete={barcode:"00000528",description:"ASAHI DESK FAN",brand:"ASAHI",category:"ELECTRIC FAN",sub_category:"DESK FAN"};
 test("normalized aliases collapse without discarding confirmed metadata",()=>{
  const r=planGlobalCatalog({ptg:[complete,{barcode:"528",description:complete.description,brand:"",category:"",sub_category:""}],sales:[{...complete,model_description:complete.description,srp:1200}]});
@@ -41,4 +41,22 @@ test("explicit conflict resolution preserves evidence and rejects stale snapshot
  const changed=planGlobalCatalog({sales:[complete],ptg:[{...complete,description:"NEW MODEL"}]});
  assert.equal(applyCatalogResolutions(changed,[decision]).review.length,1);
  assert.throws(()=>applyCatalogResolutions(plan,[decision,decision]),/Duplicate resolution/);
+});
+
+test("cutover keeps every conflicting alias and amount at its original source", () => {
+  const input = {
+    sales: [{...complete, srp:1200}, {barcode:"529",description:"OTHER PRODUCT"}],
+    ptg: [complete, {...complete,barcode:"528",description:"DIFFERENT MODEL"}, {barcode:""}],
+    srps: [{barcode:"528",model_description:complete.description,srp:1400}]
+  };
+  const plan = planCatalogCutover(input);
+  assert.deepEqual(plan.shared.map(row=>row.barcode),["00000529"]);
+  assert.equal(plan.blocked.length,1);
+  assert.equal(plan.retained.length,1);
+  const [entry] = plan.retained;
+  assert.deepEqual(entry.ptg.map(row=>row.barcode),["00000528","528"]);
+  assert.equal(entry.sales[0].srp,1200);
+  assert.equal(entry.standardPrices[0].srp,1400);
+  input.srps[0].srp=1500;
+  assert.notEqual(planCatalogCutover(input).retained[0].fingerprint,entry.fingerprint);
 });

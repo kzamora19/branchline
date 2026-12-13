@@ -80,3 +80,26 @@ export function applyCatalogResolutions(plan,resolutions=[]){
  }
  return {rows,review,resolved};
 }
+
+// Keep conflicting records searchable at their original destination. These
+// entries never become shared writes, even when only the price differs.
+export function planCatalogCutover(input, resolutions = []) {
+  const plan = applyCatalogResolutions(planGlobalCatalog(input), resolutions);
+  const retained = [];
+  const blocked = [];
+  for (const entry of plan.review) {
+    if (!entry.barcode || !entry.candidates?.length) {
+      blocked.push(entry);
+      continue;
+    }
+    retained.push({
+      barcode: entry.barcode,
+      fields: entry.fields,
+      fingerprint: conflictFingerprint(entry),
+      sales: entry.candidates.filter(row => row.source === "sales"),
+      ptg: entry.candidates.filter(row => row.source === "ptg"),
+      standardPrices: entry.srpCandidates
+    });
+  }
+  return { shared: plan.rows, retained, blocked, resolved: plan.resolved };
+}
