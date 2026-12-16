@@ -3814,7 +3814,7 @@
         const isCurrent = month === today.slice(0, 7);
         const refDate = isCurrent ? today : (month < today.slice(0, 7) ? monthEnd : null);
         const rules = calendarForecastRules(ids);
-        const facts = analyticsFacts(ids);
+        const facts = analyticsFacts(ids,ui.salesBasis,!isPs);
         if (allTime) return allTimeAnalyticsPanels(ids, facts, isPs, today);
         const allFacts = withHistoryFacts(facts, ids, isPs);
         const daily = A.dailyTotals(allFacts);
@@ -3848,23 +3848,32 @@
 
         const through = refDate > monthEnd ? monthEnd : refDate;
         const actual = A.sumDaily(daily, monthStart, through);
-        const forecast = A.forecastMonth({ month, refDate, daily, rules, partialDay: isCurrent });
+        const branchIds = [...ids];
+        const rulesByBranch = Object.fromEntries(branchIds.map(id => [id, calendarForecastRules(new Set([id]))]));
+        const coverageIndex = A.executiveCoverageIndex(allFacts);
+        const scoped = isPs ? null : A.scopedManagementMetrics({through,today,index:coverageIndex,branchIds,rulesByBranch,targets:[...branchTargets].map(([branch_id,amount])=>({branch_id,amount}))});
+        const targetActual = scoped ? scoped.actual ?? 0 : actual;
+        if(scoped){ target=scoped.target ?? 0; targetNote=`${scoped.targetCount}/${ids.size} branches with sales evidence and target · ${scoped.observed}/${scoped.expected} recorded selling branch-days`; }
+        const baselineForecast = A.forecastMonth({ month, refDate, daily, rules, partialDay: isCurrent });
+        const forecast = scoped ? {...baselineForecast,value:scoped.projected,status:scoped.projected===null?"insufficient":through===monthEnd?"final":"projected"} : baselineForecast;
         const remainingSellingDays = isCurrent ? A.countSellingDays(today, monthEnd, rules) : 0;
-        const pace = A.requiredPace({ target, actual, paceDays: remainingSellingDays });
-        const transactionFacts = withHistoryTransactions(facts, ids, isPs);
+        const pace = A.requiredPace({ target, actual:targetActual, paceDays: remainingSellingDays });
+        const summaryMonths=new Set(allFacts.filter(row=>row.summary).map(row=>JSON.stringify([row.branchId,row.date.slice(0,7)])));
+        const matchingHistory=(liveData.dailyHistory||[]).filter(row=>summaryMonths.has(JSON.stringify([row.branch_id,String(row.day).slice(0,7)])));
+        const transactionFacts=isPs?withHistoryTransactions(facts,ids,true):window.BranchlineDailyHistory.transactionFacts(matchingHistory,facts.filter(row=>row.quantity>0),ids);
         const transactions = transactionFacts.filter(f => f.date >= monthStart && f.date <= through).length;
 
         const forecastText = forecast.status === "projected" || forecast.status === "final"
           ? formatMoney(forecast.value) : "Not enough data";
-        const forecastSmall = forecast.status === "projected"
+        const forecastSmall = scoped ? scoped.projected===null?"At least five recorded completed selling days required per branch":`${scoped.partial?"Provisional estimate":"Recorded-data estimate"} · ${scoped.forecastCount}/${ids.size} branches · ${scoped.projectedAchievement===null?"target unavailable":(scoped.projectedAchievement*100).toFixed(2)+"% of matched targets"} · unrecorded elapsed sales not imputed` : forecast.status === "projected"
           ? `Projection · ${percent(forecast.value, target)} of target · avg ${formatMoney(forecast.rate)} per selling day`
           : forecast.status === "final" ? "Month complete: this is the actual result"
             : `Needs at least 5 finished selling days (${forecast.elapsedDays} so far)`;
         const gapText = target <= 0 ? "No target" : pace.met ? "Target reached" : formatMoney(pace.gap);
         const gapSmall = target <= 0 ? "Set a target to see the gap"
-          : pace.met ? `Over target by ${formatMoney(actual - target)}`
+          : pace.met ? `Over target by ${formatMoney(targetActual - target)}`
             : pace.perDay != null ? `${formatMoney(pace.perDay)} needed per remaining selling day (${remainingSellingDays})` : "No selling days remain";
-        const dailyNeededCard = isPs ? "" : dailySalesNeededCard({ target, actual, month, today, rules });
+        const dailyNeededCard = isPs ? "" : dailySalesNeededCard({ target, actual:targetActual, month, today, rules });
         const salesForDay = A.sumDaily(daily, through, through);
         const salesForDayCount = transactionFacts.filter(f => f.date === through).length;
         const sharePerPs = isPs || !psProfiles.length ? null : actual / psProfiles.length;
@@ -3872,33 +3881,29 @@
           from: monthStart,
           to: through,
           storeCounts: storeCountsFor(ids, isPs),
-          psCounts: liveData.psWalkins.filter(row => ids.has(row.branch_id) && (!isPs || row.ps_id === currentProfile.id)),
+          psCounts: isPs ? liveData.psWalkins.filter(row => ids.has(row.branch_id) && row.ps_id === currentProfile.id) : [],
           transactions: transactionFacts,
         });
         walkInDailyCtx = { ids, isPs, monthStart, through };
         const walkSource = walk.coveredDays === 0 ? "No counts recorded yet"
           : isPs ? `${walk.coveredDays} day(s) logged`
-            : `${walk.storeDays} day(s) from store counts, ${walk.psDays} from PS counts`;
+            : `${walk.storeDays} day(s) from store counts only`;
 
-        const branchIds = [...ids];
-        const rulesByBranch = Object.fromEntries(branchIds.map(id => [id, calendarForecastRules(new Set([id]))]));
-        const coverageIndex = A.executiveCoverageIndex(allFacts);
-        const yearProjection = isCurrent
-          ? A.yearEndSalesProjection({ through, index: coverageIndex, branchIds, rulesByBranch })
-          : null;
+        const yearScope=isCurrent&&!isPs ? A.scopedManagementMetrics({through,today,index:coverageIndex,branchIds,rulesByBranch,from:through.slice(0,4)+"-01-01",end:through.slice(0,4)+"-12-31"}) : null;
+        const yearProjection=isCurrent?(yearScope?yearScope.projected:A.yearEndSalesProjection({through,index:coverageIndex,branchIds,rulesByBranch})):null;
 
         const cards = `<div class="connected-metrics">
           <article class="connected-metric"><span>Actual sales · ${escapeHTML(monthLabel(month))}${isCurrent ? " (to date)" : ""}</span><strong>${formatMoney(actual)}</strong><small>${escapeHTML(targetNote)}</small></article>
           <article class="connected-metric"><span>Sales for the Day</span><strong>${formatMoney(salesForDay)}</strong><small>${escapeHTML(through)} · ${salesForDayCount} transaction${salesForDayCount === 1 ? "" : "s"}${isCurrent ? " · today" : " · selected day"}</small></article>
           ${dailyAverageCard(actual, monthStart, through)}
-          <article class="connected-metric"><span>Target achievement</span><strong>${target > 0 ? percent(actual, target) : "No target"}</strong><small>Target ${target > 0 ? formatMoney(target) : "not set"}</small></article>
+          <article class="connected-metric"><span>Target achievement</span><strong>${target > 0 ? percent(targetActual, target) : "No matched target"}</strong><small>${scoped?`Matched ${scoped.targetCount}/${ids.size} branches · `:""}Target ${target > 0 ? formatMoney(target) : "not set"}</small></article>
           ${dailyNeededCard}
           <article class="connected-metric"><span>Remaining gap</span><strong>${gapText}</strong><small>${escapeHTML(gapSmall)}</small></article>
           <article class="connected-metric an-forecast-card"><span>${forecast.status === "final" ? "Month-end result" : `Forecast month-end <em class="an-badge">Forecast</em>`}</span><strong>${forecastText}</strong><small>${escapeHTML(forecastSmall)}</small></article>
-          ${isCurrent ? `<article class="connected-metric an-forecast-card"><span>Projected year-end sales</span><strong>${yearProjection === null ? "Not enough data" : formatMoney(yearProjection)}</strong><small>${yearProjection === null ? "Needs records for all completed selling days this year and at least five completed selling days per branch." : "Projection based on recorded year-to-date sales per completed selling day."}</small></article>` : ""}
+          ${isCurrent ? `<article class="connected-metric an-forecast-card"><span>Projected year-end sales</span><strong>${yearProjection === null ? "Not enough data" : formatMoney(yearProjection)}</strong><small>${yearScope ? yearProjection===null?"At least five recorded completed selling days required per branch.":`${yearScope.partial?"Provisional estimate":"Recorded-data estimate"} · ${yearScope.forecastCount}/${ids.size} branches · unrecorded elapsed sales not imputed.` : yearProjection === null ? "Needs records for all completed selling days this year and at least five completed selling days per branch." : "Projection based on recorded year-to-date sales per completed selling day."}</small></article>` : ""}
           <article class="connected-metric"><span>Transactions</span><strong>${transactions}</strong><span>${isPs ? "Clients assisted" : "Walk-in traffic"}</span><strong>${walk.coveredDays ? walk.visitors : "No data"}</strong><small>${escapeHTML(walkSource)}</small><button class="button button-outline button-small wk-daily-btn" type="button" data-open="walkin-daily">View daily</button></article>
           ${isPs ? "" : `<article class="connected-metric"><span>Sales per PS</span><strong>${sharePerPs === null ? "n/a" : formatMoney(sharePerPs)}</strong><small>${psProfiles.length} active PS${psProfiles.length === 1 ? "" : "s"} in view</small></article>`}
-          <article class="connected-metric"><span>Conversion rate</span><strong>${walk.conversion === null ? "n/a" : `${(walk.conversion * 100).toFixed(1)}%`}</strong><small>${walk.conversion === null ? "Needs recorded walk-in counts" : `${walk.transactions} sale${walk.transactions === 1 ? "" : "s"} ÷ ${walk.visitors} on counted days`}</small></article>
+          <article class="connected-metric"><span>${isPs?"PS conversion rate":"Store conversion rate"}</span><strong>${walk.conversion === null ? "n/a" : `${(walk.conversion * 100).toFixed(1)}%`}</strong><small>${walk.conversion === null ? "Needs recorded walk-in counts" : `${walk.transactions} sale${walk.transactions === 1 ? "" : "s"} ÷ ${walk.visitors} on counted days`}</small></article>
           ${inventoryMohCard(ids, facts, today)}
         </div>`;
 
@@ -4007,8 +4012,8 @@
         const priceFacts = facts.filter(f => f.date >= monthStart && f.date <= through);
         const insights = A.buildInsights({
           fmt: formatMoney,
-          target, achievement: A.achievement(actual, target), expected: A.expectedFraction({ month, refDate, rules, partialDay: isCurrent }),
-          forecast, pace, elapsedDays: Number(through.slice(8, 10)),
+          target, achievement: A.achievement(targetActual, target), expected: A.expectedFraction({ month, refDate, rules, partialDay: isCurrent }),
+          forecast:scoped&&scoped.partial?{...forecast,status:"insufficient",value:null}:forecast, pace, elapsedDays: Number(through.slice(8, 10)),
           mtd: { sales: mtdPeriod.cur.sales, priorSales: mtdPeriod.prev.sales },
           traffic: {
             visitors: mtdPeriod.cur.visitors, priorVisitors: mtdPeriod.prev.visitors,
@@ -4023,7 +4028,7 @@
           pricing: { sold: priceFacts.reduce((sum, f) => sum + f.soldAmount, 0), srpBasis: priceFacts.reduce((sum, f) => sum + f.srpAmount, 0) },
         });
 
-        const missing = `<p class="an-note">Walk-in traffic and conversion use only days with a recorded count. A store count entered by a manager overrides the sum of PS counts. Nothing is estimated.</p>`;
+        const missing = `<p class="an-note">Walk-in traffic and conversion use only days with a recorded count. Management conversion uses store counts only; PS assistance is separate. Nothing is estimated.</p>`;
         return `${warning}${cards}${insightsPanel(insights)}${panel("Period comparison", "Growth is shown when both periods have records for every selling branch-day. Current results can change throughout the day.", comparisonTable, manualExport("an-compare", "Period comparison", comparisonHeaders, comparisons, comparisonRow))}${traffic.compare}${traffic.trend}${paymentMixPanels(month, mixView, mixLabel, `${panelBranchSelect("bpMix", ids)}${periodControl("pdMix", through)}`)          }${trendPanel}${psPanel}${missing}${inventoryAnalyticsPanels(ids, facts, monthStart, through, today)}`;
       },
     );
@@ -4341,6 +4346,7 @@
     const purchaseFacts=facts.filter(row=>row.quantity>0);
     const transactions=window.BranchlineDailyHistory.transactionFacts(matchingHistory,purchaseFacts,ids);
     const targets = liveData.targets.filter(row=>ids.has(row.branch_id) && row.month.slice(0,7)===month && Number(row.amount)>0);
+    const scoped=A.scopedManagementMetrics({through,today,index:coverageIndex,branchIds:[...ids],rulesByBranch,targets});
     const m = A.executiveMetrics({
       month, through, today, daily:A.dailyTotals(reconciled), rules:calendarForecastRules(ids),
       target:targets.reduce((sum,row)=>sum+Number(row.amount),0),
@@ -4362,11 +4368,11 @@
     const card=(label,value,note)=>`<article class="connected-metric"><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong><small>${escapeHTML(note)}</small></article>`;
     const kpiCards=[
       card("Recorded net sales",money(m.actual),m.yoy==null?`${currentCoverage.observed}/${currentCoverage.expected} selling branch-days with evidence; YoY unconfirmed`:`${rate(m.yoy)} vs same elapsed month last year`),
-      card("Recorded monthly target achievement",rate(m.achievement),`Target: ${money(m.target)} · ${currentCoverage.complete?"recorded coverage":"partial or unconfirmed coverage"}`),
-      card("Projected month-end",money(m.forecast.value),m.forecast.status==="projected"?"Projection, not a commitment":m.forecast.status==="final"?"Recorded month result":m.forecast.status==="coverage"?"Elapsed selling-day coverage unconfirmed":"Insufficient data"),
+      card("Recorded monthly target achievement",rate(scoped.achievement),`Matched target: ${money(scoped.target)} · ${scoped.targetCount}/${ids.size} branches · ${currentCoverage.complete?"recorded coverage":"partial recorded coverage"}`),
+      card("Projected month-end",money(scoped.projected),scoped.projected===null?"At least five recorded completed selling days required per branch":`${scoped.partial?"Provisional estimate":"Recorded-data estimate"} · ${scoped.forecastCount}/${ids.size} branches · unrecorded elapsed sales not imputed`),
       card("Store conversion",rate(m.conversion),`${m.trafficCoverage} recorded branch-days; store counts only`),
       card("Net sales per purchase invoice",money(m.netSalesPerPurchase),"Net sales includes returns; purchase count excludes return-only invoices where detail is available."),
-      card("Projected target achievement",rate(m.forecast.value!=null&&m.target>0?m.forecast.value/m.target:null),"Based on the recorded projection and valid monthly target"),
+      card("Projected target achievement",rate(scoped.projectedAchievement),`${scoped.projectedTargetCount}/${ids.size} branches with both a projection and valid target · ${scoped.partial?"provisional":"estimate"}`),
       card("Gross profit","Unavailable","Verified acquisition-cost records required"),
       card("Gross profit margin","Unavailable","Verified acquisition-cost records required"),
       card("Net income","Unavailable","Verified income and expense records required"),
