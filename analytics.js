@@ -1037,6 +1037,45 @@
     });
   }
 
+  // Management estimates use observed branch-days, never assume missing days are zero.
+  // Targets and sales are matched within the same branches. No unrecorded
+  // historical sales are imputed; all partial projections retain their scope.
+  function scopedManagementMetrics({ through, today, index, branchIds, rulesByBranch={}, targets=[], from=monthStart(through.slice(0,7)), end=monthEnd(through.slice(0,7)), minDays=5 }) {
+    const finished=through===today?addDays(through,-1):through;
+    const goals=new Map();
+    for(const row of targets) if(branchIds.includes(row.branch_id)&&Number.isFinite(Number(row.amount))&&Number(row.amount)>0)
+      goals.set(row.branch_id,(goals.get(row.branch_id)||0)+Number(row.amount));
+    const entries=branchIds.map(id=>{
+      const rules=rulesByBranch[id]||makeRules("all",[]);
+      const current=executiveCoverage({index,branchIds:[id],rulesByBranch,from,to:through});
+      const elapsed=executiveCoverage({index,branchIds:[id],rulesByBranch,from,to:finished});
+      // Closed-day transactions are part of recorded sales but not the selling-day rate.
+      let sum=0,weight=0;
+      for(let day=from;day<=finished;day=addDays(day,1)){
+        const w=countSellingDays(day,day,rules),v=index.get(id)?.get(day);
+        if(w>0&&v?.valid&&!v.invalid){sum+=v.amount;weight+=w;}
+      }
+      const future=countSellingDays(addDays(through,1),end,rules);
+      const rate=weight>=minDays?sum/weight:null;
+      const projected=current.amount===null||elapsed.invalid ? null :
+        through>=end ? current.amount : rate===null ? null : current.amount+rate*future;
+      return {id,current,elapsed,target:goals.get(id)||null,projected,rate};
+    });
+    const matched=entries.filter(x=>x.target!==null&&x.current.amount!==null);
+    const forecasted=entries.filter(x=>x.projected!==null);
+    const projectedTargeted=forecasted.filter(x=>x.target!==null);
+    const total=(rows,f)=>rows.reduce((a,x)=>a+f(x),0);
+    const target=matched.length?total(matched,x=>x.target):null;
+    const actual=matched.length?total(matched,x=>x.current.amount):null;
+    const projectionTarget=projectedTargeted.length?total(projectedTargeted,x=>x.target):null;
+    return {entries,target,actual,achievement:target>0?actual/target:null,
+      targetCount:matched.length,forecastCount:forecasted.length,projectedTargetCount:projectedTargeted.length,
+      projected:forecasted.length?total(forecasted,x=>x.projected):null,
+      projectedAchievement:projectionTarget>0?total(projectedTargeted,x=>x.projected)/projectionTarget:null,
+      partial:forecasted.length!==branchIds.length||forecasted.some(x=>!x.elapsed.complete||!x.current.complete),
+      observed:total(entries,x=>x.current.observed),expected:total(entries,x=>x.current.expected)};
+  }
+
   function yearEndSalesProjection({ through, index, branchIds, rulesByBranch = {} }) {
     if (!branchIds.length) return null;
     const year = through.slice(0, 4);
@@ -1436,7 +1475,7 @@
   const api = {
     executiveScorecard, executiveScorecardWeights, executiveDrilldown, executiveInventory, executiveInventoryHealth, executiveTransferReview, executiveCampaigns, executiveCoaching, executiveCustomers, executiveDriverInputs, executiveDrivers, executiveDriverReview, executiveReviewActions, executiveProfitability,
     executiveMetrics, executiveQualityRecords, executiveQualityExtended, qualitySourceKey, executiveDataQuality, executiveCoverageIndex, executiveCoverage, executivePeriodComparisons, executiveOperations,
-    yearEndSalesProjection,
+    yearEndSalesProjection, scopedManagementMetrics,
     salesLineAmount, createSalesFactReader,
     inventorySummary, inventoryForecast, inventoryMonthsOnHand, salesSummary,
     paymentMix, comparisonPaymentMode, buildInsights, UNSPECIFIED,
