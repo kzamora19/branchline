@@ -525,3 +525,29 @@ test("official application sources and offline cache include the import modules"
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
   for (const name of ["unified-import.mjs", "unified-import-ui.mjs", "import-engine/core.mjs", "import-engine/brand-reference.mjs"]) assert.ok(sw.includes(`"./${name}"`), name);
 });
+
+test("global quantities retain independent warehouses and do not replace unmatched serial stock", async () => {
+  const stamp="2020-10-27T15:00:00+08:00";
+  const stock=await sheet([["Item Code","Item Name","Santiago","Tuguegarao","CENTRAL WAREHOUSE","Total"],
+    ["101","TCL TV",1,2,3,6]],"Stock","stock.xlsx",{complete:true,reportDate:stamp});
+  const serial=await sheet([["Item Code","Item Name","Loc Code","serial No","tran Date"],
+    ["101","TCL TV","STG - Santiago","SERIAL-A","2020-01-01"]],"Serials","serials.xlsx",{complete:true,reportDate:stamp},"1");
+  const plan=await prepare([stock,serial],{operations:["inventory"],globalInventory:true});
+  assert.equal(plan.valid,true,JSON.stringify(plan.issues));
+  assert.deepEqual(plan.referenceInventory.locations.map(x=>x.name).sort(),["CENTRAL WAREHOUSE","SANTIAGO","TUGUEGARAO"]);
+  assert.equal(plan.inventory.length,1);
+  assert.equal(plan.inventory[0].branch,"one");
+  assert.equal(plan.inventory[0].items[0].serials[0].serial,"SERIAL-A");
+  assert.ok(plan.issues.some(i=>i.severity==="WARNING"&&i.message.includes("Tuguegarao")));
+  const {createImportJobs,executeImportJobs}=await engine;
+  const jobs=createImportJobs(plan,()=>"fixture");
+  assert.deepEqual(jobs.map(j=>j.rpc),["import_ptg_location_quantities","import_unified_inventory"]);
+  await executeImportJobs([jobs[0]],async()=>({data:3}));
+  assert.equal(jobs[0].status,"done");
+  serial.config.reportDate="2020-10-27T15:01:00+08:00";
+  const unmatched=await prepare([stock,serial],{operations:["inventory"],globalInventory:true});
+  assert.equal(unmatched.valid,true);
+  assert.equal(unmatched.inventory.length,0);
+  stock.config.complete=false;
+  assert.equal((await prepare([stock,serial],{operations:["inventory"],globalInventory:true})).valid,false);
+});
