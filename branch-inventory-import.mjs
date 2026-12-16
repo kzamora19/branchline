@@ -229,7 +229,7 @@ export function prepareGlobalReferenceReport(sheet, { today, reportedAt }) {
     throw Error("Confirm the complete quantity report before publishing global stock references.");
   if (!Number.isFinite(Date.parse(reportedAt)) || reportedAt.slice(0,10)>today ||
       Date.parse(reportedAt)>Date.now()) throw Error("Choose a valid nonfuture quantity snapshot.");
-  const part=extractSheet(sheet,{...sheet.config,complete:true,reportDate:reportedAt});
+  const part=extractSheet({...sheet,rows:sheet.rows.map(row=>[...row])},{...sheet.config,complete:true,reportDate:reportedAt});
   const errors=part.issues.filter(issue=>issue.severity==="ERROR");
   if(errors.length) throw Error(errors.slice(0,5).map(issue=>issue.message).join(" "));
   if(!part.inventory.length) throw Error("No usable quantity rows.");
