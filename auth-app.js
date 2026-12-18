@@ -4732,9 +4732,10 @@
           ${ui.period === "year" ? "" : metric("Year-to-date sales", formatMoney(totalYtd), ae || isPs || !totalYtdTarget ? "" : "YTD target " + formatMoney(totalYtdTarget) + " · " + percent(totalYtd, totalYtdTarget, 1))}
         </div>`;
         const visual = `<div class="connected-charts">${charts.join("")}</div>`;
-        const attention = isPs ? "" : liveData.inventoryPending ? panel("Manager attention", "", '<p role="status">Loading inventory data…</p>') : managementAttentionPanel(rows, brands);
+        const loading = liveData.inventoryPending ? '<p role="status">Loading inventory data…</p>' : "";
+        const attention = isPs || liveData.inventoryPending ? "" : managementAttentionPanel(rows, brands);
         const showPace = Boolean(executive.pace) && ui.period !== "year" && ui.salesBasis !== "srp";
-        return summary + topicViews("overview", [
+        return loading + summary + topicViews("overview", [
           ["Summary", (showPace ? executive.pace : visual) + attention],
           ["Charts", showPace ? visual : ""],
           ["Payments", overviewPaymentPanels("pies")],
