@@ -143,6 +143,19 @@ function prepareGlobalInventory(sheets, options, apis) {
             items:entry.items.map(({keepDescription,...item})=>({...item,source_location:entry.location}))});
         }catch(failure){preview.issues.push(warnings(branch.name+": live stock and serials unchanged; "+failure.message));}
       }
+      // Multiple separate branch files may contain the same product/serial.
+      // Validate the entire proposed live replacement set before any writes.
+      const serialOwners=new Map(), conflicts=new Set();
+      for(const entry of preview.inventory) for(const item of entry.items) for(const unit of item.serials||[]) {
+        const identity=JSON.stringify([apis.inventory.code(item.barcode).toUpperCase(),text(unit.serial).toUpperCase()]);
+        const prior=serialOwners.get(identity);
+        if(prior&&prior!==entry.branch){conflicts.add(prior);conflicts.add(entry.branch);}
+        else serialOwners.set(identity,entry.branch);
+      }
+      if(conflicts.size) {
+        preview.inventory=preview.inventory.filter(entry=>!conflicts.has(entry.branch));
+        preview.issues.push(warnings("Duplicate product/serial across proposed branch snapshots; live replacement deferred for "+options.branches.filter(b=>conflicts.has(b.id)).map(b=>b.name).join(", ")+". Global quantities remain independent."));
+      }
       const unknown=sourceLocations(serials).filter(location=>!options.branches.some(branch=>{
         try{apis.inventory.assertReportBranch(location,branch);return true;}catch{return false;}
       }));
