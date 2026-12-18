@@ -108,7 +108,7 @@ function Unprotect-SecretToEnvironment([string] $File, [string] $Name) {
 }
 
 function Clear-RunnerEnvironment {
-    foreach ($name in @($script:SecretPrompts.Keys) + @("SUPABASE_ACCESS_TOKEN", "BRANCHLINE_BACKUP_WORK_DIR", "BRANCHLINE_BACKUP_OUTPUT_DIR", "BRANCHLINE_BACKUP_PUBLIC_KEY_FILE", "BRANCHLINE_BACKUP_PUBLIC_KEY_SHA256", "BRANCHLINE_BACKUP_ENABLE", "BRANCHLINE_BACKUP_PROTECT_DAYS", "BRANCHLINE_CENTER_ENABLE", "RCLONE_CONFIG", "RCLONE_CONFIG_PASS", "BRANCHLINE_DRIVE_CONFIG_PASS", "BRANCHLINE_DRIVE_LEDGER")) {
+    foreach ($name in @($script:SecretPrompts.Keys) + @("SUPABASE_ACCESS_TOKEN", "BRANCHLINE_BACKUP_WORK_DIR", "BRANCHLINE_BACKUP_OUTPUT_DIR", "BRANCHLINE_BACKUP_PUBLIC_KEY_FILE", "BRANCHLINE_BACKUP_PUBLIC_KEY_SHA256", "BRANCHLINE_BACKUP_ENABLE", "BRANCHLINE_BACKUP_PROTECT_DAYS", "BRANCHLINE_CENTER_ENABLE", "RCLONE_CONFIG", "RCLONE_CONFIG_PASS", "BRANCHLINE_DRIVE_CONFIG_PASS", "BRANCHLINE_DRIVE_LEDGER", "BRANCHLINE_BACKUP_DESTINATION")) {
         [Environment]::SetEnvironmentVariable($name, $null, "Process")
     }
 }
@@ -140,6 +140,7 @@ function Resolve-CaptureKind([string] $Requested, [DateTime] $LocalNow) {
 function Get-FailureCode([string] $Message) {
     switch -Regex ($Message) {
         "BITLOCKER_NOT_READY|BitLocker" { return "BITLOCKER_NOT_READY" }
+        "DRIVE_CAPACITY_GUARD" { return "CAPTURE_FAILED" }
         "capacity" { return "VAULT_CAPACITY_GUARD" }
         "full baseline|backup-vault-retention\.sql" { return "BACKUP_BASE_UNAVAILABLE" }
         "inventory changed|size changed|content length changed" { return "STORAGE_CHANGED_DURING_CAPTURE" }
@@ -311,7 +312,7 @@ function Invoke-CaptureRun($Paths, [string] $RunKind, [string] $Trigger, [string
     $kindForRun = $CaptureKind
     $wrapper = { param($g) & $groupCapture $g $kindForRun }.GetNewClosure()
     foreach ($group in $Groups) {
-        Write-Host "Capturing $group ($CaptureKind); exporting, encrypting and verifying Vault copy."
+        Write-Host "Capturing $group ($CaptureKind); exporting, encrypting and verifying backup destination."
         $outcome = Invoke-GroupWithRetry $group $wrapper $script:RetryDelaysSeconds $Sleep
         $outcomes += $outcome
         if ($outcome.Ok) {
@@ -594,7 +595,7 @@ function Invoke-DriveSync($Paths, [string] $Node, [bool] $CenterReporting = $fal
         return $null
     }
     try {
-        $failure = & $runStep "sync"
+        $failure = if ($env:BRANCHLINE_BACKUP_DESTINATION -eq "google-drive") { $null } else { & $runStep "sync" }
         # A full Drive must not block the retention that would free it: prune
         # Drive by policy once, then retry the upload.
         if ($failure -and $failure.code -eq "DRIVE_CAPACITY_GUARD" -and $AllowRetention) {
@@ -602,7 +603,7 @@ function Invoke-DriveSync($Paths, [string] $Node, [bool] $CenterReporting = $fal
             $failure = & $runStep "retention"
             if (-not $failure) { $failure = & $runStep "sync" }
         }
-        elseif (-not $failure -and $AllowRetention) { $failure = & $runStep "retention" }
+        elseif (-not $failure -and $AllowRetention -and $env:BRANCHLINE_BACKUP_DESTINATION -ne "google-drive") { $failure = & $runStep "retention" }
         if ($failure) {
             Write-RunnerEvent 1108 Error "Google Drive $($failure.step) failed; Vault retention is disabled for this run. $($failure.message)" $log
             $failure.Remove("message")
@@ -643,7 +644,7 @@ function Invoke-DriveSync($Paths, [string] $Node, [bool] $CenterReporting = $fal
 
 function Complete-BackupRun($Paths, [string] $Node, [bool] $CenterReporting, [bool] $AllowRetention) {
     $driveReady = Invoke-DriveSync $Paths $Node $CenterReporting $AllowRetention
-    if ($AllowRetention -and $driveReady) { Invoke-Retention $Paths $Node }
+    if ($AllowRetention -and $driveReady -and $env:BRANCHLINE_BACKUP_DESTINATION -ne "google-drive") { Invoke-Retention $Paths $Node }
 }
 
 function Get-RecentlyVerifiedGroups($Paths, [string] $CaptureKind, [string[]] $Groups, [DateTime] $NowUtc, [double] $WindowHours = 12) {
@@ -680,7 +681,18 @@ function Invoke-Unattended($Paths, [string] $RequestedMode, [string] $RequestedS
             return 2
         }
         $node = Assert-RunnerTools $Paths
+        # Owner opt-in on the already-enrolled private runner. Never silently fall back to Vault.
+        $destinationFile = Join-Path (Split-Path -Parent $Paths.Config) "backup-destination.txt"
+        if (Test-Path -LiteralPath $destinationFile -PathType Leaf) {
+            if ((Get-Content -LiteralPath $destinationFile -Raw).Trim() -ne "google-drive") { throw "Invalid backup destination selection." }
+            if (-not (Test-DriveEnrolled $Paths)) { throw "DRIVE_NOT_ENROLLED" }
+            $env:BRANCHLINE_BACKUP_DESTINATION = "google-drive"
+            Unprotect-SecretToEnvironment (Join-Path $Paths.Secrets "BRANCHLINE_DRIVE_CONFIG_PASS.dpapi") "RCLONE_CONFIG_PASS"
+            $env:RCLONE_CONFIG = $Paths.Rclone
+            $env:BRANCHLINE_DRIVE_LEDGER = Join-Path $Paths.Logs "drive-ledger.json"
+        }
         foreach ($name in $script:SecretPrompts.Keys) {
+            if ($env:BRANCHLINE_BACKUP_DESTINATION -eq "google-drive" -and $name -in @("BRANCHLINE_BACKUP_VAULT_DB_URL","BRANCHLINE_BACKUP_VAULT_STORAGE_KEY")) { continue }
             $file = Join-Path $Paths.Secrets "$name.dpapi"
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "RUNNER_NOT_ENROLLED" }
             Unprotect-SecretToEnvironment $file $name
