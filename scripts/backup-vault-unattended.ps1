@@ -140,7 +140,8 @@ function Resolve-CaptureKind([string] $Requested, [DateTime] $LocalNow) {
 function Get-FailureCode([string] $Message) {
     switch -Regex ($Message) {
         "BITLOCKER_NOT_READY|BitLocker" { return "BITLOCKER_NOT_READY" }
-        "DRIVE_CAPACITY_GUARD" { return "CAPTURE_FAILED" }
+        "DRIVE_CAPACITY_GUARD" { return "DRIVE_CAPACITY_GUARD" }
+        "unsettled top-level await" { return "RUNNER_STARTUP_FAILED" }
         "capacity" { return "VAULT_CAPACITY_GUARD" }
         "full baseline|backup-vault-retention\.sql" { return "BACKUP_BASE_UNAVAILABLE" }
         "inventory changed|size changed|content length changed" { return "STORAGE_CHANGED_DURING_CAPTURE" }
@@ -190,7 +191,7 @@ function Write-RunnerEvent([int] $Id, [string] $Type, [string] $Message, [string
 
 # Retries one project at a time so a transient failure never repeats captures
 # that already succeeded. Non-retryable failures stop immediately.
-function Invoke-GroupWithRetry([string] $Group, [scriptblock] $Capture, [int[]] $DelaysSeconds, [scriptblock] $Sleep) {
+function Invoke-GroupWithRetry([string] $Group, [scriptblock] $Capture, [int[]] $DelaysSeconds, [scriptblock] $Sleep, [string] $LogFile = "") {
     $attempt = 0
     while ($true) {
         $attempt++
@@ -204,6 +205,7 @@ function Invoke-GroupWithRetry([string] $Group, [scriptblock] $Capture, [int[]] 
             if (-not (Test-RetryableFailure $code) -or $attempt -gt $DelaysSeconds.Count) {
                 return [pscustomobject]@{ Group = $Group; Ok = $false; Attempt = $attempt; Result = $null; Code = $code; Message = $message }
             }
+            if ($LogFile) { Write-RunnerEvent 1109 Warning "Backup $Group attempt $attempt failed ($code); retry scheduled in $($DelaysSeconds[$attempt - 1]) seconds." $LogFile }
             & $Sleep $DelaysSeconds[$attempt - 1]
         }
     }
@@ -313,7 +315,7 @@ function Invoke-CaptureRun($Paths, [string] $RunKind, [string] $Trigger, [string
     $wrapper = { param($g) & $groupCapture $g $kindForRun }.GetNewClosure()
     foreach ($group in $Groups) {
         Write-Host "Capturing $group ($CaptureKind); exporting, encrypting and verifying backup destination."
-        $outcome = Invoke-GroupWithRetry $group $wrapper $script:RetryDelaysSeconds $Sleep
+        $outcome = Invoke-GroupWithRetry $group $wrapper $script:RetryDelaysSeconds $Sleep $logFile
         $outcomes += $outcome
         if ($outcome.Ok) {
             Write-RunnerEvent 1001 Information "Backup $group verified on attempt $($outcome.Attempt)." $logFile
@@ -332,7 +334,7 @@ function Invoke-CaptureRun($Paths, [string] $RunKind, [string] $Trigger, [string
             Write-RunnerEvent 1101 Error "Backup $group failed with $($outcome.Code) after $($outcome.Attempt) attempt(s)." $logFile
             Write-Host "Backup $group failed with $($outcome.Code) after $($outcome.Attempt) attempt(s)."
             Add-Content -LiteralPath $logFile -Value ("  detail: " + $outcome.Message) -Encoding UTF8
-            if ($outcome.Code -in @("BITLOCKER_NOT_READY", "RECOVERY_KEY_MISMATCH", "CREDENTIAL_REJECTED", "VAULT_CAPACITY_GUARD")) { break }
+            if ($outcome.Code -in @("BITLOCKER_NOT_READY", "RECOVERY_KEY_MISMATCH", "CREDENTIAL_REJECTED", "VAULT_CAPACITY_GUARD", "DRIVE_CAPACITY_GUARD", "RUNNER_STARTUP_FAILED")) { break }
         }
     }
     $failed = @($outcomes | Where-Object { -not $_.Ok })
@@ -828,6 +830,9 @@ function Invoke-SelfTest {
         Check ($script:calls["sales"] -eq 1 -and $script:calls["megaframe"] -eq 1) "Succeeded projects are not repeated"
         Check ($script:calls["ptg"] -eq 3 -and ($script:sleeps -join ",") -eq "300,900") "Transient failure retried with backoff"
         Check ($script:calls["flyer"] -eq 1) "Key mismatch is not retried"
+        $retryLog = Get-ChildItem -LiteralPath $paths.Logs -Filter "run-*.log" | Select-Object -First 1
+        Check ([bool](Select-String -LiteralPath $retryLog.FullName -Pattern "attempt 1 failed.*retry scheduled" -Quiet)) "Intermediate retry is visible in the run log"
+        Check ((Get-FailureCode "DRIVE_CAPACITY_GUARD: budget exceeded") -eq "DRIVE_CAPACITY_GUARD" -and -not (Test-RetryableFailure "DRIVE_CAPACITY_GUARD")) "Drive budget errors are not retried"
         $finalReport = $script:reports[-1]
         Check ($script:reports.Count -eq 5 -and $script:reports[0].outcome -eq "running" -and @($script:reports[3].results).Count -eq 3 -and $finalReport.outcome -eq "failed" -and $finalReport.failure -eq "RECOVERY_KEY_MISMATCH") "Center receives running checkpoints and final failure code"
         $last = Get-Content -LiteralPath (Join-Path $paths.Logs "last-run.json") -Raw | ConvertFrom-Json
