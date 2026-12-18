@@ -551,3 +551,17 @@ test("global quantities retain independent warehouses and do not replace unmatch
   stock.config.complete=false;
   assert.equal((await prepare([stock,serial],{operations:["inventory"],globalInventory:true})).valid,false);
 });
+
+test("duplicate serial identity across separate complete branch files defers both live replacements but keeps quantity references", async () => {
+  const stamp="2020-10-27T15:00:00+08:00";
+  const stock=await sheet([["Item Code","Item Name","Santiago","Tuguegarao","CENTRAL WAREHOUSE","Total"],
+    ["101","TCL TV",1,1,3,5]],"Stock","stock.xlsx",{complete:true,reportDate:stamp});
+  const serials=await Promise.all(["STG - Santiago","TUG - Tuguegarao"].map((location,index)=>sheet(
+    [["Item Code","Item Name","Loc Code","serial No","tran Date"],
+      ["101","TCL TV",location,"SAME-SERIAL","2020-01-01"]],"Serials","serial-"+index+".xlsx",{complete:true,reportDate:stamp},String(index+1))));
+  const plan=await prepare([stock,...serials],{operations:["inventory"],globalInventory:true});
+  assert.equal(plan.valid,true,JSON.stringify(plan.issues));
+  assert.equal(plan.referenceInventory.locations.length,3);
+  assert.equal(plan.inventory.length,0);
+  assert.ok(plan.issues.some(i=>i.severity==="WARNING"&&/Duplicate product\/serial across proposed branch snapshots/.test(i.message)));
+});
