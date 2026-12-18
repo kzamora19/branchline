@@ -137,6 +137,10 @@ export async function publishDirectDriveSet({encrypted,ledgerFile,rclone,budget,
  assert(["full","database"].includes(captureKind),"Invalid Drive capture kind");
  assert(captureKind==="full"?!baseManifestSha256:SHA.test(baseManifestSha256||""),"Invalid Drive full baseline reference");
  const ledger=await readLedger(ledgerFile);
+ // An interrupted ledger commit must not overwrite an unseen remote set.
+ // Existing enrollment and the existing remote recovery index are required.
+ const priorRemote=JSON.parse(rclone(["cat",remote("registry","drive-ledger.json")]));
+ assert(priorRemote?.format===ledger.format&&priorRemote.sets&&Object.entries(priorRemote.sets).every(([sha,row])=>ledger.sets[sha]?.id===row.id&&ledger.sets[sha]?.group===row.group&&(!row.removedAt||ledger.sets[sha]?.removedAt)),"Drive recovery ledger differs from local index; reconcile before capture");
  if(captureKind==="database"){
   const base=ledger.sets[baseManifestSha256];
   assert(base&&!base.removedAt&&base.group===manifest.source&&base.captureKind==="full"&&base.recipientKeySha256===recipientKeySha256&&OK.has(base.verification),"Drive full baseline unavailable");
@@ -154,10 +158,12 @@ export async function publishDirectDriveSet({encrypted,ledgerFile,rclone,budget,
  const registryId=manifest.id; // opaque local recovery identifier, not a Vault SQL row
  ledger.sets[manifestSha256]={group:manifest.source,id:manifest.id,registryId,captureKind,finished,recipientKeySha256,baseManifestSha256,protectedUntil:protectDays?new Date(Date.parse(finished)+protectDays*86400000).toISOString():null,bytes,files,uploadedAt:finished,verifiedAt:finished,verification:"checksum_verified",destination:"google-drive",started};
  // Keep both ledger copies; never declare success without remote index read-back.
- await writeLedger(ledgerFile,ledger);
- rclone(["copyto",ledgerFile,remote("registry","drive-ledger.json")]);
+ const pending=ledgerFile+".direct-pending";
+ await writeFile(pending,JSON.stringify(ledger,null,1),{mode:0o600,flag:"wx"});
+ rclone(["copyto",pending,remote("registry","drive-ledger.json")]);
  const remoteLedger=JSON.parse(rclone(["cat",remote("registry","drive-ledger.json")]));
  assert(JSON.stringify(remoteLedger)===JSON.stringify(ledger),"Drive recovery ledger read-back mismatch");
+ await rename(pending,ledgerFile);
  return {registryId,finished,ciphertextBytes:manifest.ciphertextBytes,manifestSha256,bytes};
 }
 
