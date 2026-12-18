@@ -1,3 +1,4 @@
+import { prepareGlobalReferenceReport, prepareBranchInventoryReports } from "./branch-inventory-import.mjs";
 import { detect, extractSheet, consolidate, dateISO, filenameYear, text, key, FIELDS, canonicalBrand, isAmbiguousBrand } from "./import-engine/core.mjs";
 
 export { FIELDS };
@@ -108,7 +109,66 @@ function validateSalesSheet(sheet, api) {
   return parsed;
 }
 
+// Data Desk's global inventory operation publishes original quantity locations
+// independently. Only validated, complete, paired branch reports may replace live serial stock.
+function prepareGlobalInventory(sheets, options, apis) {
+  const operations=options.operations.filter(op=>op!=="inventory");
+  const preview=operations.length ? prepareImport(sheets,{...options,operations,globalInventory:false},apis)
+    : {catalog:[],sales:[],daily:[],inventory:[],issues:[],sources:[],salespeople:[],result:null};
+  const warnings=message=>({severity:"WARNING",issue:"BRANCH_INVENTORY_DEFERRED",message});
+  const quantities=sheets.filter(sheet=>sheet.config.role==="inventory");
+  const serials=sheets.filter(sheet=>sheet.config.role==="serials");
+  if(quantities.length!==1) preview.issues.push(error("Choose exactly one complete all-location quantity report."));
+  else {
+    const stock=quantities[0], reportedAt=stock.config.reportDate;
+    try {
+      preview.referenceInventory=prepareGlobalReferenceReport(stock,{today:options.today,reportedAt});
+      const quantityLocations=sourceLocations([stock]);
+      const eligible=serials.filter(sheet=>sheet.config.complete && sheet.config.reportDate===reportedAt);
+      for(const branch of options.branches) {
+        const matches=location=>{try{apis.inventory.assertReportBranch(location,branch);return true;}catch{return false;}};
+        if(!quantityLocations.some(matches)) continue;
+        const paired=eligible.filter(sheet=>sourceLocations([sheet]).some(matches));
+        if(!paired.length) {
+          preview.issues.push(warnings(branch.name+": live stock and serials unchanged; confirm a complete paired report with the same snapshot time."));
+          continue;
+        }
+        try {
+          const plan=prepareBranchInventoryReports(stock,paired,{
+            branches:options.branches,selectedBranch:branch.id,blankZero:stock.config.blankZero,
+            reportedAt,today:options.today,knownStock:options.knownStock||[],knownCatalog:options.knownProducts||[]
+          },apis.inventory);
+          for(const entry of plan.replacements) preview.inventory.push({branch:entry.branch,reportedAt,
+            source:[stock,...paired].map(sheet=>sheet.file+" :: "+sheet.name).join(" + "),
+            items:entry.items.map(({keepDescription,...item})=>({...item,source_location:entry.location}))});
+        }catch(failure){preview.issues.push(warnings(branch.name+": live stock and serials unchanged; "+failure.message));}
+      }
+      // Multiple separate branch files may contain the same product/serial.
+      // Validate the entire proposed live replacement set before any writes.
+      const serialOwners=new Map(), conflicts=new Set();
+      for(const entry of preview.inventory) for(const item of entry.items) for(const unit of item.serials||[]) {
+        const identity=JSON.stringify([apis.inventory.code(item.barcode).toUpperCase(),text(unit.serial).toUpperCase()]);
+        const prior=serialOwners.get(identity);
+        if(prior&&prior!==entry.branch){conflicts.add(prior);conflicts.add(entry.branch);}
+        else serialOwners.set(identity,entry.branch);
+      }
+      if(conflicts.size) {
+        preview.inventory=preview.inventory.filter(entry=>!conflicts.has(entry.branch));
+        preview.issues.push(warnings("Duplicate product/serial across proposed branch snapshots; live replacement deferred for "+options.branches.filter(b=>conflicts.has(b.id)).map(b=>b.name).join(", ")+". Global quantities remain independent."));
+      }
+      const unknown=sourceLocations(serials).filter(location=>!options.branches.some(branch=>{
+        try{apis.inventory.assertReportBranch(location,branch);return true;}catch{return false;}
+      }));
+      if(unknown.length)preview.issues.push(warnings("Serial locations outside accessible branches were not imported: "+unknown.join(", ")));
+    }catch(failure){preview.issues.push(error(failure.message,stock.file));}
+  }
+  preview.operations=[...options.operations];
+  preview.valid=!preview.issues.some(issue=>issue.severity==="ERROR");
+  return preview;
+}
+
 export function prepareImport(sheets, options, apis) {
+  if(options.globalInventory && options.operations.includes("inventory")) return prepareGlobalInventory(sheets,options,apis);
   const { branches, operations, locationMap = {}, divisionMap = {}, asOf, today, knownProducts = [], knownStock = [] } = options;
   if (!dateISO(asOf) || !dateISO(today)) throw new Error("Confirm valid pricing and review dates.");
   if (!operations.length) throw new Error("Select at least one operation.");
@@ -274,6 +334,8 @@ export function createImportJobs(preview, uuid) {
     chunks(entry.rows, 400, rows => jobs.push({ label: `Daily totals: ${entry.source} (${rows.length} days)`, rpc: "import_daily_history_with_payments",
       params: { p_batch: batch, p_label: entry.source.slice(0, 80), p_file: entry.source, p_branch: entry.branch, p_rows: rows } }));
   }
+  if (preview.referenceInventory) jobs.push({label: "Global quantity references: "+preview.referenceInventory.locations.length+" locations",rpc:"import_ptg_location_quantities",
+    params:{p_reported_at:preview.referenceInventory.reportedAt,p_locations:preview.referenceInventory.locations}});
   for (const entry of preview.inventory) jobs.push({ label: `Replace inventory: ${entry.branch}`, rpc: "import_unified_inventory",
     params: { p_branch: entry.branch, p_reported_at: entry.reportedAt, p_files: entry.source, p_items: entry.items } });
   return jobs.map(job => ({ ...job, status: "pending", result: null }));
@@ -308,7 +370,7 @@ export async function executeImportJobs(jobs, rpc, progress = () => {}) {
     }
     const countField = { import_products:"products", import_sales_history:"sales", import_unified_products: "products", import_unified_sales_history: "sales", import_daily_history: "days", import_daily_history_with_payments: "days" }[job.rpc];
     const snapshot = typeof response.data === "string" ? response.data : response.data?.snapshot;
-    const validResult = countField ? Number.isSafeInteger(response.data?.[countField]) && response.data[countField] >= 0
+    const validResult = job.rpc === "import_ptg_location_quantities" ? Number.isSafeInteger(response.data) && response.data === job.params.p_locations.length : countField ? Number.isSafeInteger(response.data?.[countField]) && response.data[countField] >= 0
       : job.rpc === "import_unified_inventory" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(snapshot || "");
     if (!validResult) {
       const failure = new Error(`${job.label}: missing or invalid server result; verify the saved data before continuing.`);

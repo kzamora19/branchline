@@ -219,3 +219,21 @@ export function prepareBranchInventoryReports(stockSheet, serialSheet, options, 
     catalogAdditions: addCatalogProducts ? buildCatalogAdditions(stock.products, knownCatalog, inventoryApi) : [],
     reportedAt, mergedBarcodes, confirmedContinuations: confirmedContinuations.length };
 }
+
+/** Prepare dealer-wide quantity references independently of live branch stock.
+ * The existing admin-only reference RPC retains each original location name.
+ * No serial, branch assignment or live inventory replacement is implied.
+ */
+export function prepareGlobalReferenceReport(sheet, { today, reportedAt }) {
+  if (sheet?.config?.role !== "inventory" || !sheet.config.complete)
+    throw Error("Confirm the complete quantity report before publishing global stock references.");
+  if (!Number.isFinite(Date.parse(reportedAt)) || reportedAt.slice(0,10)>today ||
+      Date.parse(reportedAt)>Date.now()) throw Error("Choose a valid nonfuture quantity snapshot.");
+  const part=extractSheet({...sheet,rows:sheet.rows.map(row=>[...row])},{...sheet.config,complete:true,reportDate:reportedAt});
+  const errors=part.issues.filter(issue=>issue.severity==="ERROR");
+  if(errors.length) throw Error(errors.slice(0,5).map(issue=>issue.message).join(" "));
+  if(!part.inventory.length) throw Error("No usable quantity rows.");
+  const names=sheet.config.locationCols?.length ? sheet.config.locationCols.map(column=>column.name)
+    : [...new Set(part.inventory.map(row=>row.location))];
+  return {reportedAt,locations:buildReferenceLocations(part.inventory,names)};
+}
