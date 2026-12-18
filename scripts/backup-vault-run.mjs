@@ -291,8 +291,13 @@ export async function run(scope,captureKind="full"){
  const key=await readFile(env.BRANCHLINE_BACKUP_PUBLIC_KEY_FILE,"utf8");
  const fingerprint=hash(createPublicKey(key).export({type:"spki",format:"der"}));
  assert(fingerprint===env.BRANCHLINE_BACKUP_PUBLIC_KEY_SHA256,"Unapproved recovery public key");
- const vaultConnection=checkedDbConnection(env.BRANCHLINE_BACKUP_VAULT_DB_URL,VAULT),vaultKey=env.BRANCHLINE_BACKUP_VAULT_STORAGE_KEY;
- storageHeaders(vaultKey,VAULT);
+ const direct=env.BRANCHLINE_BACKUP_DESTINATION==="google-drive";
+ assert(!env.BRANCHLINE_BACKUP_DESTINATION||direct,"Unknown backup destination");
+ const drive=direct?await import("./backup-vault-drive.mjs"):null;
+ const driveContext=direct?{ledgerFile:env.BRANCHLINE_DRIVE_LEDGER,rclone:drive.makeRclone(env),budget:drive.budgetBytes(env)}:null;
+ if(direct)assert(driveContext.ledgerFile,"Missing Drive recovery ledger path");
+ const vaultConnection=direct?null:checkedDbConnection(env.BRANCHLINE_BACKUP_VAULT_DB_URL,VAULT),vaultKey=direct?null:env.BRANCHLINE_BACKUP_VAULT_STORAGE_KEY;
+ if(!direct)storageHeaders(vaultKey,VAULT);
  const sources=groups.map(group=>sourceCredentials(group,env));
  await mkdir(work,{recursive:true,mode:0o700});await mkdir(output,{recursive:true,mode:0o700});
  // One writer on the approved runner; do not operate multiple independent
@@ -301,24 +306,27 @@ export async function run(scope,captureKind="full"){
  const results=[];
  try{
   command("supabase",["--version"]);command("supabase",["db","dump","--help"]);command("psql",["--version"]);command("pg_dump",["--version"]);command("tar",["--version"]);
-    const kindColumn=registryHasColumn(vaultConnection,"capture_kind");
-    const retentionColumns=registryHasColumn(vaultConnection,"recipient_key_sha256");
+    const kindColumn=direct||registryHasColumn(vaultConnection,"capture_kind");
+    const retentionColumns=direct||registryHasColumn(vaultConnection,"recipient_key_sha256");
     const protectDays=env.BRANCHLINE_BACKUP_PROTECT_DAYS?Number(env.BRANCHLINE_BACKUP_PROTECT_DAYS):undefined;
     assert(protectDays===undefined||(retentionColumns&&kind==="full"),"Protected pre-release sets need a full capture and scripts/backup-vault-retention.sql");
     const registryOptions=retentionColumns?{recipientKeySha256:fingerprint,protectDays}:{};
     // A database-only set must never be registered where it could pass for a
     // complete recovery set with Storage files.
     assert(kind==="full"||kindColumn,"Vault registry cannot distinguish database-only sets; apply scripts/backup-vault-registry-kinds.sql first");
-    assert(kind==="full"||registryHasColumn(vaultConnection,"base_manifest_sha256"),"Apply scripts/backup-vault-retention.sql before database captures");
+    assert(direct||kind==="full"||registryHasColumn(vaultConnection,"base_manifest_sha256"),"Apply scripts/backup-vault-retention.sql before database captures");
   for(const {group,ref,url,password,storageKey,accessToken} of sources){
-   vaultRemaining(vaultConnection);
+   if(!direct)vaultRemaining(vaultConnection);
    const baseline=kind==="database"?await readCaptureBaseline(work,group):null;
    if(kind==="database"){
     assert(validBaseline(baseline)&&baseline.recipientKeySha256===fingerprint&&baseline.objects&&typeof baseline.objects==="object"&&!Array.isArray(baseline.objects),"Database capture requires a current-key full baseline with Storage inventory; capture a full set first");
+    if(direct){await drive.assertDriveBaseline({...driveContext,manifestSha256:baseline.manifestSha256,group,fingerprint});}
+    else {
     const registered=psql(vaultConnection,"select exists(select 1 from backup_vault.recovery_sets where source_group="+sqlString(group)+
      " and manifest_sha256="+sqlString(baseline.manifestSha256)+" and id::text="+sqlString(baseline.registryId)+
      " and recipient_key_sha256="+sqlString(fingerprint)+" and capture_kind='full' and retired_at is null and verification in ('checksum_verified','restore_verified'))");
     assert(registered==="t","Database capture requires an active, verified full baseline; capture a full set first");
+    }
    }
    const temp=await mkdtemp(join(work,"capture-")),payload=join(temp,"payload"),archive=join(temp,"backup.tar.gz");
    try{
@@ -361,16 +369,16 @@ export async function run(scope,captureKind="full"){
     await writeFile(join(payload,"capture.json"),JSON.stringify({version:1,captureKind:kind,group,ref,started,payloadCompletedAt,databaseFiles,databaseExportBytes,functionSourceBytes,excludedTableData,tableFingerprints:fingerprintsBefore.tables,fingerprintVersion:FINGERPRINT_VERSION,baseManifestSha256:baseline?.manifestSha256,adminFiles,buckets:before.buckets,objects,storageInventory:kind==="full"?undefined:before.objects,storageCapture,consistency:"database data and auth dumps; storage metadata compared before and after; config and deployed function source pulled from the pinned project; cross-service atomicity not claimed",restorePolicy:"isolated restore only; managed schema reference is not an executable migration",externalRecoveryRequirements:["masked Auth provider and Edge Function secret values from their authorized source","Vault encryption root if used","browser-only unsynced projects"]}),{mode:0o600,flag:"wx"});
     command("tar",["-czf",archive,"-C",payload,"."]);
     const archiveBytes=(await stat(archive)).size;
-    const availableBytes=vaultRemaining(vaultConnection);
+    const availableBytes=direct?driveContext.budget-drive.driveUsedBytes(driveContext.rclone):vaultRemaining(vaultConnection);
     const conservativeCipherBytes=archiveBytes+Math.ceil(archiveBytes/(32*1024*1024))*16+1024*1024;
-    assert(conservativeCipherBytes<=availableBytes,"Compressed recovery set exceeds remaining vault capacity; do not delete prior verified sets");
+    assert(conservativeCipherBytes<=availableBytes,direct?"DRIVE_CAPACITY_GUARD: compressed recovery set exceeds Drive budget":"Compressed recovery set exceeds remaining vault capacity; do not delete prior verified sets");
     const encrypted=await encryptArchive({source:group,archive,output,recipientPublicKey:key});
-    const receipt=await uploadVerifiedSet({directory:encrypted.dir,serviceKey:vaultKey,expectedManifestSha256:encrypted.manifestSha256,maxAdditionalBytes:availableBytes});
+    const receipt=direct?await drive.publishDirectDriveSet({...driveContext,encrypted,started,captureKind:kind,recipientKeySha256:fingerprint,baseManifestSha256:baseline?.manifestSha256,protectDays}):await uploadVerifiedSet({directory:encrypted.dir,serviceKey:vaultKey,expectedManifestSha256:encrypted.manifestSha256,maxAdditionalBytes:availableBytes});
     const manifestBytes=(await stat(join(encrypted.dir,"manifest.bin"))).size;
-    const finished=new Date().toISOString();
-    const registryId=record(vaultConnection,receipt,started,finished,objects.length,kind,kindColumn,{...registryOptions,baseManifestSha256:baseline?.manifestSha256});
-    const vaultUsed=vaultUsedBytes(vaultConnection);
-        const result={group,captureKind:kind,registryId,started,finished,durationMs:Date.parse(finished)-Date.parse(started),archiveBytes,ciphertextBytes:receipt.ciphertextBytes,vaultBytes:receipt.ciphertextBytes+manifestBytes,sourceStorageBytes,sourceStorageObjects:before.objects.length,storageObjects:objects.length,storageDownloadBytes,databaseExportBytes,functionSourceBytes,excludedStaticTables:skipped.length,skippedTableBytes,baseAgeMs:baseline&&kind==="database"?Date.parse(finished)-Date.parse(baseline.finished):undefined,vaultUsedBytes:vaultUsed,vaultLimitBytes:MAX_VAULT_BYTES,manifestSha256:receipt.manifestSha256,verification:"checksum_verified"};
+    const finished=direct?receipt.finished:new Date().toISOString();
+    const registryId=direct?receipt.registryId:record(vaultConnection,receipt,started,finished,objects.length,kind,kindColumn,{...registryOptions,baseManifestSha256:baseline?.manifestSha256});
+    const vaultUsed=direct?undefined:vaultUsedBytes(vaultConnection);
+        const result={group,captureKind:kind,registryId,started,finished,durationMs:Date.parse(finished)-Date.parse(started),archiveBytes,ciphertextBytes:receipt.ciphertextBytes,vaultBytes:receipt.ciphertextBytes+manifestBytes,sourceStorageBytes,sourceStorageObjects:before.objects.length,storageObjects:objects.length,storageDownloadBytes,databaseExportBytes,functionSourceBytes,excludedStaticTables:skipped.length,skippedTableBytes,baseAgeMs:baseline&&kind==="database"?Date.parse(finished)-Date.parse(baseline.finished):undefined,vaultUsedBytes:vaultUsed,vaultLimitBytes:direct?undefined:MAX_VAULT_BYTES,backupDestination:direct?"google-drive":"supabase-vault",manifestSha256:receipt.manifestSha256,verification:"checksum_verified"};
     if(kind==="full"){
      const stable=Object.fromEntries(Object.entries(fingerprintsBefore.tables).filter(([table,md5])=>fingerprintsAfter.tables[table]===md5));
              const signatures=Object.fromEntries(before.objects.map(o=>[o.bucket+"/"+o.name,objectSignature(o)]));
