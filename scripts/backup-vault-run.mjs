@@ -391,5 +391,7 @@ export async function run(scope,captureKind="full"){
  return results;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try{await run(process.argv[2],process.argv[3]);}catch(e){console.error(e instanceof Error?e.message:"Backup failed");process.exitCode=1;}
+ // Do not await here: the Drive module imports helpers from this module.
+ // Let module evaluation finish before the dynamically imported module loads.
+ run(process.argv[2],process.argv[3]).catch(e=>{console.error(e instanceof Error?e.message:"Backup failed");process.exitCode=1;});
 }
