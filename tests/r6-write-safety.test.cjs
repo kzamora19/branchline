@@ -42,7 +42,7 @@ async function previewInventoryImport(referenceResponse, role = "admin", demoSto
  assert.ok(from>0&&to>from);
  const open=compileFunction(source.slice(from,to)+"openInventoryImport();",
    ["client","currentProfile","demoStore","managesInventory","openModal","inventoryBranchField","fieldHTML",
-    "window","liveData","escapeHTML","uppercaseEntry","inventoryWriteRpc","guardedBusinessWrite","refreshConfirmedWrite"],
+    "window","liveData","escapeHTML","uppercaseEntry","inventoryWriteRpc","guardedBusinessWrite","refreshConfirmedWrite","reconcileNativeCatalog"],
    {filename:path.resolve(__dirname,"../auth-app.js"),importModuleDynamically:constants.USE_MAIN_CONTEXT_DEFAULT_LOADER});
  const status={}, button={addEventListener:(_event, handler)=>{button.click=handler;}};
  const calls=[], refreshes=[];
@@ -62,7 +62,7 @@ async function previewInventoryImport(referenceResponse, role = "admin", demoSto
  };
  open({rpc},{id:"actor",dealer_id:"dealer",role},demoStore,()=>true,options=>{modal=options;},()=>"",(_label,_name,control)=>control,
    window,liveData,String,value=>value,(_client,name,payload)=>rpc(name,payload),make().guardedBusinessWrite,
-   async()=>{refreshes.push(true);});
+   async()=>{refreshes.push(true);},async()=>null);
  const form={isConnected:true,addEventListener(){},querySelector:selector=>selector.endsWith("result]")?status:button,
    elements:{stock:{files:[file("stock")]},serials:{files:[file("serials")]},branch:{value:"branch"},
      reported:{value:""},blank_zero:{checked:false},ptg_reference:{checked:true},complete:{checked:false}}};
