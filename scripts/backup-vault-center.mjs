@@ -49,7 +49,8 @@ export function buildCenterReport({runId,kind,trigger,startedAt,finishedAt,outco
  }
  if(outcome==="failed")run.failure_code=/^[A-Z][A-Z0-9_]{2,63}$/.test(failure??"")?failure:failureCode(failure);
  const report={run};
- const verified=results.filter(r=>r.verification==="checksum_verified"&&Object.hasOwn(SOURCES,r.group));
+ // Legacy source fields describe Supabase Vault copies, not direct Drive captures.
+ const verified=results.filter(r=>r.verification==="checksum_verified"&&r.backupDestination!=="google-drive"&&Object.hasOwn(SOURCES,r.group));
  if(verified.length)report.sources=verified.map(r=>({source_group:r.group,last_verified_capture_at:iso(r.finished),...(r.captureKind==="full"?{last_full_capture_at:iso(r.finished)}:{}),last_ciphertext_bytes:count(r.vaultBytes??r.ciphertextBytes),last_duration_seconds:Math.round(count(r.durationMs)/1000)}));
  if(vaultUsedBytes!==undefined&&vaultLimitBytes!==undefined)report.capacity={used_bytes:count(vaultUsedBytes),limit_bytes:count(vaultLimitBytes)};
  if(retention){
