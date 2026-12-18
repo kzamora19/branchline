@@ -16,7 +16,7 @@ const MAX_OBJECT_BYTES=50*1024*1024;
 const CAPTURE_KINDS=Object.freeze(["full","database"]);
 const assert=(ok,message)=>{if(!ok)throw Error(message);};
 export function childEnvironment(source=process.env){
- return Object.fromEntries(Object.entries(source).filter(([name])=>!/^(BRANCHLINE_BACKUP_|BRANCHLINE_SOURCE_|PG|SUPABASE_ACCESS_TOKEN$)/i.test(name)));
+ return Object.fromEntries(Object.entries(source).filter(([name])=>!/^(BRANCHLINE_BACKUP_|BRANCHLINE_SOURCE_|BRANCHLINE_DRIVE_|RCLONE_|PG|SUPABASE_ACCESS_TOKEN$)/i.test(name)));
 }
 export function checkedDbConnection(value,ref){
  let u;try{u=new URL(value);}catch{throw Error("Invalid database connection URL");}
