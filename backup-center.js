@@ -38,7 +38,7 @@ function duration(seconds) {
 }
 
 function summarizeBackupCenter(payload, format = date => date.toLocaleString("en-PH", { timeZone: "Asia/Manila" })) {
-  const sources = (Array.isArray(payload?.sources) ? payload.sources : []).map(row => ({
+  let sources = (Array.isArray(payload?.sources) ? payload.sources : []).map(row => ({
     source: SOURCE_LABELS[row.source_group] || "Unknown source",
     status: STATUS_LABELS[row.status] || "Unknown",
     healthy: row.status === "VERIFIED_WITHIN_POLICY",
@@ -66,6 +66,8 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
     Number.isFinite(retention.protected_latest) && "latest " + retention.protected_latest + " verified sets protected",
   ].filter(Boolean);
   const generatedAt = new Date(payload?.generated_at || 0).getTime();
+  const haveClock = typeof payload?.generated_at === "string" && Number.isFinite(generatedAt);
+  const timestamp = v => typeof v === "string" && v ? Date.parse(v) : NaN;
   const schedule = (Array.isArray(payload?.schedule) ? payload.schedule : [])
     .filter(item => KIND_LABELS[item.kind] && item.next_run_at)
     .map(item => ({ kind: KIND_LABELS[item.kind], next: when(item.next_run_at, format), at: new Date(item.next_run_at).getTime() }))
@@ -89,6 +91,16 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
     && /^[A-Z][A-Z0-9_]{2,63}$/.test(drivePayload.failure.code || "")
     ? { step: drivePayload.failure.step, code: drivePayload.failure.code, at: when(drivePayload.failure.at, format) } : null;
   const rawSources = Array.isArray(payload?.sources) ? payload.sources : [];
+  // Only reported, chronologically valid Drive receipts count as evidence.
+  // A newer Drive receipt may be a direct capture, not a mismatched legacy mirror.
+  // The last Drive restore date is historical per project, not proof of this set.
+  const validDrive = row => {
+    const d=timestamp(row?.finished_at), u=timestamp(row?.uploaded_at);
+    return Number.isFinite(d)&&Number.isFinite(u)&&u>=d&&
+      (!haveClock||u<=generatedAt)&&Object.hasOwn(DRIVE_KIND_LABELS,row?.capture_kind)&&
+      Number.isSafeInteger(row?.bytes)&&row.bytes>0;
+  };
+  const latestDriveRows = new Map();
   // A capture result and a Drive upload are distinct stages. Compare the
   // reported capture times, never infer that capture success implies upload.
   const destinations = Object.entries(SOURCE_LABELS).map(([group,source])=>{
@@ -96,14 +108,40 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
     const vault=rows.length===1?rows[0]:null;
     const drive=drivePayload.latest?.[group];
     const v=Date.parse(vault?.last_verified_capture_at||""),d=Date.parse(drive?.finished_at||"");
-    const uploaded=Date.parse(drive?.uploaded_at||"");
     const haveVault=Number.isFinite(v)&&vault.status!=="NO_BACKUP"&&Object.hasOwn(STATUS_LABELS,vault.status);
-    const haveDrive=Number.isFinite(d)&&Number.isFinite(uploaded)&&uploaded>=d&&Object.hasOwn(DRIVE_KIND_LABELS,drive?.capture_kind);
+    const haveDrive=validDrive(drive);
+    if(haveDrive&&rows.length<=1&&(!haveVault||d>v))latestDriveRows.set(group,drive);
     const matched=haveVault&&haveDrive&&v===d;
-    const driveStatus= !haveDrive?"Not reported":!haveVault?"Copy reported; Vault comparison unavailable":matched?"Matching capture reported":d<v?"Older copy; latest capture not confirmed":"Different capture; verify status";
+    const driveStatus= !haveDrive?"Not reported":!haveVault?"Verified Drive capture reported; no Vault comparison":matched?"Matching capture reported":d<v?"Older copy; latest capture not confirmed":"Newer verified Drive capture";
     return {source,vault:haveVault?"Checksum verified":"Not confirmed",drive:driveStatus,matched,restore:when(drive?.restore_verified_at,format)};
   });
   const reportedGroups = new Set(rawSources.map(row => row.source_group));
+  // The source table should show the best known backup, while destination
+  // comparison preserves original Vault timestamps. Never infer a restore of
+  // a specific Drive set from a later per-project restore timestamp.
+  if (latestDriveRows.size) {
+    sources=Object.entries(SOURCE_LABELS).map(([group,source])=>{
+      const raw=rawSources.filter(r=>r.source_group===group);
+      const old=raw.length===1?sources[rawSources.indexOf(raw[0])]:null;
+      const drive=latestDriveRows.get(group);
+      if(!drive)return old||{source,status:"No verified backup",healthy:false,lastCapture:"Never",lastFullCapture:"Never",lastRestore:"Never",size:"Not measured",duration:"Not measured"};
+      const stale=haveClock&&generatedAt-timestamp(drive.finished_at)>48*3600000;
+      const restore=timestamp(drive.restore_verified_at);
+      return {source,status:stale?"Drive backup verified; over 48 hours old":"Drive backup verified; restore of this set not confirmed",
+        healthy:false,lastCapture:when(drive.finished_at,format),
+        lastFullCapture:drive.capture_kind==="full"?when(drive.finished_at,format):"Not reported for Drive",
+        lastRestore:Number.isFinite(restore)&&(!haveClock||restore<=generatedAt)?when(drive.restore_verified_at,format):"Never",
+        size:bytes(drive.bytes),duration:"Not reported for Drive"};
+    });
+  }
+  const recentVerifiedCount=Object.keys(SOURCE_LABELS).filter(group=>{
+    const rows=rawSources.filter(row=>row.source_group===group);
+    if(rows.length>1)return false;
+    const vault=rows[0];
+    const drive=drivePayload.latest?.[group];
+    const dates=[vault&&Object.hasOwn(STATUS_LABELS,vault.status)&&vault.status!=="NO_BACKUP"?timestamp(vault.last_verified_capture_at):NaN,validDrive(drive)?timestamp(drive.finished_at):NaN];
+    return haveClock&&dates.some(d=>Number.isFinite(d)&&d<=generatedAt&&generatedAt-d<=48*3600000);
+  }).length;
   const allHealthy = rawSources.length === Object.keys(SOURCE_LABELS).length &&
     Object.keys(SOURCE_LABELS).every(group => reportedGroups.has(group)) && sources.every(row => row.healthy);
   const anyCapture = sources.some(row => row.lastCapture !== "Never");
@@ -130,6 +168,7 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
   return {
     sources, runs, schedule, failures, destinations, progress, egress,
     matchingDestinationCount: destinations.filter(row=>row.matched).length,
+    newerDriveCount: latestDriveRows.size, recentVerifiedCount,
     requestReady: payload?.request_ready === true,
     lastRunnerPoll: when(payload?.last_runner_poll_at, format),
     drive: {
@@ -153,3 +192,4 @@ function summarizeBackupCenter(payload, format = date => date.toLocaleString("en
   root.BranchlineBackupCenter = { summarizeBackupCenter };
   if (typeof module !== "undefined" && module.exports) module.exports = { summarizeBackupCenter };
 })(typeof window !== "undefined" ? window : globalThis);
+
