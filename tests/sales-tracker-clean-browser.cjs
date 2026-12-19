@@ -95,6 +95,7 @@ const roles = {
             if (role === "ae") assert.doesNotMatch(await page.locator(".sales-snapshot").textContent(), /Monthly target|Personal target|Achievement/i);
             await chooseReports();
           }
+          if (name === "settings" || name === "users") await chooseReports();
           if (name === "analytics") {
             await chooseReports();
             const range = page.locator('[data-filter="anRange"]');

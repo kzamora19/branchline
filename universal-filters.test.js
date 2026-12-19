@@ -110,6 +110,7 @@ test("Settings is available to every role; imports and alerts remain role-limite
     pushMessagesPanel: () => c.currentProfile.role === "admin" ? "Alert messages" : "",
     mountPage: (heading, before, filters, results) => { c.output = results(); } });
   vm.runInContext(source.slice(source.indexOf("  const salesStaffPages"), source.indexOf("  const PAGE_SIZE")), c);
+  vm.runInContext(source.slice(source.indexOf("  const topicChoices ="), source.indexOf("  function showTopic(")), c);
   const start = source.indexOf("  function dangerZonePanel");
   const end = source.indexOf("  function renderDemoControls", start);
   vm.runInContext(source.slice(start, end), c);

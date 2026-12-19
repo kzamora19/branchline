@@ -1966,13 +1966,13 @@
     return exportButton(`data-export-table="${escapeHTML(key)}"`, `Download ${title}`);
   }
 
-  function panel(title, detail, content, action = "", sourceKey = "") {
+  function panel(title, detail, content, action = "", sourceKey = "", initiallyOpen = false) {
     const key = /data-table-key="([^"]+)"/.exec(content)?.[1];
     if (key && key !== "sales") {
       if (tableStore[key]) tableStore[key].title = title;
       action = `${action}${exportButton(`data-export-table="${escapeHTML(key)}"`, `Download ${title}`)}`;
     }
-    return `<section class="connected-panel"${sourceKey || key ? ` data-pie-source="${escapeHTML(sourceKey || key)}"` : ""}><div class="connected-panel-heading panel-heading-row"><div><h2>${escapeHTML(title)}</h2>${detail ? `<p>${escapeHTML(detail)}</p>` : ""}</div>${action ? `<div class="panel-actions">${action}</div>` : ""}</div>${content}</section>`;
+    return `<section class="connected-panel"${initiallyOpen ? ' data-collapse-open="true"' : ""}${sourceKey || key ? ` data-pie-source="${escapeHTML(sourceKey || key)}"` : ""}><div class="connected-panel-heading panel-heading-row"><div><h2>${escapeHTML(title)}</h2>${detail ? `<p>${escapeHTML(detail)}</p>` : ""}</div>${action ? `<div class="panel-actions">${action}</div>` : ""}</div>${content}</section>`;
   }
 
   // Summary groups are independent of the charts and detail reports beneath them.
@@ -2369,10 +2369,13 @@
 
   function renderSettingsPage() {
     mountPage(pageHeading("Settings", "Imports, alerts and account settings available to your role."), "", "", () =>
-      (managesInventory() ? panel("Imports", "Import tools remain restricted to your role and assigned branches. Review and confirm before saving.",
-        `<button class="button button-primary" type="button" data-open="import-center">Import Center</button>${!demoStore && ["manager","district_manager","admin"].includes(currentProfile.role) ? ' <button class="button button-outline" type="button" data-open="promotion-review">Import promotion memo</button>' : ""}`) : "") +
-      panel("Device notifications", demoStore ? "Device notifications are available after signing in to a real account. Change password is in the account menu." : "Manage this device's notifications. Change password is in the account menu.", '<div class="filter-actions" id="settings-account-controls"></div>') +
-      eventCalendarPanel() + climateReviewPanel() + storeClosedDatesPanel() + pushMessagesPanel());
+      topicViews("settings", [
+        ["Imports", managesInventory() ? panel("Imports", "Review and confirm before saving.",
+          `<button class="button button-primary" type="button" data-open="import-center">Import Center</button>${!demoStore && ["manager","district_manager","admin"].includes(currentProfile.role) ? ' <button class="button button-outline" type="button" data-open="promotion-review">Import promotion memo</button>' : ""}`, "", "", true) : ""],
+        ["Device", panel("Device notifications", demoStore ? "Device notifications are available after signing in to a real account. Change password is in the account menu." : "Manage this device's notifications. Change password is in the account menu.", '<div class="filter-actions" id="settings-account-controls"></div>', "", "", true)],
+        ["Calendar & forecast", eventCalendarPanel() + storeClosedDatesPanel() + climateReviewPanel()],
+        ["Alert rules", pushMessagesPanel()]
+      ]));
     const slot = connectedContent.querySelector("#settings-account-controls");
     for (const id of ["push-toggle", "push-permission", "push-status"]) {
       const control = document.getElementById(id);
@@ -4728,14 +4731,16 @@
         }
         charts.push(brandPie("Sales by brand", label, brands.map(row => ({ label: row.brand, value: row.actual }))));
         const executive = executiveDashboardPanel();
-        const quota = currentProfile.role === "ps" ? personalTargetProgress().target : totalTarget;
+        const personalGoal = currentProfile.role === "ps" ? personalTargetProgress() : null;
+        const quota = personalGoal ? personalGoal.target : totalTarget;
+        const credited = personalGoal ? personalGoal.actual : totalSales;
         const ae = currentProfile.role === "ae";
         const metric = (title, value, detail = "") => `<article class="connected-metric"><span>${escapeHTML(title)}</span>
           <strong>${escapeHTML(value)}</strong><small>${escapeHTML(detail)}</small></article>`;
         const summary = `<div class="connected-metrics sales-snapshot">
           ${metric(ae ? "Corporate sales" : isPs ? "My sales" : "Sales", formatMoney(totalSales), label)}
           ${ae ? "" : metric(isPs ? "Personal target" : periodTargetLabel, quota > 0 ? formatMoney(quota) : "No target", isPs ? "Equal PS share" : rows.length === 1 ? "1 branch" : rows.length + " branches")}
-          ${ae || quota <= 0 ? "" : metric("Achievement", percent(totalSales, quota, 1), totalSales >= quota ? "Target reached" : formatMoney(quota - totalSales) + " remaining")}
+          ${ae || quota <= 0 ? "" : metric("Achievement", percent(credited, quota, 1), (personalGoal && ui.salesBasis === "srp" ? "Credited selling-price sales · " : "") + (credited >= quota ? "Target reached" : formatMoney(quota - credited) + " remaining"))}
           ${ui.period === "year" ? "" : metric("Year-to-date sales", formatMoney(totalYtd), ae || isPs || !totalYtdTarget ? "" : "YTD target " + formatMoney(totalYtdTarget) + " · " + percent(totalYtd, totalYtdTarget, 1))}
         </div>`;
         const visual = `<div class="connected-charts">${charts.join("")}</div>`;
@@ -5262,10 +5267,11 @@
         window.BranchlineInventory.needsClassification(item)).length;
     }
     const pendingClassification = currentProfile.role === "admin" ? renderInventoryPage.pending : 0;
-    const views = [["master", "Item Master"], ["brand", isSalesStaff(currentProfile.role) ? "My Brand Inventory" : "Brand Inventory"], ["aging", "Aging stock"], ["transfers", "Transfer history"], ["history", "Inventory history"],
+    const views = [["master", "Item Master"], ["brand", isSalesStaff(currentProfile.role) ? "My Brand Inventory" : "Brand Inventory"], ["aging", "Aging stock"],
       ...(currentProfile.role === "admin" ? [["classification", `Needs classification (${pendingClassification})`]] : []),
       ...(!inventoryOnly() && managesInventory() ? [["missing", "Missing SRP"]] : []),
-      ...(managesInventory() ? [["transfer", "Transfer stock"]] : [])];
+      ...(managesInventory() ? [["transfer", "Transfer stock"]] : []),
+      ["transfers", "Transfer history"], ["history", "Inventory history"]];
     if (!views.some(([key]) => key === ui.invView)) ui.invView = "master";
     const isForm = ["import", "transfer"].includes(ui.invView);
     if (ui.invView === "missing" && !ui.sort["inventory-missing"]) ui.sort["inventory-missing"] = { col: 3, dir: "asc" };
@@ -8002,7 +8008,7 @@
           row => `<tr><td><strong>${escapeHTML(row.branch)}</strong></td>${headcountRoles.map(role => `<td>${row.counts[role] || 0}</td>`).join("")}<td><strong>${row.total}</strong></td></tr>`,
           "No active staff match these filters.",
         ));
-        return (ui.peopleDisabled ? "" : districtsPanel + branchesPanel + headcountPanel) + panel(ui.peopleDisabled ? "Disabled accounts" : "Staff profiles", ui.peopleDisabled ? "Records are kept. Restore an account to return it to active Staff Profiles." : "Active accounts only. Highest role first; Product Specialists are grouped by brand.", tableBlock(
+        const profilesPanel = panel(ui.peopleDisabled ? "Disabled accounts" : "Staff profiles", ui.peopleDisabled ? "Records are kept. Restore an account to return it to active Staff Profiles." : "Active accounts only. Highest role first; Product Specialists are grouped by brand.", tableBlock(
           ui.peopleDisabled ? "disabled-people" : "people",
           ["Name", "Role", "Brand", "Salesperson Code", "District", "Branch", "Status", ""],
           people,
@@ -8012,7 +8018,10 @@
             return `<tr><td><strong>${escapeHTML(p.full_name)}</strong></td><td>${escapeHTML(row.role)}</td><td>${escapeHTML(row.brand)}</td><td class="salesperson-code">${escapeHTML(p.salesperson_code || "—")}</td><td>${escapeHTML(row.district)}</td><td>${escapeHTML(row.branch)}</td><td>${p.active ? "Active" : "Disabled"}</td><td class="manage-cell">${buttons}</td></tr>`;
           },
           "No staff profiles match these filters.",
-        ));
+        ), "", "", true);
+        return ui.peopleDisabled ? profilesPanel : topicViews("people", [
+          ["Staff", profilesPanel], ["Organization", districtsPanel + branchesPanel], ["Headcount", headcountPanel]
+        ]);
       },
     );
   }
@@ -11307,6 +11316,7 @@
     const peopleAction = event.target.closest("[data-person]");
     if (event.target.closest("[data-disabled-accounts]") && currentProfile.role === "admin") {
       ui.peopleDisabled = !ui.peopleDisabled;
+      topicChoices.set("people", "Staff");
       ui.pages = {};
       renderPeoplePage();
     }

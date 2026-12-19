@@ -29,7 +29,7 @@ jobs:
           node --check auth-app.js
           node --check table-ui.js
           node --check sw.js
-          node --test table-ui.test.js overview-brand-table.test.js ps-ranking-table.test.cjs ps-individual-goals.test.cjs universal-filters.test.js payment-comparison.test.js sales-basis.test.js sales-source.test.js manager-attention.test.cjs ps-performance.test.cjs ps-composite-score.test.cjs currency.test.js daily-history.test.js exports.test.js itemized-exports.test.js daily-sales-drilldown.test.js
+          node --test table-ui.test.js overview-brand-table.test.js ps-ranking-table.test.cjs ps-individual-goals.test.cjs universal-filters.test.js payment-comparison.test.js sales-basis.test.js sales-source.test.js manager-attention.test.cjs ps-performance.test.cjs ps-composite-score.test.cjs currency.test.js daily-history.test.js exports.test.js itemized-exports.test.js daily-sales-drilldown.test.js salesperson-codes.test.js
       - name: Install isolated Chromium
         run: |
           npm install --no-save --no-package-lock --ignore-scripts playwright@1.56.1
