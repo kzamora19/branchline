@@ -4,7 +4,7 @@ import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
 import {dirname,join} from "node:path";
 import {SOURCES} from "./backup-vault-run.mjs";
-import {DEFAULT_BUDGET_BYTES as DRIVE_BUDGET_BYTES,DRIVE_RETENTION} from "./backup-vault-drive.mjs";
+import {DEFAULT_BUDGET_BYTES as DRIVE_BUDGET_BYTES,DIRECT_DRIVE_BUDGET_BYTES,DRIVE_RETENTION} from "./backup-vault-drive.mjs";
 
 const assert=(ok,message)=>{if(!ok)throw Error(message);};
 export const FREE_PLAN=Object.freeze({vaultLimitBytes:700000000,monthlyEgressBytes:5*1024**3,egressBudgetShare:0.6,capacityBudgetShare:0.8});
@@ -93,7 +93,7 @@ export function nextMonthlyManila(now,day,hour){
  return next;
 }
 
-export function planSchedule(results,{now=new Date(),growth=1.5,driveBudgetBytes=DRIVE_BUDGET_BYTES,sourceBudgets}={}){
+export function planSchedule(results,{now=new Date(),growth=1.5,driveOnly=process.env.BRANCHLINE_BACKUP_DESTINATION==="google-drive",driveBudgetBytes=driveOnly?DIRECT_DRIVE_BUDGET_BYTES:DRIVE_BUDGET_BYTES,sourceBudgets}={}){
  assert(Array.isArray(results),"Measurements must be a list of capture results");
  const full=measured(results,"full"),database=measured(results,"database");
  const fullSet=sum(full,"vaultBytes")*growth,databaseSet=sum(database,"vaultBytes")*growth;
@@ -111,7 +111,7 @@ export function planSchedule(results,{now=new Date(),growth=1.5,driveBudgetBytes
   const projectedMonthlyBytes=Math.ceil(growth*(fullRuns*(sum(f,"sourceStorageBytes")+sum(f,"databaseExportBytes")+sum(f,"functionSourceBytes"))+dailyRuns*(sum(d,"databaseExportBytes")+sum(d,"functionSourceBytes")+storage)));
   return {...scope,projectedMonthlyBytes,withinBudget:projectedMonthlyBytes<=scope.budgetBytes};
  });
- const monthlyVaultEgress=Math.ceil(dailyRuns*databaseSet+fullRuns*fullSet+fullSet); // +1 monthly restore verification
+ const monthlyVaultEgress=driveOnly?0:Math.ceil(dailyRuns*databaseSet+fullRuns*fullSet+fullSet); // +1 monthly restore verification
  const reasons=[],warnings=[];
  const egressBudget=FREE_PLAN.monthlyEgressBytes*FREE_PLAN.egressBudgetShare;
  const provisional=database.some(r=>!r.representative);
@@ -128,7 +128,8 @@ export function planSchedule(results,{now=new Date(),growth=1.5,driveBudgetBytes
   const bytes=retainedBytes(option,fullSet,databaseSet);
   if(bytes<=capacityBudget){retention=option;projectedVaultBytes=bytes;break;}
  }
- if(!retention)reasons.push("Even the minimum retention does not fit the vault capacity budget");
+ if(driveOnly){retention={daily_days:0,weekly_weeks:0,monthly_months:0,protected_latest:0};projectedVaultBytes=0;warnings.push("Legacy Supabase sets are preserved; no new Vault writes or automated pruning in Drive-only mode");}
+ else if(!retention)reasons.push("Even the minimum retention does not fit the vault capacity budget");
  else if(retention===RETENTION_OPTIONS.at(-1))warnings.push("Supabase Vault keeps only the latest sets; older history stays on Google Drive, and a Vault set is removed only after its Drive copy is checksum-verified");
  const driveCapacityBudget=Math.floor(driveBudgetBytes*FREE_PLAN.capacityBudgetShare);
  const projectedDriveBytes=retainedBytes(DRIVE_RETENTION,fullSet,databaseSet);

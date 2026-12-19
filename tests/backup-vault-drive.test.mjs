@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import {cp,mkdir,mkdtemp,readdir,readFile,rm,stat,writeFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
-import {cpSync,existsSync,mkdirSync,readdirSync,rmSync,statSync} from "node:fs";
+import {cpSync,existsSync,mkdirSync,readdirSync,rmSync,statSync,readFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {syncToDrive,fetchFromDrive,markRestoreVerified,selectDriveRetention,readLedger,driveStatus,DRIVE_REMOTE,DRIVE_ROOT,budgetBytes,driveCommandArgs,resolveDriveRouting} from "../scripts/backup-vault-drive.mjs";
+import {syncToDrive,fetchFromDrive,markRestoreVerified,selectDriveRetention,readLedger,driveStatus,DRIVE_REMOTE,DRIVE_ROOT,budgetBytes,driveCommandArgs,resolveDriveRouting,publishDirectDriveSet,assertDriveBaseline} from "../scripts/backup-vault-drive.mjs";
 
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const KEY="a".repeat(64);
@@ -16,9 +16,11 @@ function fakeDrive(root){
  const rclone=args=>{
   const [cmd,a,b]=args;calls.push(cmd);
   if(cmd==="size")return JSON.stringify({bytes:total(root)});
+  if(cmd==="cat")return readFileSync(map(a),"utf8");
+  if(cmd==="lsjson")return JSON.stringify(readdirSync(map(a)).map(Name=>({Name,Size:statSync(join(map(a),Name)).size})));
   if(cmd==="copy"&&a.startsWith(DRIVE_REMOTE)){mkdirSync(b,{recursive:true});cpSync(map(a),b,{recursive:true});}
   else if(cmd==="copy"){assert.ok(args.includes("--immutable"));cpSync(a,map(b),{recursive:true,errorOnExist:true,force:false});}
-  else if(cmd==="check"){for(const n of readdirSync(a))assert.ok(existsSync(join(map(b),n)));}
+  else if(cmd==="check"){for(const n of readdirSync(a))assert.deepEqual(readFileSync(join(a,n)),readFileSync(join(map(b),n)));}
   else if(cmd==="copyto"){mkdirSync(join(map(b),".."),{recursive:true});cpSync(a,map(b));}
   else if(cmd==="purge")rmSync(map(a),{recursive:true,force:true});
   return "";
@@ -134,5 +136,34 @@ test("local folder pin persists across scheduled and restore processes and rejec
   assert.throws(()=>resolveDriveRouting({RCLONE_CONFIG:config,BRANCHLINE_DRIVE_ROOT_FOLDER_ID:"different-folder-id-123"}),/Conflicting/);
   await writeFile(pin,"");
   assert.throws(()=>resolveDriveRouting({RCLONE_CONFIG:config}),/Invalid Drive vault folder ID sidecar/);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test("direct Drive capture verifies remote bytes and ledger without any Supabase registry entry",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"drive-direct-")),ledgerFile=join(root,"ledger.json"),dir=join(root,"capture");
+ try{
+  const ledger={format:"branchline-drive-ledger-v1",sets:{}};
+  await writeFile(ledgerFile,JSON.stringify(ledger));
+  const drive=fakeDrive(join(root,"drive"));
+  drive.rclone(["copyto",ledgerFile,DRIVE_REMOTE+":"+DRIVE_ROOT+"/registry/drive-ledger.json"]);
+  await mkdir(dir);
+  const chunk=Buffer.from("ciphertext fixture");
+  const manifest={source:"sales",id:"20261218T010000Z-0000000000000001",keyFingerprint:KEY,ciphertextBytes:chunk.length,chunks:[{name:"000000.bin",bytes:chunk.length,sha256:sha(chunk)}]};
+  const raw=JSON.stringify(manifest);
+  await writeFile(join(dir,"manifest.bin"),raw);await writeFile(join(dir,"000000.bin"),chunk);
+  const encrypted={dir,manifest,manifestSha256:sha(raw)};
+  const args={encrypted,ledgerFile,rclone:drive.rclone,budget:80_000_000_000,started:"2026-12-18T00:59:00Z",captureKind:"full",recipientKeySha256:KEY,now:()=>"2026-12-18T01:00:00Z"};
+  await assert.rejects(publishDirectDriveSet({...args,budget:1}),/DRIVE_CAPACITY_GUARD/);
+  const receipt=await publishDirectDriveSet(args);
+  assert.equal(receipt.manifestSha256,encrypted.manifestSha256);
+  const base=await assertDriveBaseline({ledgerFile,manifestSha256:receipt.manifestSha256,group:"sales",fingerprint:KEY,rclone:drive.rclone});
+  assert.equal(base.destination,"google-drive");
+  assert.deepEqual(JSON.parse(drive.rclone(["cat",DRIVE_REMOTE+":"+DRIVE_ROOT+"/registry/drive-ledger.json"])),await readLedger(ledgerFile));
+  const fetched=await fetchFromDrive({ledgerFile,manifestSha256:receipt.manifestSha256,destination:join(root,"restore"),rclone:drive.rclone});
+  assert.equal(fetched.files,2);
+  await assert.rejects(publishDirectDriveSet(args),/already exists/);
+  await assert.rejects(assertDriveBaseline({ledgerFile,manifestSha256:receipt.manifestSha256,group:"ptg",fingerprint:KEY,rclone:drive.rclone}),/full baseline unavailable/);
+  assert.equal(budgetBytes({BRANCHLINE_BACKUP_DESTINATION:"google-drive"}),80_000_000_000);
+  assert.ok(!drive.calls.includes("purge"));
  }finally{await rm(root,{recursive:true,force:true});}
 });

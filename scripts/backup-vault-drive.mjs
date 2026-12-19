@@ -23,6 +23,7 @@ const VAULT="ebzyhdmramgrinmoimna";
 export const DRIVE_REMOTE="branchline-gdrive";
 export const DRIVE_ROOT="Branchline Backup Vault";
 export const DEFAULT_BUDGET_BYTES=10*1024**3;
+export const DIRECT_DRIVE_BUDGET_BYTES=80_000_000_000;
 export const DRIVE_RETENTION=Object.freeze({daily_days:14,weekly_weeks:8,monthly_months:12,protected_latest:3});
 const PRUNE_ABOVE=0.8;
 const SET_ID=/^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{16}$/,SHA=/^[a-f0-9]{64}$/;
@@ -30,7 +31,7 @@ const OK=new Set(["checksum_verified","restore_verified"]);
 
 const hashFile=path=>new Promise((ok,fail)=>{const h=createHash("sha256");createReadStream(path).on("error",fail).on("data",d=>h.update(d)).on("end",()=>ok(h.digest("hex")));});
 export function budgetBytes(env=process.env){
- const v=env.BRANCHLINE_DRIVE_BUDGET_BYTES?Number(env.BRANCHLINE_DRIVE_BUDGET_BYTES):DEFAULT_BUDGET_BYTES;
+ const v=env.BRANCHLINE_DRIVE_BUDGET_BYTES?Number(env.BRANCHLINE_DRIVE_BUDGET_BYTES):env.BRANCHLINE_BACKUP_DESTINATION==="google-drive"?DIRECT_DRIVE_BUDGET_BYTES:DEFAULT_BUDGET_BYTES;
  assert(Number.isSafeInteger(v)&&v>=1024**3&&v<=100*1024**3,"Drive budget must be between 1 GB and 100 GB");
  return v;
 }
@@ -125,6 +126,57 @@ export async function syncToDrive({outputRoot,ledgerFile,registry,rclone,budget,
  // The ledger copy on Drive keeps the recovery index next to the ciphertext.
  rclone(["copyto",ledgerFile,remote("registry","drive-ledger.json")]);
  return {uploaded,skipped,driveUsedBytes:used,budgetBytes:budget};
+}
+
+// Direct-to-Drive captures have no Supabase Storage receipt. The locally
+// generated manifest is the trusted identity, and every encrypted byte is
+// read back from Drive before the recovery ledger is published.
+export async function publishDirectDriveSet({encrypted,ledgerFile,rclone,budget,started,captureKind,recipientKeySha256,baseManifestSha256=null,protectDays,now=()=>new Date().toISOString()}){
+ const {manifest,manifestSha256,dir}=encrypted;
+ assert(Object.hasOwn(SOURCES,manifest.source)&&SET_ID.test(manifest.id)&&SHA.test(manifestSha256)&&manifest.keyFingerprint===recipientKeySha256,"Invalid direct Drive manifest identity");
+ assert(["full","database"].includes(captureKind),"Invalid Drive capture kind");
+ assert(captureKind==="full"?!baseManifestSha256:SHA.test(baseManifestSha256||""),"Invalid Drive full baseline reference");
+ const ledger=await readLedger(ledgerFile);
+ // An interrupted ledger commit must not overwrite an unseen remote set.
+ // Existing enrollment and the existing remote recovery index are required.
+ const priorRemote=JSON.parse(rclone(["cat",remote("registry","drive-ledger.json")]));
+ assert(priorRemote?.format===ledger.format&&priorRemote.sets&&Object.entries(priorRemote.sets).every(([sha,row])=>ledger.sets[sha]?.id===row.id&&ledger.sets[sha]?.group===row.group&&(!row.removedAt||ledger.sets[sha]?.removedAt)),"Drive recovery ledger differs from local index; reconcile before capture");
+ if(captureKind==="database"){
+  const base=ledger.sets[baseManifestSha256];
+  assert(base&&!base.removedAt&&base.group===manifest.source&&base.captureKind==="full"&&base.recipientKeySha256===recipientKeySha256&&OK.has(base.verification),"Drive full baseline unavailable");
+ }
+ const files=await describeSet(dir);
+ assert(files.length===manifest.chunks.length+1&&files.find(f=>f.name==="manifest.bin")?.sha256===manifestSha256,"Local Drive manifest checksum mismatch");
+ for(const chunk of manifest.chunks)assert(files.some(f=>f.name===chunk.name&&f.bytes===chunk.bytes&&f.sha256===chunk.sha256),"Local Drive chunk checksum mismatch");
+ const bytes=files.reduce((t,f)=>t+f.bytes,0),used=driveUsedBytes(rclone);
+ assert(!ledger.sets[manifestSha256],"Drive capture identity already exists; reconcile before retrying");
+ if(used+bytes>budget)throw Error("DRIVE_CAPACITY_GUARD: encrypted backup exceeds Drive budget; no recovery sets deleted");
+ // A failed or interrupted transfer leaves the encrypted local copy intact.
+ rclone(["copy",dir,remote(manifest.source,manifest.id),"--immutable","--retries","5","--low-level-retries","20","--transfers","2"]);
+ rclone(["check",dir,remote(manifest.source,manifest.id),"--download"]);
+ const finished=now();
+ const registryId=manifest.id; // opaque local recovery identifier, not a Vault SQL row
+ ledger.sets[manifestSha256]={group:manifest.source,id:manifest.id,registryId,captureKind,finished,recipientKeySha256,baseManifestSha256,protectedUntil:protectDays?new Date(Date.parse(finished)+protectDays*86400000).toISOString():null,bytes,files,uploadedAt:finished,verifiedAt:finished,verification:"checksum_verified",destination:"google-drive",started};
+ // Keep both ledger copies; never declare success without remote index read-back.
+ const pending=ledgerFile+".direct-pending";
+ await writeFile(pending,JSON.stringify(ledger,null,1),{mode:0o600,flag:"wx"});
+ rclone(["copyto",pending,remote("registry","drive-ledger.json")]);
+ const remoteLedger=JSON.parse(rclone(["cat",remote("registry","drive-ledger.json")]));
+ assert(JSON.stringify(remoteLedger)===JSON.stringify(ledger),"Drive recovery ledger read-back mismatch");
+ await rename(pending,ledgerFile);
+ return {registryId,finished,ciphertextBytes:manifest.ciphertextBytes,manifestSha256,bytes};
+}
+
+export async function assertDriveBaseline({ledgerFile,manifestSha256,group,fingerprint,rclone}){
+ const base=(await readLedger(ledgerFile)).sets[manifestSha256];
+ assert(base&&!base.removedAt&&base.group===group&&base.captureKind==="full"&&base.recipientKeySha256===fingerprint&&OK.has(base.verification),"Drive full baseline unavailable; capture a full set first");
+ // Check the remote manifest and complete expected file inventory before
+ // allowing a differential capture to depend on this recovery point.
+ const raw=rclone(["cat",remote(base.group,base.id,"manifest.bin")]);
+ assert(createHash("sha256").update(raw).digest("hex")===manifestSha256,"Drive full baseline manifest checksum mismatch");
+ const list=JSON.parse(rclone(["lsjson",remote(base.group,base.id),"--files-only"]));
+ assert(Array.isArray(list)&&list.length===base.files.length&&base.files.every(f=>list.some(x=>x.Name===f.name&&x.Size===f.bytes)),"Drive full baseline file inventory mismatch");
+ return base;
 }
 
 export function driveStatus(ledger,budget,used,now=()=>new Date().toISOString()){

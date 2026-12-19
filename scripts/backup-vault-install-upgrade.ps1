@@ -25,7 +25,7 @@ if ($LASTEXITCODE -ne 0 -or $head -cne $ReviewedCommit) { throw "Checkout is not
 $dirty=(& git -C $repo status --porcelain --untracked-files=no | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $dirty) { throw "Reviewed worktree contains tracked changes." }
 $node=Join-Path $root "bin\node.exe"
-$files=@("backup-vault-drive.mjs","backup-vault-center.mjs","backup-vault-schedule-plan.mjs","backup-vault-unattended.ps1")
+$files=@("backup-vault-run.mjs","backup-vault-drive.mjs","backup-vault-center.mjs","backup-vault-schedule-plan.mjs","backup-vault-unattended.ps1")
 $pin=Join-Path $root "config\drive-root-folder-id.txt"
 if (-not (Test-Path -LiteralPath $pin -PathType Leaf) -or (Get-Content -LiteralPath $pin -Raw).Trim() -notmatch '^[A-Za-z0-9_-]{10,200}$') { throw "Verified vault folder pin required." }
 foreach($name in $files){

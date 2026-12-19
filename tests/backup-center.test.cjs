@@ -107,7 +107,7 @@ test("destination comparison distinguishes verified Vault capture from Drive upl
  const payload={sources,drive:{latest:{sales:row("2026-12-02T17:00:00Z"),ptg:row("2026-12-01T17:00:00Z"),megaframe:row("2026-12-02T18:00:00Z")}}};
  const summary=summarizeBackupCenter(payload,format);
  assert.equal(summary.matchingDestinationCount,1);
- assert.deepEqual(summary.destinations.map(x=>x.drive),["Matching capture reported","Older copy; latest capture not confirmed","Different capture; verify status","Not reported"]);
+ assert.deepEqual(summary.destinations.map(x=>x.drive),["Matching capture reported","Older copy; latest capture not confirmed","Newer verified Drive capture","Not reported"]);
  assert.ok(summary.destinations.every(x=>x.vault==="Checksum verified"));
  assert.equal(summarizeBackupCenter({...payload,sources:[...sources,sources[0]]},format).matchingDestinationCount,0);
  assert.equal(summarizeBackupCenter({sources,drive:{latest:{sales:{...row("2026-12-02T17:00:00Z"),uploaded_at:null}}}},format).matchingDestinationCount,0);
@@ -138,4 +138,32 @@ test("egress monitoring accepts only known scope names and numeric measurements"
  assert.equal(summarizeBackupCenter({egress:{...egress,scopes:[a,a]}},format).egress,null);
  assert.equal(summarizeBackupCenter({egress:{...egress,scopes:[a,{...b,logged_bytes:"token=secret"}]}},format).egress,null);
  assert.equal(summarizeBackupCenter({},format).egress,null);
+});
+
+
+test("newer direct Drive captures supersede historical Vault display without claiming restoration",()=>{
+ const groups=["sales","ptg","megaframe","flyer"];
+ const sources=groups.map(group=>({...verified(group),status:"STALE"}));
+ const generated_at=iso("2026-12-19T04:00:00Z");
+ const drive={latest:Object.fromEntries(groups.map(group=>[group,{capture_kind:"full",finished_at:iso("2026-12-18T08:00:00Z"),uploaded_at:iso("2026-12-18T08:01:00Z"),bytes:8000,restore_verified_at:iso("2026-12-08T15:11:30Z")}]))};
+ const data={generated_at,sources,drive,runs:[{kind:"pre_release",outcome:"succeeded",started_at:iso("2026-12-18T07:59:00Z")}]};
+ const result=summarizeBackupCenter(data,format);
+ assert.equal(result.recentVerifiedCount,4);assert.equal(result.newerDriveCount,4);
+ assert.equal(result.matchingDestinationCount,0);
+ assert.equal(result.healthSignal,"partial");
+ for(const row of result.sources){
+  assert.match(row.status,/Drive backup verified; restore of this set not confirmed/);
+  assert.equal(row.lastCapture,iso("2026-12-18T08:00:00Z"));
+  assert.equal(row.lastFullCapture,row.lastCapture);
+  assert.equal(row.duration,"Not reported for Drive");
+  assert.equal(row.healthy,false);
+ }
+ const driveOnly=summarizeBackupCenter({...data,sources:[]},format);
+ assert.equal(driveOnly.healthSignal,"partial");assert.equal(driveOnly.recentVerifiedCount,4);
+ const future={...drive,latest:{...drive.latest,sales:{...drive.latest.sales,uploaded_at:iso("2026-12-20T00:00:00Z")}}};
+ assert.equal(summarizeBackupCenter({...data,drive:future},format).recentVerifiedCount,3);
+ const db={...drive,latest:{...drive.latest,sales:{...drive.latest.sales,capture_kind:"database"}}};
+ assert.equal(summarizeBackupCenter({...data,drive:db},format).sources[0].lastFullCapture,"Not reported for Drive");
+ const stale=summarizeBackupCenter({...data,generated_at:iso("2026-12-22T00:00:00Z")},format);
+ assert.equal(stale.recentVerifiedCount,0);assert.match(stale.sources[0].status,/over 48 hours old/);
 });
