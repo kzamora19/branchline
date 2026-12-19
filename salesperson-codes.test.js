@@ -214,9 +214,10 @@ test("People page defaults to active staff and offers a separate restorable disa
   tableBlock:(key,heads,rows,render)=>rows.map(render).join(""),
   mountPage:(a,b,c,render)=>{output=render();},
  });
+ vm.runInContext(source.slice(source.indexOf("  const topicChoices ="),source.indexOf("  function showTopic(")),context);
  vm.runInContext(source.slice(source.indexOf("  function renderPeoplePage()"),source.indexOf("  function companyHolidayDates()")),context);
  context.renderPeoplePage();
- assert.match(output,/Staff profiles/);assert.match(output,/Active Fixture/);assert.doesNotMatch(output,/Disabled Fixture/);
+ assert.match(output,/Staff profiles/);assert.match(output,/data-topic="Staff"[^>]*aria-pressed="true"/);assert.match(output,/data-topic="Organization"/);assert.match(output,/Active Fixture/);assert.doesNotMatch(output,/Disabled Fixture/);
  assert.match(filters,/Disabled accounts \(1\)/);
  context.ui.peopleDisabled=true;context.renderPeoplePage();
  assert.match(output,/Disabled accounts/);assert.match(output,/Disabled Fixture/);assert.match(output,/>Restore</);

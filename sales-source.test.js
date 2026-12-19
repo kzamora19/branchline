@@ -125,7 +125,7 @@ test("monthly targets use database amounts except October's complete summary, wi
     mountPage: (heading, before, filters, render) => render(), pageHeading() {}, filterBar() {},
     canSetPaymentTargets: () => false, searchQuery: () => "", targetInPeriod: () => true, matches: () => true,
     branchDistrictName: () => "District", statusLabel: () => "", tableBlock: (key, heads, rows) => { c.targetRows = rows; return ""; },
-    brandTable: () => "", brandRows: () => [], panelIds: (key, ids) => ids, brandPanelControl: () => "", psRankingPanel: () => "",
+    brandTable: () => "", brandRows: () => [], panelIds: (key, ids) => ids, brandPanelControl: () => "", psRankingPanel: () => "", collectingExports: false,
   });
   vm.runInContext(section("  function renderTargetsPage(", "  function renderProductsPage("), c);
   c.renderTargetsPage();
@@ -143,6 +143,8 @@ test("all-time totals and exported month rows keep sales separate from monitorin
     inventoryAnalyticsPanels: () => "", inventoryMohCard: () => "",
   });
   Object.assign(c.liveData, { sales: [], targets: [], profiles: [] });
+  vm.runInContext(section("  function summaryPanel(", "  function salesBasisNote("), c);
+  vm.runInContext(section("  const topicChoices =", "  function showTopic("), c);
   vm.runInContext(section("  function dailyAverageCard(", "  function renderAnalyticsPage("), c);
   const html = c.allTimeAnalyticsPanels(new Set(["one"]), raw.filter(f => f.branchId === "one"), false, "2026-11-03");
   assert.match(html, /All-time sales<\/span><strong>P6720<\/strong>/);
