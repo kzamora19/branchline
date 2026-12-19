@@ -103,7 +103,7 @@ test("navigation preserves the shared account scope and clears only menu-local s
   assert.equal(c.ui.search, ""); assert.deepEqual(Object.keys(c.ui.pages), []);
 });
 
-test("Settings is available to every role but imports and danger zone remain role-limited", () => {
+test("Settings is available to every role; imports and alerts remain role-limited and danger zone is separate", () => {
   const c = vm.createContext({ currentProfile: { role: "admin" }, liveData: { holidays: [{ date: "2026-12-25", label: "<Christmas>" }] }, escapeHTML: value => String(value).replaceAll("<", "&lt;"), demoStore: null, connectedContent: { querySelector: () => ({ append() {} }) },
     document: { getElementById: () => null }, managesInventory: () => ["admin", "manager", "district_manager", "inventory_controller", "stock_custodian"].includes(c.currentProfile.role),
     pageHeading: () => "", panel: (title, detail, body) => `${title}${body}`,
@@ -113,15 +113,15 @@ test("Settings is available to every role but imports and danger zone remain rol
   const start = source.indexOf("  function dangerZonePanel");
   const end = source.indexOf("  function renderDemoControls", start);
   vm.runInContext(source.slice(start, end), c);
-  for (const role of ["ps", "manager", "district_manager", "admin", "inventory_controller", "stock_custodian"]) {
+  for (const role of ["ps", "ae", "manager", "district_manager", "admin", "inventory_controller", "stock_custodian"]) {
     c.currentProfile.role = role;
     assert.equal(vm.runInContext(`rolePages["${role}"].includes("settings")`, c), true);
     c.renderSettingsPage();
-    assert.equal(c.output.includes("Import Center"), role !== "ps");
-    assert.equal(c.output.includes("Danger zone"), role === "admin");
+    assert.equal(c.output.includes("Import Center"), !["ps", "ae"].includes(role));
+    assert.doesNotMatch(c.output, /Danger Zone/i);
     assert.equal(c.output.includes("Alert messages"), role === "admin");
     assert.match(c.output, /settings-account-controls/);
-    const datesVisible = ["ps", "manager", "district_manager", "admin"].includes(role);
+    const datesVisible = ["ps", "ae", "manager", "district_manager", "admin"].includes(role);
     const datesEditable = ["district_manager", "admin"].includes(role);
     assert.equal(c.output.includes("Store-closed dates"), datesVisible);
     assert.equal(c.output.includes('data-open="holiday"'), datesEditable);

@@ -1975,6 +1975,12 @@
     return `<section class="connected-panel"${sourceKey || key ? ` data-pie-source="${escapeHTML(sourceKey || key)}"` : ""}><div class="connected-panel-heading panel-heading-row"><div><h2>${escapeHTML(title)}</h2>${detail ? `<p>${escapeHTML(detail)}</p>` : ""}</div>${action ? `<div class="panel-actions">${action}</div>` : ""}</div>${content}</section>`;
   }
 
+  // Summary groups are independent of the charts and detail reports beneath them.
+  // Reuse the existing persisted section control, with the primary metrics initially visible.
+  function summaryPanel(title, content, key) {
+    return `<section class="connected-panel compact-summary-panel" data-collapse-open="true" data-section-key="${escapeHTML(key)}"><div class="connected-panel-heading"><h2>${escapeHTML(title)}</h2></div>${content}</section>`;
+  }
+
   function salesBasisNote() {
     return ui.salesBasis === "srp"
       ? "SRP comparison - mixed basis: recorded SRP x quantity where available; missing SRPs and summary-only totals/channels use selling price. Targets stay unchanged. Display only; saved sales and DG fees are unchanged."
@@ -2896,6 +2902,7 @@
       if (!stillCurrent()) return;
       region.classList.remove("connected-panel");
       region.innerHTML = maintenanceContent(summary);
+      window.BranchlineTableUI?.enhanceSections(region, "maintenance");
       const form = region.querySelector("[data-maintenance-backup-form]");
       const live=region.querySelector("[data-backup-live]");
       // Poll metadata only, without replacing the form or losing its inputs.
@@ -3512,7 +3519,7 @@
 
   // ---------- Diagnosis and action plan ----------
   function insightsPanel(insights) {
-    if (!insights.length) return panel("Diagnosis and action plan", "", '<div class="empty-state">Nothing to flag right now. Add targets and daily walk-in counts for deeper analysis.</div>');
+    if (!insights.length) return panel("Diagnosis and action plan", "", '<div class="empty-state">Nothing to flag right now. Review recorded activity and counts for more detail.</div>');
     const LEVEL = { high: "High priority", medium: "Needs attention", low: "Watch", good: "Going well" };
     const list = items => (items.length ? `<ul>${items.map(item => `<li>${escapeHTML(item)}</li>`).join("")}</ul>` : "");
     const cards = insights.map(item => `<article class="insight insight-${item.level}">
@@ -3823,10 +3830,10 @@
       title.replace("Sales by ", ""), summaryTable(`an-all-${key}`, title, detailed, group, ["year", "month", "branch"].includes(key))
     ]);
     return topicViews("lifetime", [
-      ["Sales", cards + topicViews("breakdown", breakdowns)],
-      ["Traffic", trafficCards], ["Payments", payment + '<p class="an-note">Summary-only imports have no payment details.</p>'],
+      ["Sales", summaryPanel("All-time sales summary", cards, "lifetime-sales-summary") + topicViews("breakdown", breakdowns)],
+      ["Traffic", summaryPanel("Traffic summary", trafficCards, "lifetime-traffic-summary")], ["Payments", payment + '<p class="an-note">Summary-only imports have no payment details.</p>'],
       ["Targets", targets],
-      ["Inventory", `<div class="connected-metrics">${inventoryMohCard(ids, facts, today)}</div>` +
+      ["Inventory", summaryPanel("Stock summary", `<div class="connected-metrics">${inventoryMohCard(ids, facts, today)}</div>`, "analytics-inventory-summary") +
         inventoryAnalyticsPanels(ids, facts, "0001-01-01", "9999-12-31", today)]
     ]);
 
@@ -4091,13 +4098,13 @@
         const missing = `<p class="an-note">Walk-in traffic and conversion use only days with a recorded count. A store count entered by a manager overrides the sum of PS counts. Nothing is estimated.</p>`;
         const comparison = panel("Period comparison", "Growth is shown when both periods have records for every selling branch-day. Current results can change throughout the day.", comparisonTable, manualExport("an-compare", "Period comparison", comparisonHeaders, comparisons, comparisonRow));
         const mixReport = paymentMixPanels(month, mixView, mixLabel, `${panelBranchSelect("bpMix", ids)}${periodControl("pdMix", through)}`);
-        const team = isPs ? "" : `<div class="connected-metrics"><article class="connected-metric"><span>Sales per PS</span><strong>${sharePerPs === null ? "n/a" : formatMoney(sharePerPs)}</strong><small>${psProfiles.length} active PS${psProfiles.length === 1 ? "" : "s"} in view</small></article></div>` + psPanel;
+        const team = isPs ? "" : summaryPanel("Team summary", `<div class="connected-metrics"><article class="connected-metric"><span>Sales per PS</span><strong>${sharePerPs === null ? "n/a" : formatMoney(sharePerPs)}</strong><small>${psProfiles.length} active PS${psProfiles.length === 1 ? "" : "s"} in view</small></article></div>`, "monthly-team-summary") + psPanel;
         return warning + topicViews("monthly", [
-          ["Sales", cards + trendPanel + comparison + traffic.trend],
-          ["Forecast", outlook + insightsPanel(insights)],
-          ["Traffic", trafficCards + traffic.compare + missing],
+          ["Sales", summaryPanel("Sales summary", cards, "monthly-sales-summary") + trendPanel + comparison + traffic.trend],
+          ["Forecast", summaryPanel("Sales outlook", outlook, "monthly-forecast-summary") + insightsPanel(insights.filter(item => currentProfile.role !== "ae" || item.id !== "no-target"))],
+          ["Traffic", summaryPanel("Traffic summary", trafficCards, "monthly-traffic-summary") + traffic.compare + missing],
           ["Payments", mixReport], ["Team", team],
-          ["Inventory", `<div class="connected-metrics">${inventoryMohCard(ids, facts, today)}</div>` +
+          ["Inventory", summaryPanel("Stock summary", `<div class="connected-metrics">${inventoryMohCard(ids, facts, today)}</div>`, "analytics-inventory-summary") +
             inventoryAnalyticsPanels(ids, facts, monthStart, through, today)]
         ]);
       },
@@ -4687,8 +4694,8 @@
 
     const monthly = `<p class="an-note">${esc(monthLabel(month))} through ${esc(through)} · Selling price · Recorded data only</p>`;
     return {
-      pace: `<section class="connected-panel executive-overview"><h2>Monthly sales pace</h2>${monthly}
-        <p role="status">${esc(status)}</p>${chart || '<p>No recorded sales series available.</p>'}
+      pace: `<section class="connected-panel executive-overview" data-collapse-open="true" data-section-key="monthly-pace"><div class="connected-panel-heading"><h2>Monthly sales pace</h2>${monthly}<p role="status">${esc(status)}</p></div>
+        ${chart || '<p>No recorded sales series available.</p>'}
         <button type="button" class="button button-outline" data-r6-drill-open>Explore transactions</button></section>`,
       performance: monthly + kpiView + periodView + driverView + operationsView + campaignView + dailyDetail,
       people: monthly + scorecardHTML + coachingView,
@@ -4735,7 +4742,7 @@
         const loading = liveData.inventoryPending ? '<p role="status">Loading inventory data…</p>' : "";
         const attention = isPs || liveData.inventoryPending ? "" : managementAttentionPanel(rows, brands);
         const showPace = Boolean(executive.pace) && ui.period !== "year" && ui.salesBasis !== "srp";
-        return loading + summary + topicViews("overview", [
+        return loading + summaryPanel("Sales summary", summary, "overview-snapshot") + topicViews("overview", [
           ["Summary", (showPace ? executive.pace : visual) + attention],
           ["Charts", showPace ? visual : ""],
           ["Payments", overviewPaymentPanels("pies")],
@@ -4861,7 +4868,7 @@
         const storeMonthTarget = liveData.targets
           .filter(row => dailyIds.has(row.branch_id) && String(row.month).slice(0, 7) === dsPrefix)
           .reduce((sum, row) => sum + Number(row.amount || 0), 0);
-        const monthlyTarget = isPs ? roundedPsTarget(storeMonthTarget, Number(liveData.psDashboard?.ps_count) || 0) : storeMonthTarget;
+        const monthlyTarget = currentProfile.role === "ae" ? 0 : isPs ? roundedPsTarget(storeMonthTarget, Number(liveData.psDashboard?.ps_count) || 0) : storeMonthTarget;
         let dailyTarget = null;
         if (monthlyTarget > 0) {
           const rules = calendarForecastRules(dailyIds);

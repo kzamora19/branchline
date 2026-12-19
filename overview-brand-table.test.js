@@ -36,7 +36,7 @@ test("sales chart legends show brand shares for PSs and add amounts for manageme
 });
 
 test("Overview retains brand charts but does not render the duplicate brand table for any sales role", () => {
-  for (const role of ["ps", "manager", "district_manager", "admin"]) {
+  for (const role of ["ps", "ae", "manager", "district_manager", "admin"]) {
     for (const brands of [[], [{ brand: "TCL", actual: 100 }]]) {
       const context = vm.createContext({
         ...shared,
@@ -44,7 +44,8 @@ test("Overview retains brand charts but does not render the duplicate brand tabl
         mountPage: (_heading, _actions, _filters, draw) => draw(),
         pageHeading() {}, filterBar() {}, exportButton: () => "", monthLabel: String, anchorMonth: () => "2026-11",
         statusLabel: () => "MTD", scopeBranchIds: () => new Set(["allowed"]),
-        executiveDashboardPanel: () => "", managementAttentionPanel: () => "",
+        executiveDashboardPanel: () => ({}), managementAttentionPanel: () => "",
+        personalTargetProgress: () => ({ target: 200, actual: 100 }),
         psCompositePanel: () => "", psIndividualTargetPanel: () => "", managementReportPanel: () => "",
         panelIds: (_key, ids) => ids, brandRows: () => brands,
         branchRows: () => [{ actual: 100, target: 200, ytd: 1000, ytdTarget: 2000 }],
@@ -54,8 +55,13 @@ test("Overview retains brand charts but does not render the duplicate brand tabl
         overviewPaymentPanels: () => "", psRankingPanel: () => "",
         brandTable: () => assert.fail("Overview must not render the brand table"),
       });
+      vm.runInContext(section("  function summaryPanel(", "  function salesBasisNote("), context);
+      vm.runInContext(section("  const topicChoices =", "  function showTopic("), context);
       vm.runInContext(section("  function renderOverview(", "  function brandPerformancePanel("), context);
-      assert.match(vm.runInContext("renderOverview()", context), /data-pie-table="brands"/);
+      const html = vm.runInContext("renderOverview()", context);
+      assert.match(html, /data-pie-table="brands"/);
+      assert.match(html, /data-collapse-open="true" data-section-key="overview-snapshot"/);
+      if (role === "ae") assert.doesNotMatch(html, /Personal target|Monthly target|Achievement/);
     }
   }
 });

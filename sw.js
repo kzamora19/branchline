@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "branchline-shell-v206-web-2026120807";
+const CACHE_NAME = "branchline-shell-v207-sales-ui-20261219-1";
 const APP_SHELL_URLS = [
   "./",
   "./index.html",
@@ -14,6 +14,7 @@ const APP_SHELL_URLS = [
   "./apps/persistent/shell.js?v=2026120807",
   "./styles.css",
   "./styles.css?v=r6-sales-ui-2026120802",
+  "./styles.css?v=sales-ui-20261219-1",
   "./apps/branchline-ui-stage.css",
   "./apps/dashboard-account.js?v=2026113001",
   "./apps/branchline-outlined-drawer.css",
@@ -38,6 +39,7 @@ const APP_SHELL_URLS = [
   "./styles.css?v=ps-assist-link-20261121",
   "./auth-app.js",
   "./auth-app.js?v=2026120807",
+  "./auth-app.js?v=sales-ui-20261219-1",
   "./ps-certificates.mjs",
   "./management-reports.mjs",
   "./management-charts.mjs",
@@ -64,6 +66,7 @@ const APP_SHELL_URLS = [
   "./ps-certificates.mjs?v=certificate-label-20261121",
   "./certificate-periods.mjs?v=certificate-label-20261121",
   "./table-ui.js",
+  "./table-ui.js?v=sales-ui-20261219-1",
   "./promotion-review-ui.mjs",
   "./unified-import.mjs",
   "./branch-inventory-import.mjs",

@@ -980,3 +980,13 @@ input[name="salesperson_code"], .bulk-grid-sales-code input[name$="_4"], .salesp
 .topic-view .executive-overview .connected-table-wrap { clear:both; }
 .topic-view .executive-overview details { margin:6px 0 12px; font-size:12px; }
 .topic-view .executive-overview svg[data-export-chart] { max-height:220px!important; }
+
+
+/* Summary sections share the regular collapse control without adding card padding. */
+.compact-summary-panel { padding: 12px 14px; }
+.compact-summary-panel .connected-metrics { margin-bottom: 0; }
+.compact-summary-panel .connected-panel-heading { margin-bottom: 8px; }
+.compact-summary-panel.section-collapsed .connected-panel-heading { margin-bottom: 0; }
+.section-collapse-body[hidden] { display: none !important; }
+#live-results .section-toggle::after { content: "−"; }
+#live-results .section-toggle[aria-expanded="false"]::after { content: "+"; }
