@@ -76,7 +76,7 @@ const roles = {
     for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
       for (const [role, [label, allowed]] of Object.entries(roles)) {
-        await page.locator("#demo-role").selectOption(role);
+        if (await page.locator("#demo-role").inputValue() !== role) await page.locator("#demo-role").selectOption(role);
         await page.waitForFunction(label => document.querySelector(".connected-heading .eyebrow")?.textContent === label.toUpperCase(), label);
         await page.locator("#live-results").waitFor({ state: "attached" });
         const navigation = page.locator("#connected-nav [data-live-page]");
@@ -98,7 +98,7 @@ const roles = {
           if (name === "analytics") {
             await chooseReports();
             const range = page.locator('[data-filter="anRange"]');
-            await range.evaluate(select => { select.value = "all"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+            await range.evaluate(select => { select.value = "all"; select.dispatchEvent(new Event("input", { bubbles: true })); });
             await page.locator('[data-topic-key="lifetime"]').waitFor({ state: "attached" });
             await toggleVisibleSections();
             await chooseReports();
