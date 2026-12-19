@@ -1,0 +1,49 @@
+name: Sales Tracker clean UI (NO DEPLOY)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'auth-app.js'
+      - 'table-ui.js'
+      - 'styles.css'
+      - 'index.html'
+      - 'sw.js'
+      - 'tests/sales-tracker-clean-browser.cjs'
+      - '.github/workflows/sales-tracker-clean-ui.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify focused UI and data-scope regressions
+        run: |
+          node --check auth-app.js
+          node --check table-ui.js
+          node --check sw.js
+          node --test table-ui.test.js overview-brand-table.test.js ps-ranking-table.test.cjs ps-individual-goals.test.cjs universal-filters.test.js payment-comparison.test.js sales-basis.test.js sales-source.test.js manager-attention.test.cjs ps-performance.test.cjs ps-composite-score.test.cjs currency.test.js daily-history.test.js exports.test.js itemized-exports.test.js daily-sales-drilldown.test.js
+      - name: Install isolated Chromium
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium --only-shell
+      - name: Exercise synthetic role views at desktop and mobile sizes
+        run: |
+          mkdir -p "$RUNNER_TEMP/candidate-web"
+          ln -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/candidate-web/branchline"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/candidate-web" > "$RUNNER_TEMP/candidate-web.log" 2>&1 &
+          SALES_UI_SCREENSHOTS="$RUNNER_TEMP/sales-ui-screenshots" node tests/sales-tracker-clean-browser.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-sales-ui-screenshots
+          path: ${{ runner.temp }}/sales-ui-screenshots/
+          if-no-files-found: ignore
+          retention-days: 7
