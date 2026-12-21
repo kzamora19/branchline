@@ -177,7 +177,7 @@ function Write-RunnerEvent([int] $Id, [string] $Type, [string] $Message, [string
     $line = "{0} [{1}] {2}" -f (Get-Date).ToString("o"), $Id, $Message
     if ($LogFile) { Add-Content -LiteralPath $LogFile -Value $line -Encoding UTF8 }
     try {
-        if ([Diagnostics.EventLog]::SourceExists($script:EventSource)) {
+        if ($Mode -ne "SelfTest" -and [Diagnostics.EventLog]::SourceExists($script:EventSource)) {
             Write-EventLog -LogName Application -Source $script:EventSource -EventId $Id -EntryType $Type -Message $Message
         }
     }
@@ -211,10 +211,10 @@ function Invoke-GroupWithRetry([string] $Group, [scriptblock] $Capture, [int[]] 
     }
 }
 
-function Enter-RunnerMutex([string] $Name) {
+function Enter-RunnerMutex([string] $Name, [int] $WaitMilliseconds = 0) {
     $mutex = New-Object Threading.Mutex($false, $Name)
     try {
-        if ($mutex.WaitOne(0)) { return $mutex }
+        if ($mutex.WaitOne($WaitMilliseconds)) { return $mutex }
     }
     catch [Threading.AbandonedMutexException] {
         return $mutex
@@ -668,7 +668,10 @@ function Get-RecentlyVerifiedGroups($Paths, [string] $CaptureKind, [string[]] $G
 }
 
 function Invoke-Unattended($Paths, [string] $RequestedMode, [string] $RequestedScope, [string] $RequestedKind) {
-    $mutex = Enter-RunnerMutex $script:MutexName
+    # Polling normally holds the same lock briefly. Give scheduled captures a
+    # chance to start after a poll ends instead of losing the day's backup.
+    $waitMilliseconds = if ($RequestedMode -eq "Scheduled") { 300000 } else { 0 }
+    $mutex = Enter-RunnerMutex $script:MutexName $waitMilliseconds
     if ($null -eq $mutex) {
         New-Item -ItemType Directory -Path $Paths.Logs -Force | Out-Null
         Write-RunnerEvent 1200 Warning "Backup skipped: another backup run is still active." (Join-Path $Paths.Logs "overlap.log")
@@ -811,6 +814,11 @@ function Invoke-SelfTest {
         $again = Enter-RunnerMutex $name
         Check ($null -ne $again) "Runner can start again after the previous run ends"
         $again.ReleaseMutex(); $again.Dispose()
+        $first = Enter-RunnerMutex $name
+        $waiter = Start-Job -ScriptBlock { param($n) $m = New-Object Threading.Mutex($false, $n); [bool]$got = $m.WaitOne(5000); if ($got) { $m.ReleaseMutex() }; $m.Dispose(); $got } -ArgumentList $name
+        Start-Sleep -Seconds 1
+        $first.ReleaseMutex(); $first.Dispose()
+        Check ([bool](Receive-Job $waiter -Wait -AutoRemoveJob)) "Waiting runner starts after the lock is released"
 
         $script:sleeps = @()
         $sleep = { param([int] $s) $script:sleeps += $s }

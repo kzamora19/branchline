@@ -170,8 +170,9 @@ try {
         catch { Write-Warning $_.Exception.Message }
         finally {
             [Environment]::SetEnvironmentVariable("BRANCHLINE_RESTORE_PRIVATE_KEY_PASSPHRASE_JSON", $null, "Process")
-            # Free memory for the next source; the stopped stack keeps its data volume for review.
-            if ($plans.Count -gt 1 -and ($started -or (Test-StackRunning $plan.Workdir))) {
+            # Stop only stacks started by this invocation. A pre-existing stack
+            # may contain development data and must remain running on failure.
+            if ($plans.Count -gt 1 -and $started) {
                 Invoke-Quiet { & $supabasePath stop --workdir $plan.Workdir } | Out-Null
             }
         }

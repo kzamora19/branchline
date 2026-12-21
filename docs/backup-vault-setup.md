@@ -1,5 +1,7 @@
 # Branchline Backup Vault — private runner setup (schedule registered 2026-12-05)
 
+> **Current status, December 21, 2026:** The private runner is configured for direct Google Drive capture and Center reporting. The December 21 scheduled database run verified all four projects and the Center received fresh Drive and egress status. The separate Supabase Vault source records below are historical and should not be used alone to judge current Drive captures. Google Drive storage capacity, legacy Vault storage capacity, and production-organization egress are separate measures. The active guard still uses its existing combined 30-day backup budget; no organization-specific policy has been activated. Drive-only pruning remains disabled. The four December 21 rehearsal reports passed `DATABASE_AUTH_STORAGE_MATCH` and match the exact December 18 Drive full sets. Captured migration versions and Edge Function names and versions match current production inventories; captured Storage object identities, sizes and MIME types also match. These comparisons do not mean migration history, additional Storage metadata, Edge Functions or project secrets were restored. The Drive ledger has not yet been safely synchronized to record those rehearsal results. Older sections below describe the state at the dates stated and are retained as historical evidence.
+
 ## Provisioned destination
 
 Dedicated Free-plan Backup Vault project ebzyhdmramgrinmoimna, Singapore.

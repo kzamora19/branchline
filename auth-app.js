@@ -2798,7 +2798,7 @@
       <p><strong>Matching reported capture timestamps:</strong> ${summary.matchingDestinationCount} / 4. A matching timestamp is not an independent checksum or restore test. ${summary.newerDriveCount ? `Newer Drive captures are reported for ${summary.newerDriveCount} project(s); the legacy Vault may remain unchanged.` : ""}</p>
       <div class="table-wrap"><table><thead><tr><th>Project</th><th>Supabase Vault</th><th>Google Drive</th><th>Last Drive restore verification</th></tr></thead><tbody>${destinationRows}</tbody></table></div>
       <p><strong>Next run:</strong> ${escapeHTML(summary.nextRun)}</p>
-      <p><strong>Legacy Supabase Backup Vault capacity:</strong> ${escapeHTML(summary.capacity)}${summary.capacityWarning ? " — over 80% used; legacy capacity is high; no new Vault writes are required in Drive-only mode." : ""}</p>
+      <p><strong>Legacy Supabase Backup Vault storage capacity:</strong> ${escapeHTML(summary.capacity)}${summary.capacityWarning ? " — over 80% of the reported legacy storage limit; review historical retention." : ""}</p>
       <h3>Google Drive primary encrypted storage</h3>
       <p><strong>Capacity:</strong> ${escapeHTML(summary.drive.capacity)}${summary.drive.capacityWarning ? " — over 80% of the configured Drive backup budget; review retention before the next upload." : ""}</p>
       <p><strong>Last status update:</strong> ${escapeHTML(summary.drive.updated)}</p>
@@ -2809,7 +2809,7 @@
       ${summary.failures.length ? `<p role="alert">${summary.failures.length} failed run(s) in recent history. Review the runner's Windows event log on the backup computer.</p>` : ""}
       <h3>Backup egress monitoring</h3>
       ${egressPanel}
-      <p class="an-note">Backup estimates from verified capture logs only; not actual Supabase billing usage. Ordinary app traffic, failed attempts and other organization activity are not included.</p>
+      <p class="an-note">Storage capacity and production egress are separate limits. Backup egress estimates use verified capture logs only; they are not actual Supabase billing usage. Ordinary app traffic, failed attempts and other organization activity are not included. Review each production organization's billing usage before changing its backup budget or schedule.</p>
       <h3>Recent capture runs</h3>
       <p class="an-note">Capture success and destination reporting are separate. Check the latest verified destination above.</p>
       <div class="table-wrap"><table><thead><tr><th>Type</th><th>Started</th><th>Result</th><th>Size</th><th>Duration</th><th>Failure code</th></tr></thead><tbody>${runs}</tbody></table></div>

@@ -210,12 +210,25 @@ export async function fetchFromDrive({ledgerFile,manifestSha256,destination,rclo
  return {group:set.group,id:set.id,captureKind:set.captureKind,directory:root,handoffFile,files:set.files.length,bytes:set.bytes};
 }
 
-export async function markRestoreVerified({ledgerFile,manifestSha256,report,now=()=>new Date().toISOString()}){
+export async function markRestoreVerified({ledgerFile,manifestSha256,report,now=()=>new Date().toISOString(),rclone,direct=false}){
  const ledger=await readLedger(ledgerFile),set=ledger.sets[manifestSha256];
  assert(set&&!set.removedAt,"That set is not on Google Drive");
  assert(report?.manifestSha256===manifestSha256&&report?.status==="DATABASE_AUTH_STORAGE_MATCH","A passing restore-verification.json for this exact set is required");
- set.restoreVerifiedAt=now();set.verification="restore_verified";
- await writeLedger(ledgerFile,ledger);
+ if(direct){
+  assert(typeof rclone==="function","Drive connection required for direct ledger update");
+  assert(report.source===set.group&&report.captureId===set.id&&report.databaseRestoreVerified===true&&Number.isFinite(Date.parse(report.verifiedAt||""))&&Date.parse(report.verifiedAt)<=Date.parse(now()),"Invalid restore report identity or verification time");
+  const remoteLedger=JSON.parse(rclone(["cat",remote("registry","drive-ledger.json")]));
+  assert(JSON.stringify(remoteLedger)===JSON.stringify(ledger),"Drive recovery ledger differs from local index; reconcile before updating restore status");
+  set.restoreVerifiedAt=report.verifiedAt;set.verification="restore_verified";
+  const pending=ledgerFile+".direct-pending";
+  await writeFile(pending,JSON.stringify(ledger,null,1),{mode:0o600,flag:"wx"});
+  rclone(["copyto",pending,remote("registry","drive-ledger.json")]);
+  assert(JSON.stringify(JSON.parse(rclone(["cat",remote("registry","drive-ledger.json")])))===JSON.stringify(ledger),"Drive recovery ledger read-back mismatch");
+  await rename(pending,ledgerFile);
+ }else{
+  set.restoreVerifiedAt=now();set.verification="restore_verified";
+  await writeLedger(ledgerFile,ledger);
+ }
  return {group:set.group,id:set.id,restoreVerifiedAt:set.restoreVerifiedAt};
 }
 
@@ -257,7 +270,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   if(mode==="sync")result=await syncToDrive({outputRoot:env.BRANCHLINE_BACKUP_OUTPUT_DIR,ledgerFile,registry:registryRows(env),rclone,budget});
   else if(mode==="status")result=driveStatus(await readLedger(ledgerFile),budget,driveUsedBytes(rclone));
   else if(mode==="fetch")result=await fetchFromDrive({ledgerFile,manifestSha256:rest[0],destination:rest[1],rclone});
-  else if(mode==="verified")result=await markRestoreVerified({ledgerFile,manifestSha256:rest[0],report:JSON.parse((await readFile(rest[1],"utf8")).replace(/^\uFEFF/,""))});
+  else if(mode==="verified")result=await markRestoreVerified({ledgerFile,manifestSha256:rest[0],report:JSON.parse((await readFile(rest[1],"utf8")).replace(/^\uFEFF/,"")),direct:env.BRANCHLINE_BACKUP_DESTINATION==="google-drive",rclone});
   else if(mode==="retention")result=await applyDriveRetention({ledgerFile,rclone,budget,currentKey:env.BRANCHLINE_BACKUP_PUBLIC_KEY_SHA256});
   else throw Error("Use sync|status|fetch <manifestSha256> <folder>|verified <manifestSha256> <restore-report.json>|retention");
   console.log(JSON.stringify(result));

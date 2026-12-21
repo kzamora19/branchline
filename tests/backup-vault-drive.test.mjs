@@ -167,3 +167,31 @@ test("direct Drive capture verifies remote bytes and ledger without any Supabase
   assert.ok(!drive.calls.includes("purge"));
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test("direct Drive restore status requires the exact report and synchronizes both ledgers",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"drive-restore-status-")),ledgerFile=join(root,"ledger.json");
+ try{
+  const id="20261218T010000Z-0000000000000001",manifestSha256=sha("synthetic manifest");
+  const ledger={format:"branchline-drive-ledger-v1",sets:{[manifestSha256]:{group:"sales",id,captureKind:"full",verification:"checksum_verified"}}};
+  await writeFile(ledgerFile,JSON.stringify(ledger));
+  const drive=fakeDrive(join(root,"drive"));
+  drive.rclone(["copyto",ledgerFile,DRIVE_REMOTE+":"+DRIVE_ROOT+"/registry/drive-ledger.json"]);
+  const report={source:"sales",captureId:id,manifestSha256,status:"DATABASE_AUTH_STORAGE_MATCH",databaseRestoreVerified:true,verifiedAt:"2026-12-21T07:27:17.639Z"};
+  const args={ledgerFile,manifestSha256,report,direct:true,rclone:drive.rclone,now:()=>"2026-12-21T08:00:00.000Z"};
+  await assert.rejects(markRestoreVerified({...args,report:{...report,captureId:"different"}}),/Invalid restore report/);
+  await assert.rejects(markRestoreVerified({...args,report:{...report,verifiedAt:"2026-12-22T00:00:00Z"}}),/Invalid restore report/);
+  await markRestoreVerified(args);
+  const local=await readLedger(ledgerFile);
+  assert.equal(local.sets[manifestSha256].restoreVerifiedAt,report.verifiedAt);
+  assert.deepEqual(JSON.parse(drive.rclone(["cat",DRIVE_REMOTE+":"+DRIVE_ROOT+"/registry/drive-ledger.json"])),local);
+  const changed=structuredClone(local);changed.sets[manifestSha256].group="ptg";
+  await writeFile(ledgerFile,JSON.stringify(changed));
+  await assert.rejects(markRestoreVerified(args),/Invalid restore report|ledger differs/);
+  await writeFile(ledgerFile,JSON.stringify(local));
+  const interrupted=cmd=>{if(cmd[0]==="copyto")throw Error("synthetic transfer failure");return drive.rclone(cmd)};
+  await assert.rejects(markRestoreVerified({...args,rclone:interrupted}),/synthetic transfer failure/);
+  assert.deepEqual(await readLedger(ledgerFile),local);
+  assert.ok(existsSync(ledgerFile+".direct-pending"));
+  await assert.rejects(markRestoreVerified(args),/EEXIST/);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
