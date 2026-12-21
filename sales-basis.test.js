@@ -5,6 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const A = require("./analytics.js");
 const H = require("./daily-history.js");
+const { stagingBaseline, functionDefinition } = require("./tests/staging-schema-fixture.cjs");
 const source = fs.readFileSync(path.join(__dirname, "auth-app.js"), "utf8");
 const section = (start, end) => {
   const index = source.indexOf(start);
@@ -112,8 +113,15 @@ test("PS contribution SQL uses matching fallback without broadening access or ch
       insert into profiles values(1,true,'ps',1,1,'TCL','One','one'),(2,true,'ps',2,1,'TCL','Two','two'),(3,true,'admin',1,1,'TCL','Admin','admin');
       insert into sales values(1,1,1,1,'2026-11-03','Customer','A'),(2,2,2,1,'2026-11-03','Customer','B');
       insert into sale_lines values(1,100,150,2,'TCL','','','A'),(1,40,null,1,'TCL','','','B'),(1,20,0,1,'TCL','','','C'),(2,999,9999,1,'TCL','','','D');`);
-    await db.exec(fs.readFileSync(path.join(directory, "20261107000000_brand_contribution_performance.sql"), "utf8"));
-    await db.exec(fs.readFileSync(path.join(__dirname, "supabase", "migrations", "20261130000000_srp_comparison_fallback.sql"), "utf8"));
+    const baseline = stagingBaseline();
+    if (baseline) {
+      // This snapshot already includes the fallback; the historical migration path remains a separate gate.
+      await db.exec(functionDefinition(baseline, "brand_key") + "\n" + functionDefinition(baseline, "brand_sales_contribution") +
+        "\nREVOKE ALL ON FUNCTION public.brand_sales_contribution() FROM PUBLIC, anon, authenticated; GRANT EXECUTE ON FUNCTION public.brand_sales_contribution() TO authenticated;");
+    } else {
+      await db.exec(fs.readFileSync(path.join(directory, "20261107000000_brand_contribution_performance.sql"), "utf8"));
+      await db.exec(fs.readFileSync(path.join(__dirname, "supabase", "migrations", "20261130000000_srp_comparison_fallback.sql"), "utf8"));
+    }
     await db.exec("select set_config('app.actor','1',false); set role authenticated;");
     const row = (await db.query("select * from brand_sales_contribution()")).rows[0];
     assert.equal(Number(row.own_srp), 340);

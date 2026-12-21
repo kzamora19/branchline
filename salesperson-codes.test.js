@@ -7,6 +7,7 @@ const {stripTypeScriptTypes}=require("node:module");
 const {TextEncoder}=require("node:util");
 const {webcrypto}=require("node:crypto");
 const Demo=require("./demo-data.js");
+const {stagingBaseline}=require("./tests/staging-schema-fixture.cjs");
 const PGlite=process.env.BRANCHLINE_PGLITE?require(process.env.BRANCHLINE_PGLITE).PGlite:null;
 
 test("signed-in account query carries the saved sales code into the sidebar label",async()=>{
@@ -71,10 +72,14 @@ test("PS code edit and both history import APIs use exact codes, preserve zeroes
    create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
    grant usage on schema public,auth to authenticated;grant execute on function auth.uid() to authenticated;`);
   const dir=process.env.BRANCHLINE_MIGRATIONS||path.join(__dirname,"supabase","migrations");
-  assert.ok(fs.readdirSync(dir).some(f=>f.includes("initial_schema")),"Set BRANCHLINE_MIGRATIONS to the complete migration chain.");
-  for(const f of fs.readdirSync(dir).filter(f=>f.endsWith(".sql")&&!f.includes("20261118")&&!f.includes("20261126")).sort())
-   await db.exec(fs.readFileSync(path.join(dir,f),"utf8").replace(/create extension if not exists pgcrypto with schema extensions;/i,""));
-  await db.exec(fs.readFileSync(path.join(__dirname,"supabase","migrations","20261126000000_ps_salesperson_codes.sql"),"utf8"));
+  const baseline=stagingBaseline();
+  if(baseline) await db.exec("BEGIN;"+baseline+";COMMIT;");
+  else {
+   assert.ok(fs.readdirSync(dir).some(f=>f.includes("initial_schema")),"Set BRANCHLINE_MIGRATIONS to the complete migration chain.");
+   for(const f of fs.readdirSync(dir).filter(f=>f.endsWith(".sql")&&!f.includes("20261118")&&!f.includes("20261126")).sort())
+    await db.exec(fs.readFileSync(path.join(dir,f),"utf8").replace(/create extension if not exists pgcrypto with schema extensions;/i,""));
+   await db.exec(fs.readFileSync(path.join(__dirname,"supabase","migrations","20261126000000_ps_salesperson_codes.sql"),"utf8"));
+  }
   await db.exec(`insert into dealers(id,name)values('${dealer}','Company'),('${foreign}','Foreign');
    insert into districts(id,dealer_id,name)values('${district}','${dealer}','District');
    insert into branches(id,dealer_id,district_id,name)values('${branch}','${dealer}','${district}','Santiago'),('${other}','${dealer}','${district}','Other');
@@ -214,9 +219,10 @@ test("People page defaults to active staff and offers a separate restorable disa
   tableBlock:(key,heads,rows,render)=>rows.map(render).join(""),
   mountPage:(a,b,c,render)=>{output=render();},
  });
+ vm.runInContext(source.slice(source.indexOf("  const topicChoices ="),source.indexOf("  function showTopic(")),context);
  vm.runInContext(source.slice(source.indexOf("  function renderPeoplePage()"),source.indexOf("  function companyHolidayDates()")),context);
  context.renderPeoplePage();
- assert.match(output,/Staff profiles/);assert.match(output,/Active Fixture/);assert.doesNotMatch(output,/Disabled Fixture/);
+ assert.match(output,/Staff profiles/);assert.match(output,/data-topic="Staff"[^>]*aria-pressed="true"/);assert.match(output,/data-topic="Organization"/);assert.match(output,/Active Fixture/);assert.doesNotMatch(output,/Disabled Fixture/);
  assert.match(filters,/Disabled accounts \(1\)/);
  context.ui.peopleDisabled=true;context.renderPeoplePage();
  assert.match(output,/Disabled accounts/);assert.match(output,/Disabled Fixture/);assert.match(output,/>Restore</);

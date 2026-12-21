@@ -6,6 +6,7 @@ const vm = require("node:vm");
 const A = require("./analytics.js");
 const H = require("./daily-history.js");
 const Demo = require("./demo-data.js");
+const { stagingBaseline, functionDefinition } = require("./tests/staging-schema-fixture.cjs");
 const channels = ["Store Operations", "Corporate", "Sub Dealer", "Non-Store", "Home Credit", "Credit Card", "Deferred", "Goldmine", "Techzone"];
 const breakdown = (overrides = {}) => ({ ...Object.fromEntries(channels.map(key => [key, 0])), ...overrides });
 const source = fs.readFileSync(path.join(__dirname, "auth-app.js"), "utf8");
@@ -129,8 +130,12 @@ test("database channel import is admin/dealer scoped, atomic, backfills only mat
         ('${inactive}','${dealer}','admin',false),('${foreignAdmin}','${foreignDealer}','admin',true);
       insert into public.branches values('${branch}','${dealer}');`);
     const dir = process.env.BRANCHLINE_MIGRATIONS || path.join(__dirname, "supabase", "migrations");
-    const original = fs.readFileSync(path.join(dir, "20261103000000_daily_history.sql"), "utf8");
-    await db.exec(original.slice(original.indexOf("create or replace function public.import_daily_history("), original.indexOf("-- One removal function")));
+    const baseline = stagingBaseline();
+    if (baseline) await db.exec(functionDefinition(baseline, "import_daily_history"));
+    else {
+      const original = fs.readFileSync(path.join(dir, "20261103000000_daily_history.sql"), "utf8");
+      await db.exec(original.slice(original.indexOf("create or replace function public.import_daily_history("), original.indexOf("-- One removal function")));
+    }
     await db.exec(fs.readFileSync(path.join(__dirname, "supabase", "migrations", "20261128000000_monitoring_payment_breakdown.sql"), "utf8"));
     await db.exec("set role authenticated");
     const actor = user => db.query("select set_config('request.jwt.claim.sub',$1,false)", [user]);

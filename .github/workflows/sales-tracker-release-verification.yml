@@ -1,0 +1,80 @@
+name: Sales Tracker release verification (NO DEPLOY)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'auth-app.js'
+      - 'table-ui.js'
+      - 'styles.css'
+      - 'index.html'
+      - 'sw.js'
+      - 'tests/sales-tracker-*-browser.cjs'
+      - '.github/workflows/sales-tracker-release-verification.yml'
+permissions:
+  contents: read
+jobs:
+  portable-database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install disposable embedded PostgreSQL engine
+        run: npm install --no-save --no-package-lock --ignore-scripts @electric-sql/pglite@0.3.10
+      - name: Exercise database-dependent fixtures using fake accounts
+        run: |
+          BRANCHLINE_PGLITE="$(node -p 'require.resolve("@electric-sql/pglite")')" node --test payment-comparison.test.js sales-basis.test.js salesperson-codes.test.js
+  source-rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check rollback policy and web release invariants
+        run: node --test tests/rollback-preflight.test.mjs tests/web-release.test.cjs
+      - name: Rehearse inverse source change with an isolated index
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          ancestor="$(git merge-base "$BASE_SHA" HEAD)"
+          git diff --name-only "$ancestor" HEAD > "$RUNNER_TEMP/release-paths.txt"
+          if grep -Eq '^(supabase/|supabase-config\.js$|scripts/backup-vault|backup-center\.js$)' "$RUNNER_TEMP/release-paths.txt"; then
+            echo "Refusing UI-only reversal because backend or backup paths changed."; exit 1
+          fi
+          git diff --binary "$ancestor" HEAD > "$RUNNER_TEMP/candidate.diff"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/rehearsal.index"
+          git read-tree HEAD
+          git apply --cached --reverse "$RUNNER_TEMP/candidate.diff"
+          test "$(git write-tree)" = "$(git rev-parse "$ancestor^{tree}")"
+          echo "PASS: inverse source-only change recreates the exact original tree using a disposable index; no deployment or database action."
+  synthetic-exports:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated browser
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium --only-shell
+      - name: Verify downloadable CSV and section-state behavior using synthetic data
+        run: |
+          mkdir -p "$RUNNER_TEMP/candidate-web"
+          ln -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/candidate-web/branchline"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/candidate-web" > "$RUNNER_TEMP/candidate-web.log" 2>&1 &
+          node tests/sales-tracker-export-browser.cjs

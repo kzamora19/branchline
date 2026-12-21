@@ -96,10 +96,19 @@ test("section choices survive rerender/reload and do not leak across pages", () 
   const other = sectionFixture(first.storage);
   other.api.enhanceSections(other.root, "analytics");
   assert.equal(other.panel.childNodes.at(-1).hidden, true);
-  for (const page of ["inventory", "products", undefined]) {
+  for (const page of [undefined, "unknown"]) {
     const untouched = sectionFixture();
     untouched.api.enhanceSections(untouched.root, page);
     assert.equal(untouched.panel.dataset.collapsibleSection, undefined);
+  }
+  for (const page of ["inventory", "products", "customers", "maintenance"]) {
+    const included = sectionFixture();
+    included.api.enhanceSections(included.root, page);
+    assert.equal(included.panel.childNodes.at(-1).hidden, false);
+    included.heading.click({ target: { closest: () => null } });
+    const next = sectionFixture(included.storage);
+    next.api.enhanceSections(next.root, page);
+    assert.equal(next.panel.childNodes.at(-1).hidden, true);
   }
   for (const page of ["overview", "settings", "targets", "users"]) {
     const included = sectionFixture();
@@ -115,4 +124,29 @@ test("blocked device storage reports a warning and keeps session choices", () =>
   assert.equal(f.panel.childNodes.at(-1).hidden, false);
   assert.equal(f.warnings.length, 1);
   assert.match(f.warnings[0][0], /session only/);
+});
+
+
+test("native report disclosures remember open state independently", () => {
+  const fixture = sectionFixture();
+  const makeDetails = (id, initiallyOpen) => ({
+    tagName: "DETAILS", id, dataset: {}, open: initiallyOpen, isConnected: true,
+    querySelector: () => ({ textContent: id }),
+    closest: () => null,
+    addEventListener(name, callback) { this[name] = callback; },
+  });
+  const first = makeDetails("stock-review", true);
+  const second = makeDetails("traffic-review", false);
+  const root = { querySelectorAll: selector => selector === "details" ? [first, second] : [] };
+  fixture.api.enhanceSections(root, "analytics");
+  assert.equal(first.open, true);
+  assert.equal(second.open, false);
+  first.open = false; first.toggle();
+  second.open = true; second.toggle();
+  const reloaded = sectionFixture(fixture.storage);
+  const nextFirst = makeDetails("stock-review", true);
+  const nextSecond = makeDetails("traffic-review", false);
+  reloaded.api.enhanceSections({ querySelectorAll: selector => selector === "details" ? [nextFirst, nextSecond] : [] }, "analytics");
+  assert.equal(nextFirst.open, false);
+  assert.equal(nextSecond.open, true);
 });

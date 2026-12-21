@@ -6,12 +6,13 @@
   const filters = new WeakMap();
   let openColumnMenu;
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-  const sectionPages = new Set(["overview", "sales", "analytics", "settings", "targets", "users"]);
+  const sectionPages = new Set(["overview", "sales", "analytics", "settings", "targets", "users", "inventory", "products", "customers", "maintenance"]);
+  const openByDefault = new Set(["inventory", "products", "customers", "maintenance"]);
   const sectionStates = new Map();
   let sectionId = 0;
   let storageUnavailable = false;
 
-  function sectionOpen(key, open) {
+  function sectionOpen(key, open, fallback = false) {
     if (open !== undefined) sectionStates.set(key, open);
     if (!storageUnavailable) {
       try {
@@ -19,14 +20,14 @@
         else {
           const saved = localStorage.getItem(key);
           if (saved !== null && saved !== "open" && saved !== "closed") throw new Error("Invalid saved section state");
-          sectionStates.set(key, saved === "open");
+          if (saved !== null) sectionStates.set(key, saved === "open");
         }
       } catch (error) {
         storageUnavailable = true;
         console.warn("Unable to remember Branchline section preferences on this device. Changes will last for this session only.", error);
       }
     }
-    return sectionStates.get(key) === true;
+    return sectionStates.has(key) ? sectionStates.get(key) : fallback;
   }
 
   function enhanceSections(root, page) {
@@ -37,7 +38,7 @@
       const title = heading?.querySelector("h2");
       if (!title) return;
       const label = title.textContent.trim();
-      const identity = panel.dataset.pieSource || panel.querySelector("[data-table-key]")?.dataset.tableKey || "";
+      const identity = panel.dataset.sectionKey || panel.dataset.pieSource || panel.querySelector("[data-table-key]")?.dataset.tableKey || "";
       const key = `branchline-sections-v1:${page}:${identity}:${label}`;
       for (const download of panel.querySelectorAll(":scope > .chart-download")) {
         let actions = heading.querySelector(".panel-actions");
@@ -68,13 +69,35 @@
         toggle.setAttribute("aria-expanded", String(open));
         panel.classList.toggle("section-collapsed", !open);
       }
-      setOpen(sectionOpen(key));
+      setOpen(sectionOpen(key, undefined, panel.dataset.collapseOpen === "true" || openByDefault.has(page)));
       heading.addEventListener("click", event => {
         const control = event.target.closest("button, a, input, select, textarea, label, [role=button]");
         if (control && control !== toggle) return;
         const open = body.hidden;
         setOpen(open);
         sectionOpen(key, open);
+      });
+    });
+    // Existing disclosure reports (such as inventory health and evidence tables)
+    // keep their native keyboard behavior; remember their state just like panels.
+    const occurrences = new Map();
+    root.querySelectorAll("details").forEach(details => {
+      if (details.tagName !== "DETAILS" || details.dataset.sectionPreference) return;
+      const summary = details.querySelector(":scope > summary");
+      if (!summary) return;
+      const label = details.id || summary.textContent.trim();
+      const topic = details.closest(".topic-view")?.id || "";
+      const identity = `${topic}:${label}`;
+      const occurrence = (occurrences.get(identity) || 0) + 1;
+      occurrences.set(identity, occurrence);
+      const key = `branchline-disclosures-v1:${page}:${identity}:${occurrence}`;
+      details.dataset.sectionPreference = key;
+      details.open = sectionOpen(key, undefined, details.open);
+      let previous = details.open;
+      details.addEventListener("toggle", () => {
+        if (!details.isConnected || details.open === previous) return;
+        previous = details.open;
+        sectionOpen(key, previous);
       });
     });
   }
