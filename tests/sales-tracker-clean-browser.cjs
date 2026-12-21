@@ -35,6 +35,50 @@ const roles = {
     page.on("dialog", async dialog => { errors.push(dialog.message()); await dialog.dismiss(); });
     await page.goto(origin + "/branchline/", { waitUntil: "domcontentloaded" });
     await page.locator("#demo-role").waitFor({ timeout: 30000 });
+    await page.locator('[data-topic-key="overview"] [data-topic="Performance"]').click();
+    const diagnostic = page.locator("#r6-sales-diagnostic");
+    await diagnostic.locator(":scope > summary").click();
+    const inputs = diagnostic.locator("#r6-diagnostic-inputs");
+    const contributions = diagnostic.locator("#r6-diagnostic-contributions");
+    await inputs.locator(":scope > summary").click();
+    assert.equal(await inputs.locator("table").isVisible(), false);
+    assert.equal(await contributions.getAttribute("open"), "");
+    await page.waitForFunction(() => Object.keys(localStorage).some(key => key.includes("r6-diagnostic-inputs") && localStorage.getItem(key) === "closed"));
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.locator("#demo-role").waitFor({ timeout: 30000 });
+    await page.locator('[data-topic-key="overview"] [data-topic="Performance"]').click();
+    assert.equal(await inputs.getAttribute("open"), null);
+    assert.equal(await contributions.getAttribute("open"), "");
+    await inputs.locator(":scope > summary").click();
+    assert.equal(await inputs.locator("table").isVisible(), true);
+    const operations = page.locator("details").filter({ has: page.locator(':scope > summary', { hasText: "Returns, fulfillment and staff sales" }) });
+    await operations.locator(":scope > summary").click();
+    const staffSales = operations.locator("details").filter({ has: page.locator(':scope > summary', { hasText: "Staff sales (net)" }) });
+    const fulfillment = operations.locator("details").filter({ has: page.locator(':scope > summary', { hasText: "Fulfillment (purchase sales)" }) });
+    await staffSales.locator(":scope > summary").click();
+    assert.equal(await staffSales.locator("table").isVisible(), false);
+    assert.equal(await fulfillment.locator("table").isVisible(), true);
+    assert.equal(await page.locator('[data-topic-key="overview"] [data-topic="Inventory"]').count(), 0);
+    await page.locator('#connected-nav [data-live-page="inventory"]').click();
+    await page.locator('[data-inventory-tab="analysis"]').click();
+    const health = page.locator("#r6-inventory-health .inventory-health-panel");
+    await health.locator(":scope > summary").click();
+    const healthChart = health.locator("#r6-inventory-health-chart");
+    const healthSummary = health.locator("#r6-inventory-health-summary");
+    assert.equal(await health.locator('[data-export-table="r6-inventory-health"]').count(), 1);
+    assert.equal(await page.locator('[data-export-table="r6-transfer-review"]').count(), 1);
+    assert.equal(await page.locator('[data-export-table="r6-inventory-review"]').count(), 1);
+    await health.locator('[data-export-table="r6-inventory-health"]').click();
+    const csvOption = page.locator('#branchline-export-formats [value="csv"]');
+    await csvOption.waitFor();
+    const download = page.waitForEvent("download");
+    await csvOption.click();
+    const exported = await download;
+    assert.match(fs.readFileSync(await exported.path(), "utf8"), /Classification/);
+    await exported.delete();
+    await healthSummary.locator(":scope > summary").click();
+    assert.equal(await healthSummary.locator("table").isVisible(), false);
+    assert.equal(await healthChart.getAttribute("open"), "");
     const screenshots = process.env.SALES_UI_SCREENSHOTS;
     if (screenshots) fs.mkdirSync(screenshots, { recursive: true });
     let views = 0, toggles = 0, reports = 0;
@@ -96,6 +140,9 @@ const roles = {
             await chooseReports();
           }
           if (name === "settings" || name === "users") await chooseReports();
+          if (name === "inventory") {
+            assert.equal(await page.locator('[data-inventory-tab="analysis"]').count(), ["admin", "district_manager", "manager"].includes(role) ? 1 : 0);
+          }
           if (name === "analytics") {
             await chooseReports();
             const range = page.locator('[data-filter="anRange"]');
