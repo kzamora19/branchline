@@ -18,6 +18,8 @@ node --test payment-comparison.test.js sales-basis.test.js salesperson-codes.tes
 
 Result: 18 passed, zero failed, zero skipped. The original migration-chain setup remains the default when the baseline variable is absent. It still fails because the two historical files and complete chain are missing. In particular, the snapshot already contains the SRP fallback, so this alternate run does not exercise the historical fallback migration itself. Do not treat it as a passing historical-upgrade test.
 
+The available remote branch references and their reachable Git objects were searched again on 21 December. No object path matched either named migration or an initial-schema SQL file. Encrypted backup archives have not been searched internally because that requires the owner-attended recovery key.
+
 ## Open release gates
 
 - Authenticated staging acceptance across roles, branch scopes, real report totals, exports, printing and sessions is incomplete. Staging currently has three profiles and no sales, sale lines, stock or target rows; use authorized isolated test data and clean up only the test records.
