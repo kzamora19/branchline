@@ -1,6 +1,8 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
-import {generateKeyPairSync,randomBytes} from "node:crypto";
+import {generateKeyPairSync,randomBytes,createPublicKey,createHash} from "node:crypto";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
 import {mkdtemp,mkdir,writeFile,readFile,rm,stat} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -457,4 +459,18 @@ test("egress snapshot contains bounded metadata and respects active policy",asyn
  assert.throws(()=>buildEgressCenterStatus({...p,scopes:[p.scopes[0],p.scopes[0]]}),/Invalid egress scope/);
  assert.throws(()=>buildEgressCenterStatus({...p,scopes:[{...p.scopes[0],logged_bytes:-1},p.scopes[1]]}),/Invalid measurement/);
  assert.throws(()=>buildEgressCenterStatus({...p,token:"secret"}),/Invalid egress report/);
+});
+
+test("Drive-only capture CLI loads its dependency and rejects missing enrollment before source access",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"drive-cli-start-")),keyFile=join(root,"public.pem");
+ try{
+  await writeFile(keyFile,publicKey);
+  const fingerprint=createHash("sha256").update(createPublicKey(publicKey).export({type:"spki",format:"der"})).digest("hex");
+  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^BRANCHLINE_|^RCLONE_|^SUPABASE_|^PG/i.test(k)));
+  Object.assign(env,{BRANCHLINE_BACKUP_ENABLE:"OWNER_APPROVED_PRIVATE_RUNNER",BRANCHLINE_BACKUP_DESTINATION:"google-drive",BRANCHLINE_BACKUP_WORK_DIR:join(root,"work"),BRANCHLINE_BACKUP_OUTPUT_DIR:join(root,"out"),BRANCHLINE_BACKUP_PUBLIC_KEY_FILE:keyFile,BRANCHLINE_BACKUP_PUBLIC_KEY_SHA256:fingerprint});
+  const result=spawnSync(process.execPath,[fileURLToPath(new URL("../scripts/backup-vault-run.mjs",import.meta.url)),"sales","full"],{env,encoding:"utf8",timeout:10000});
+  assert.equal(result.error,undefined);
+  assert.equal(result.status,1,result.stderr);
+  assert.match(result.stderr,/Google Drive is not enrolled/);
+ }finally{await rm(root,{recursive:true,force:true});}
 });

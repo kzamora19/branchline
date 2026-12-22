@@ -94,6 +94,20 @@ function Invoke-Quiet([scriptblock] $Command) {
 function Test-StackRunning([string] $Workdir) {
     (Invoke-Quiet { & $supabasePath status --workdir $Workdir --output json }) -eq 0
 }
+function Assert-RestorePortsAvailable([string] $Workdir) {
+    # Check configured TCP ports before starting a new disposable stack. Include
+    # disabled services conservatively: a false positive is safer than stopping
+    # another stack or starting a partial restore on overlapping ports.
+    $config = @("config.toml", "config.jsonc") | ForEach-Object { Join-Path $Workdir "supabase\$_" } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $config) { throw "Local Supabase configuration is missing." }
+    $text = Get-Content -LiteralPath $config -Raw
+    $matches = [regex]::Matches($text, '(?im)^\s*(?:"[a-z_]*port"|[a-z_]*port)\s*[:=]\s*(\d+)\s*(?:[,#]|$)')
+    $ports = @($matches | ForEach-Object { [int]$_.Groups[1].Value } | Where-Object { $_ -gt 0 -and $_ -le 65535 } | Select-Object -Unique)
+    if (-not $ports.Count) { throw "No local Supabase ports found; review the recovery configuration before starting." }
+    $listening = @([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { $_.Port })
+    $conflicts = @($ports | Where-Object { $_ -in $listening })
+    if ($conflicts.Count) { throw ("LOCAL_RESTORE_PORT_CONFLICT: configured ports already in use: " + ($conflicts -join ", ") + ". Choose unused recovery ports; existing services were not stopped.") }
+}
 function Start-Stack([string] $Workdir) {
     if (Test-StackRunning $Workdir) { return $false }
     if (-not $dockerDirectory) { throw "Docker is required to start the disposable local Supabase stack." }
@@ -116,6 +130,10 @@ $pointer = [IntPtr]::Zero
 $securePassphrase = $null
 $summary = @()
 try {
+    # Detect conflicts before asking for the recovery key or starting anything.
+    foreach ($plan in $plans) {
+        if (-not (Test-StackRunning $plan.Workdir)) { Assert-RestorePortsAvailable $plan.Workdir }
+    }
     # With one source and a running stack, refuse a busy or unreachable target before any prompt.
     if ($plans.Count -eq 1 -and (Test-StackRunning $plans[0].Workdir)) {
         & $nodePath $restoreScript --check-target $plans[0].Workdir $psqlPath
@@ -170,8 +188,9 @@ try {
         catch { Write-Warning $_.Exception.Message }
         finally {
             [Environment]::SetEnvironmentVariable("BRANCHLINE_RESTORE_PRIVATE_KEY_PASSPHRASE_JSON", $null, "Process")
-            # Free memory for the next source; the stopped stack keeps its data volume for review.
-            if ($plans.Count -gt 1 -and ($started -or (Test-StackRunning $plan.Workdir))) {
+            # Stop only stacks started by this invocation. A pre-existing stack
+            # may contain development data and must remain running on failure.
+            if ($plans.Count -gt 1 -and $started) {
                 Invoke-Quiet { & $supabasePath stop --workdir $plan.Workdir } | Out-Null
             }
         }
