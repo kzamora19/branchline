@@ -17,7 +17,7 @@ function setup(opts={}) {
     const u=new URL(url); assert.equal(u.origin,'https://www.googleapis.com'); assert.equal(init.redirect,'error');
     assert.equal(init.headers.Authorization,'Bearer synthetic-token'); requests.push([init.method,u.pathname]);
     if(u.pathname==='/drive/v3/about')return j({user:{permissionId:opts.wrongOwner?'wrong_owner':owner}});
-    if(u.pathname==='/drive/v3/files/root')return j({id:root});
+    if(u.pathname==='/drive/v3/files/root')return opts.rootDenied?j({},404):j({id:root});
     if(u.pathname.endsWith('/generateIds'))return j({ids:[fileId]});
     if(u.pathname==='/upload/drive/v3/files') {
       createCount++;
@@ -35,7 +35,7 @@ function setup(opts={}) {
     return j(files[requested]??{});
   }
   const provider=createDriveProvider({getAccessToken:async()=> 'synthetic-token',ownerPermissionId:owner,operationalRootId:middle,
-    scopeFolderIds:[parent],backupFolderIds:[vault],fetchImpl,delay:async()=>{}});
+    scopeFolderIds:[parent],backupFolderIds:[vault],pinnedMyDriveRootId:opts.pinnedRoot,fetchImpl,delay:async()=>{}});
   return {provider,requests,count:()=>createCount};
 }
 const data={fileId,parentId:parent,bytes,mimeType:'application/json',sha256};
@@ -44,6 +44,8 @@ test('lost successful response reuses exactly the same file ID',async()=>{let a=
 test('503 retry reconciles same preallocated ID',async()=>{let a=setup({transient:1});await a.provider.put(data);assert.equal(a.count(),2);});
 test('wrong account denied before mutation',async()=>{let a=setup({wrongOwner:true});await assert.rejects(a.provider.put(data),/DRIVE_OWNER_MISMATCH/);assert.equal(a.count(),0);});
 test('backup ancestor denied before mutation',async()=>{let a=setup({rootUnderVault:true});await assert.rejects(a.provider.put(data),/DRIVE_PARENT_DENIED/);assert.equal(a.count(),0);});
+test('independently pinned root avoids unavailable root alias while checking ancestry',async()=>{const a=setup({rootDenied:true,pinnedRoot:root});await a.provider.put(data);assert.equal(a.count(),1);assert.ok(!a.requests.some(([,p])=>p==='/drive/v3/files/root'));});
+test('pinned root cannot be a backup folder and cannot hide a backup ancestor',async()=>{assert.throws(()=>setup({pinnedRoot:vault}),/DRIVE_CONFIG_INVALID/);const a=setup({rootDenied:true,pinnedRoot:root,rootUnderVault:true});await assert.rejects(a.provider.put(data),/DRIVE_PARENT_DENIED/);assert.equal(a.count(),0);});
 test('arbitrary parent rejected before network',async()=>{let a=setup();await assert.rejects(a.provider.put({...data,parentId:vault}),/DRIVE_PARENT_DENIED/);assert.equal(a.requests.length,0);});
 test('wrong metadata parent blocked',async()=>{let a=setup({wrongFileParent:true});await assert.rejects(a.provider.put(data),/DRIVE_INTEGRITY_MISMATCH/);});
 test('public permission blocked',async()=>{let a=setup({publicFile:true});await assert.rejects(a.provider.put(data),/DRIVE_VISIBILITY_UNVERIFIED/);});
