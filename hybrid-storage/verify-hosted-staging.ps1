@@ -73,7 +73,8 @@ try {
       $response = Invoke-RestMethod -Uri $endpoint -Method Post -Headers @{Authorization="Bearer $operatorKey"} -MaximumRedirection 0 -TimeoutSec 180
       break
     } catch {
-      if ($_.Exception.Response.StatusCode.value__ -ne 401 -or $attempt -eq 5) { throw 'Hosted request failed' }
+      $status = $_.Exception.Response.StatusCode.value__
+      if ($status -ne 401 -or $attempt -eq 5) { if ($status -ge 100 -and $status -le 599) { Write-Host "HOSTED_HTTP_STATUS: $status" }; throw 'Hosted request failed' }
       Start-Sleep -Seconds 5
     }
   }
@@ -89,6 +90,7 @@ try {
       [void](Invoke-RestMethod -Uri "$base/secrets" -Method Delete -Headers $mgmtHeaders -ContentType 'application/json' -Body $names -MaximumRedirection 0 -TimeoutSec 30)
       $after = @(Invoke-RestMethod -Uri "$base/secrets" -Method Get -Headers $mgmtHeaders -MaximumRedirection 0 -TimeoutSec 30)
       if (@($after | Where-Object { $_.name -ceq $secretName }).Count -ne 0) { throw 'Secret still present' }
+      Write-Host 'TEMPORARY_STAGING_SECRET_REMOVED'
     } catch { $cleanupOk=$false; Write-Host 'HOSTED_STAGING_SECRET_CLEANUP_REQUIRED' }
   }
   $pat=$null; $credential=$null; $envelope=$null; $secretBody=$null; $operatorKey=$null; $mgmtHeaders=$null
