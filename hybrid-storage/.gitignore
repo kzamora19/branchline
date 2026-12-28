@@ -1,0 +1,5 @@
+*.private.json
+*.dpapi
+client_secret*.json
+synthetic-probe-reservation.json
+synthetic-probe-report-*.json
