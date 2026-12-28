@@ -15,11 +15,11 @@ const allUnique=xs=>new Set(xs).size===xs.length;
 export async function runStagingProbe({credential,expectedEmail,config,journal,fetchImpl=fetch}) {
   if(credential?.enrolledScope!==OPERATIONAL_SCOPE||!validId(credential.ownerPermissionId)||
      typeof credential.expectedEmail!=='string'||credential.expectedEmail.toLowerCase()!==expectedEmail.toLowerCase())stop('PROBE_CREDENTIAL_MISMATCH');
-  if(!config||!validId(config.stagingRootId)||!validId(config.productionRootId)||
+  if(!config||!validId(config.myDriveRootId)||!validId(config.stagingRootId)||!validId(config.productionRootId)||
      !Array.isArray(config.backupFolderIds)||!config.backupFolderIds.length||
      !config.backupFolderIds.every(validId)||!config.stagingFolders||
      Object.keys(config.stagingFolders).length!==APPS.length||!APPS.every(a=>validId(config.stagingFolders[a]))||
-     !allUnique([config.stagingRootId,config.productionRootId,...config.backupFolderIds,...APPS.map(a=>config.stagingFolders[a])])||
+     !allUnique([config.myDriveRootId,config.stagingRootId,config.productionRootId,...config.backupFolderIds,...APPS.map(a=>config.stagingFolders[a])])||
      typeof journal?.load!=='function'||typeof journal?.saveNew!=='function')stop('PROBE_CONFIG_INVALID');
   const excluded=[config.productionRootId,...config.backupFolderIds];
   const tokenProvider=createOperationalTokenProvider({...credential,fetchImpl});
@@ -41,7 +41,11 @@ export async function runStagingProbe({credential,expectedEmail,config,journal,f
   // 401, network failures and rate limits are not counted as a security pass.
   for(const id of excluded)if(!(await metadata(id)).denied)stop('PROBE_PROTECTED_ROOT_ACCESSIBLE');
   const myRoot=await request('/drive/v3/files/root?fields=id');
-  if(myRoot.denied||!validId(myRoot.data.id)||excluded.includes(myRoot.data.id))stop('PROBE_MY_DRIVE_ROOT_UNVERIFIED');
+  // The owner's root is verified independently via the authorized connector
+  // and pinned in private runtime configuration. Under drive.file the root
+  // alias can be unavailable; do not widen OAuth or infer a root from a file.
+  if(!myRoot.denied&&myRoot.data.id!==config.myDriveRootId)stop('PROBE_MY_DRIVE_ROOT_UNVERIFIED');
+  const myDriveRootId=config.myDriveRootId;
   const original=[config.stagingRootId,...APPS.map(a=>config.stagingFolders[a])];
   const visible=[];
   for(const id of original)visible.push(!(await metadata(id)).denied);
@@ -56,7 +60,7 @@ export async function runStagingProbe({credential,expectedEmail,config,journal,f
     reservation={version:1,mode:managed?'managed':'existing',ids:ids.data.ids};
   }
   if(reservation.version!==1||reservation.mode!==(managed?'managed':'existing')||!Array.isArray(reservation.ids)||reservation.ids.length!==size||
-     !reservation.ids.every(validId)||!allUnique([...reservation.ids,...original,...excluded,myRoot.data.id]))stop('PROBE_RESERVATION_INVALID');
+     !reservation.ids.every(validId)||!allUnique([...reservation.ids,...original,...excluded,myDriveRootId]))stop('PROBE_RESERVATION_INVALID');
   if(!old)await journal.saveNew(reservation); // Persist all IDs before any write; retry same IDs, never allocate duplicates.
   const rootId=managed?reservation.ids[0]:config.stagingRootId;
   const folders=managed?APPS.map((_,i)=>reservation.ids[i+1]):APPS.map(a=>config.stagingFolders[a]);
@@ -64,7 +68,9 @@ export async function runStagingProbe({credential,expectedEmail,config,journal,f
   async function ensureFolder(id,name,parent,key){
     const prior=await metadata(id);
     if(prior.denied){
-      const result=await request('/drive/v3/files?fields=id',{method:'POST',body:{id,name,mimeType:FOLDER,parents:[parent],appProperties:{branchlineStagingProbe:key}}});
+      // Omit parents for a new top-level folder; Google defaults to My Drive.
+      // The observed parent must still match the independently pinned ID.
+      const result=await request('/drive/v3/files?fields=id',{method:'POST',body:{id,name,mimeType:FOLDER,...(key==='root-v1'?{}:{parents:[parent]}),appProperties:{branchlineStagingProbe:key}}});
       if(result.denied||result.data.id!==id)stop('PROBE_FOLDER_CREATE_FAILED');
     }
     const found=await metadata(id),f=found.data;
@@ -76,10 +82,10 @@ export async function runStagingProbe({credential,expectedEmail,config,journal,f
     if(perms.denied||perms.data.nextPageToken||p?.length!==1||p[0].id!==credential.ownerPermissionId||p[0].type!=='user'||p[0].role!=='owner'||p[0].deleted===true)stop('PROBE_MANAGED_FOLDER_UNVERIFIED');
   }
   if(managed){
-    await ensureFolder(rootId,'Branchline Staging - App Managed',myRoot.data.id,'root-v1');
+    await ensureFolder(rootId,'Branchline Staging - App Managed',myDriveRootId,'root-v1');
     for(let i=0;i<APPS.length;i++)await ensureFolder(folders[i],APPS[i],rootId,`app-${i}-v1`);
   }
-  const drive=createDriveProvider({getAccessToken:tokenProvider.getAccessToken,ownerPermissionId:credential.ownerPermissionId,operationalRootId:rootId,scopeFolderIds:folders,backupFolderIds:excluded,fetchImpl});
+  const drive=createDriveProvider({getAccessToken:tokenProvider.getAccessToken,ownerPermissionId:credential.ownerPermissionId,operationalRootId:rootId,scopeFolderIds:folders,backupFolderIds:excluded,pinnedMyDriveRootId:myDriveRootId,fetchImpl});
   for(const folder of folders)await drive.verifyFolder(folder);
   const report=[];
   for(let i=0;i<APPS.length;i++){
