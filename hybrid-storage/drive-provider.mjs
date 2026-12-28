@@ -20,16 +20,18 @@ export class StorageError extends Error {
  * No update, sharing, move, trash or delete API is implemented.
  */
 export function createDriveProvider({getAccessToken, ownerPermissionId, operationalRootId,
-  scopeFolderIds, backupFolderIds, fetchImpl = fetch, delay = ms => new Promise(r=>setTimeout(r,ms)),
+  scopeFolderIds, backupFolderIds, pinnedMyDriveRootId, fetchImpl = fetch, delay = ms => new Promise(r=>setTimeout(r,ms)),
   maxAttempts = 3, timeoutMs = 15_000} = {}) {
   const invalid = () => { throw new StorageError('DRIVE_CONFIG_INVALID',503); };
   if(typeof getAccessToken!=='function'||!id(ownerPermissionId)||!id(operationalRootId)||
       !Array.isArray(scopeFolderIds)||!scopeFolderIds.length||!scopeFolderIds.every(id)||
       !Array.isArray(backupFolderIds)||!backupFolderIds.length||!backupFolderIds.every(id)||
+      (pinnedMyDriveRootId!==undefined&&!id(pinnedMyDriveRootId))||
       !Number.isInteger(maxAttempts)||maxAttempts<1||maxAttempts>5||
       !Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>60_000) invalid();
   const allowed=new Set(scopeFolderIds), excluded=new Set(backupFolderIds);
   if(allowed.has(operationalRootId)||excluded.has(operationalRootId)||[...allowed].some(x=>excluded.has(x))) invalid();
+  if(pinnedMyDriveRootId!==undefined&&(pinnedMyDriveRootId===operationalRootId||allowed.has(pinnedMyDriveRootId)||excluded.has(pinnedMyDriveRootId)))invalid();
 
   async function request(path, {method='GET',body,headers={},allowConflict=false,allowMissing=false,allowIncomplete=false,singleAttempt=false}={}) {
     // Paths only originate from this module; no redirects, URLs or credentials from requests.
@@ -89,8 +91,10 @@ export function createDriveProvider({getAccessToken, ownerPermissionId, operatio
     if(folder.id!==parentId||folder.mimeType!==FOLDER||folder.parents?.length!==1||folder.parents[0]!==operationalRootId) throw new StorageError('DRIVE_PARENT_DENIED');
     await verifyOwnerOnly(folder);
     let cursor=operationalRootId;
-    // Resolve the actual My Drive root ID; do not infer from a display name.
-    const root=await json('/drive/v3/files/root?fields=id');
+    // A narrow drive.file token may not be authorized to read My Drive itself.
+    // A separately verified, server-pinned root ID is an explicit trust anchor;
+    // never infer it from an arbitrary folder or a client-supplied name/ID.
+    const root=pinnedMyDriveRootId===undefined?await json('/drive/v3/files/root?fields=id'):{id:pinnedMyDriveRootId};
     if(!id(root.id)) throw new StorageError('DRIVE_ROOT_UNVERIFIED');
     const seen=new Set([parentId]);
     for(let depth=0;depth<12;depth++) {
