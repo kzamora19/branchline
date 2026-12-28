@@ -57,10 +57,18 @@ export function createHostedStagingProbe({runtimeUrl,expectedStagingUrl,config,c
     // Check authentication before revealing whether any staging config exists.
     const header=request.headers.get('Authorization')??'';
     if(!ready||operator.expiresAt<=now()||!same(header.startsWith('Bearer ')?header.slice(7):'',operator.key))return result(401,{error:'UNAUTHORIZED'});
-    if(request.method!=='POST'||new URL(request.url).search||request.body!==null)return result(400,{error:'INVALID_REQUEST'});
+    if(request.method!=='POST'||new URL(request.url).search)return result(400,{error:'INVALID_REQUEST'});
+    // Some gateways expose an empty POST body as a non-null, zero-byte stream.
+    // Accept only actual zero-byte content, not a particular transport shape.
+    // Bound the read at zero bytes; any payload (including whitespace) is denied.
+    try{await readLimited(request,0);}catch{return result(400,{error:'INVALID_REQUEST'});}
     if(inFlight)return result(409,{error:'PROBE_IN_PROGRESS'});
     try{inFlight=verify();return result(200,await inFlight);}
-    catch{return result(503,{error:'STAGING_READBACK_FAILED'});}
+    catch(e){
+      // Safe categorical telemetry only. No URLs, IDs, provider bodies, or keys.
+      console.warn('HOSTED_STAGING_PROBE_FAILURE',e instanceof StorageError&&/^[A-Z_]{1,64}$/.test(e.code)?e.code:'INTERNAL');
+      return result(503,{error:'STAGING_READBACK_FAILED'});
+    }
     finally{inFlight=null;}
   };
 }
