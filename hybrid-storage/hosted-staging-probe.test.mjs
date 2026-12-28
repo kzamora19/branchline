@@ -33,6 +33,8 @@ function setup(opts={}){
   return {handler,requests:()=>requests,req:(token=key,extra={})=>new Request(expectedStagingUrl+'/functions/v1/probe',{method:'POST',headers:{Authorization:`Bearer ${token}`},...extra})};
 }
 test('hosted endpoint reads seven fixed synthetic fixtures and returns only aggregate evidence',async()=>{const a=setup(),r=await a.handler(a.req());assert.equal(r.status,200);assert.deepEqual(await r.json(),{result:'HOSTED_STAGING_READBACK_PASSED',fixturesVerified:7,bytesVerified:603,protectedRootsDenied:2});});
+test('gateway-normalized empty POST stream is valid but any nonzero payload is rejected',async()=>{const a=setup(),request=a.req(undefined,{body:''});assert.notEqual(request.body,null);assert.equal((await a.handler(request)).status,200);const b=setup();assert.equal((await b.handler(b.req(undefined,{body:' '}))).status,400);assert.equal(b.requests(),0);});
+test('declared nonempty content fails closed even with an empty stream',async()=>{const a=setup();assert.equal((await a.handler(a.req(undefined,{body:'',headers:{Authorization:`Bearer ${'a'.repeat(64)}`,'Content-Length':'1'}}))).status,400);assert.equal(a.requests(),0);});
 test('missing or wrong operator token is denied before network',async()=>{const a=setup();assert.equal((await a.handler(a.req('b'.repeat(64)))).status,401);assert.equal(a.requests(),0);});
 test('expired operator is denied before network',async()=>{const a=setup({expired:true});assert.equal((await a.handler(a.req())).status,401);assert.equal(a.requests(),0);});
 test('wrong project URL denied before network',async()=>{const a=setup({wrongRuntime:true});assert.equal((await a.handler(a.req())).status,401);assert.equal(a.requests(),0);});
