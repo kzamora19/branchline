@@ -7,7 +7,7 @@ import {OPERATIONAL_SCOPE} from './google-oauth-provider.mjs';
 function setup(opts={}){
   const owner='test_owner_id',root='my_drive_root',expectedEmail='synthetic@example.test';
   const credential={clientId:'synthetic-client',clientSecret:'synthetic-secret',refreshToken:'synthetic-refresh',ownerPermissionId:owner,expectedEmail,enrolledScope:OPERATIONAL_SCOPE};
-  const config={stagingRootId:'existing_staging_root',productionRootId:'production_root',backupFolderIds:['backup_vault_root'],stagingFolders:Object.fromEntries(APPS.map((a,i)=>[a,`existing_folder_${i}`]))};
+  const config={myDriveRootId:root,stagingRootId:'existing_staging_root',productionRootId:'production_root',backupFolderIds:['backup_vault_root'],stagingFolders:Object.fromEntries(APPS.map((a,i)=>[a,`existing_folder_${i}`]))};
   const files=new Map(), contents=new Map();let journalValue=opts.reservation??null,allocations=0,writes=0,uploads=0;
   const folder=(id,parent,extra={})=>({id,mimeType:'application/vnd.google-apps.folder',parents:[parent],trashed:false,shared:false,owners:[{permissionId:owner}],...extra});
   if(!opts.managed) {
@@ -22,12 +22,13 @@ function setup(opts={}){
     if(u.origin==='https://oauth2.googleapis.com')return j({access_token:'synthetic-token',token_type:'Bearer',expires_in:3600,scope:OPERATIONAL_SCOPE});
     assert.equal(u.origin,'https://www.googleapis.com');assert.equal(init.headers.Authorization,'Bearer synthetic-token');
     if(u.pathname==='/drive/v3/about')return j({user:{permissionId:owner,emailAddress:opts.wrongOwner?'another@example.test':expectedEmail}});
-    if(u.pathname==='/drive/v3/files/root')return j({id:root});
+    if(u.pathname==='/drive/v3/files/root')return opts.rootDenied?j({error:{errors:[{reason:'notFound'}]}},404):j({id:opts.rootMismatch?'different_root_id':root});
     if(u.pathname.endsWith('/generateIds')){allocations++;return j({ids:Array.from({length:Number(u.searchParams.get('count'))},(_,i)=>`reserved_probe_${i}`)});}
     if(u.pathname==='/drive/v3/files'&&init.method==='POST'){
       assert.ok(journalValue,'reservation persisted before mutation');writes++;
       const f=JSON.parse(init.body);assert.ok(!files.has(f.id));
-      files.set(f.id,folder(f.id,f.parents[0],{appProperties:f.appProperties}));return j({id:f.id});
+      if(f.appProperties?.branchlineStagingProbe==='root-v1')assert.equal(f.parents,undefined);
+      files.set(f.id,folder(f.id,f.parents?.[0]??(opts.wrongDefaultParent?'unexpected_parent':root),{appProperties:f.appProperties}));return j({id:f.id});
     }
     if(u.pathname==='/upload/drive/v3/files'){
       assert.ok(journalValue,'reservation persisted before upload');uploads++;
@@ -61,3 +62,6 @@ test('quota errors never count as protected-root denial',async()=>{const a=setup
 test('wrong owner fails before mutation',async()=>{const a=setup({wrongOwner:true});await assert.rejects(a.run(),/PROBE_OWNER_MISMATCH/);assert.equal(a.stats().allocations,0);});
 test('unexpected public managed root stops before child creation',async()=>{const a=setup({managed:true,publicFolder:true});await assert.rejects(a.run(),/PROBE_MANAGED_FOLDER_UNVERIFIED/);assert.equal(a.stats().writes,1);assert.equal(a.stats().uploads,0);});
 test('changed bytes are not accepted as verified',async()=>{const a=setup({tamper:true});await assert.rejects(a.run(),/DRIVE_INTEGRITY_MISMATCH/);});
+test('drive.file denied root alias: pinned root and default My Drive parent work',async()=>{const a=setup({managed:true,rootDenied:true}),r=await a.run();assert.equal(r.fixtures.length,7);assert.equal(r.mode,'managed');assert.equal(a.stats().writes,8);});
+test('visible root conflicts with independently pinned root: no writes',async()=>{const a=setup({rootMismatch:true});await assert.rejects(a.run(),/PROBE_MY_DRIVE_ROOT_UNVERIFIED/);assert.equal(a.stats().allocations,0);});
+test('default folder parent differs from independently pinned root: no child uploads',async()=>{const a=setup({managed:true,rootDenied:true,wrongDefaultParent:true});await assert.rejects(a.run(),/PROBE_MANAGED_FOLDER_UNVERIFIED/);assert.equal(a.stats().writes,1);assert.equal(a.stats().uploads,0);});
