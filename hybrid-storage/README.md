@@ -19,7 +19,13 @@ The schema is intentionally unavailable to all public API roles until a trusted 
 - Preserve existing client save/restore flows and fallback readers. Use shadow-copy plus dual-read, integrity checks, and carefully gated new-write routing; application references should migrate without losing historical version or owner information. Imported sources stay in their original binary format.
 - Keep protected studio **editor release bundles** in their existing authenticated delivery path until a separately tested deployment-artifact delivery design exists. Keep operational storage and encrypted system backups completely separate.
 
-## Release gates (all pending except registry database checks)
+## Gateway candidate (not deployed)
+- Apply `staging-operations.sql` after the original staging registry and indexes. Run `staging-operations-check.sql` plus the original registry check. All synthetic rows roll back. The private routines reserve durable object IDs, lock metadata by scope, reject conflicting revisions, commit the result and audit together, and preserve every version on soft-delete/restore. Existing API roles retain zero access.
+- `drive-provider.mjs` is a server-only, owner-only My Drive provider with multipart and resumable upload, bounded readback, retry and integrity checks, verified private permissions, pinned folder constraints, and backup ancestor rejection. The current candidate imposes a 64 MB per-file memory limit; streaming larger objects and worker-level automatic retry scheduling are pending.
+- `pg-registry.mjs` provides parameterized SQL calls for a dedicated private connection. No connection credential, runtime deployment, or grants have been configured. `file-gateway.mjs` is disabled by default and expects a trusted, current app-specific authorization callback and folder map; no application routes have been mounted. It cannot authorize any frontend without integration.
+- Run `node --test hybrid-storage/*.test.mjs` for the policy, provider and gateway synthetic regressions. These are not live authenticated Drive or application acceptance results.
+
+## Release gates (still mandatory)
 1. Verify exact deployed source revisions and reconcile pending application changes; no branch based solely on an outdated default branch.
 2. Extend the existing MegaFrame Drive pilot using a dedicated operational credential and pinned private folder structure; confirm owner and scope through secure authorization.
 3. Implement trusted gateway, idempotent operation state machine, version transactions, permissions checks, storage usage, safe errors, and provider adapter. Add negative and concurrency tests and failure-recovery coverage.
