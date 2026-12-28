@@ -1,4 +1,5 @@
 import {createHash, randomUUID} from 'node:crypto';
+import {Buffer} from 'node:buffer';
 
 const API = 'https://www.googleapis.com';
 const FOLDER = 'application/vnd.google-apps.folder';
