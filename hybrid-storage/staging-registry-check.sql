@@ -5,7 +5,7 @@ declare
   blocked boolean;
 begin
   if (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace
-      where n.nspname='branchline_files' and c.relkind='r' and c.relrowsecurity) <> 6 then
+      where n.nspname='branchline_files' and c.relkind='r' and c.relname in ('scopes','objects','files','versions','operations','audit_events') and c.relrowsecurity) <> 6 then
     raise exception 'FAIL: expected six RLS-enabled tables';
   end if;
   if exists(select 1 from (values ('anon'),('authenticated'),('service_role')) roles(r)
