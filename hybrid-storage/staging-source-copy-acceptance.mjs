@@ -68,6 +68,16 @@ async function jsonRequest(url,{method='GET',headers={},body,expected=[200],fetc
 const body=x=>JSON.stringify(x);
 const JSON_HEADER={'Content-Type':'application/json','User-Agent':'BranchlineHybridStorage-SourceCopyQA/1.0'};
 function rows(x,{allowEmpty=false}={}){if(x===null&&allowEmpty)return [];const r=Array.isArray(x)?x:x?.result??x?.rows??x?.data;assert(Array.isArray(r),'SOURCE_COPY_SQL_RESPONSE_INVALID');return r;}
+// Sign out before banning the disposable identity. A ban can make logout
+// return 403 without removing a session; never treat that response as cleanup.
+// Even if sign-out fails, ban the identity, then independently verify zero
+// Auth sessions and unrevoked refresh tokens. No other user is touched.
+export async function revokeFixtureSession({signOut,disable,verifyNoSessions}){
+  if(signOut)try{await signOut();}catch{/* independent verification below is authoritative */}
+  await disable();
+  assert(await verifyNoSessions()===true,'SOURCE_COPY_SESSION_CLEANUP_FAILED');
+}
+
 export async function mustDeny(url,headers,fetchImpl=fetch){
   const r=await fetchImpl(url,{headers,redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(20_000)});
   if(r.status===400){
@@ -203,17 +213,26 @@ export async function runSourceCopy({pat,secret,publicKey,config,report,credenti
       if(matches.length===1){
         const userId=matches[0].id;assert(uuid(userId),'SOURCE_COPY_USER_CLEANUP_FAILED');
         const u=await admin('/users/'+userId);assert(u.id===userId&&u.email===email&&u.app_metadata?.hybrid_source_copy_run===run,'SOURCE_COPY_USER_CLEANUP_FAILED');
-        await admin('/users/'+userId,'PUT',{ban_duration:'8760h'});
-        const after=await admin('/users/'+userId);
-        assert(after.id===userId&&Date.parse(after.banned_until)>Date.now(),'SOURCE_COPY_USER_CLEANUP_FAILED');
+        await revokeFixtureSession({
+          signOut:login?.access_token?()=>jsonRequest(URL_SB+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:publicKey,Authorization:'Bearer '+login.access_token},expected:[200,204],fetchImpl}):null,
+          disable:async()=>{
+            await admin('/users/'+userId,'PUT',{ban_duration:'8760h'});
+            const after=await admin('/users/'+userId);
+            assert(after.id===userId&&Date.parse(after.banned_until)>Date.now(),'SOURCE_COPY_USER_CLEANUP_FAILED');
+          },
+          verifyNoSessions:async()=>{
+            const c=(await sql("select (select count(*) from auth.sessions where user_id="+sqlUUID(userId)+") as sessions,(select count(*) from auth.refresh_tokens where user_id="+sqlText(userId)+" and coalesce(revoked,false)=false) as unrevoked_refresh",false))[0];
+            return Number(c?.sessions)===0&&Number(c?.unrevoked_refresh)===0;
+          }
+        });
         onProgress('SOURCE_COPY_TEMP_USER_DISABLED');
+        onProgress('SOURCE_COPY_TEMP_SESSIONS_REVOKED');
       }
-      if(login?.access_token)await jsonRequest(URL_SB+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:publicKey,Authorization:'Bearer '+login.access_token},expected:[200,204,401,403],fetchImpl});
     }catch{cleanup=false;onProgress('SOURCE_COPY_USER_CLEANUP_REQUIRED');}}
     if(!cleanup)throw Error('SOURCE_COPY_CLEANUP_REQUIRED');
   }
   assert(done&&cleanup,'SOURCE_COPY_NOT_VERIFIED');
-  return {...output,temporaryPolicyRemoved:true,temporaryUserDisabled:true,verifiedAt:new Date().toISOString()};
+  return {...output,temporaryPolicyRemoved:true,temporaryUserDisabled:true,temporarySessionsRevoked:true,verifiedAt:new Date().toISOString()};
 }
 
 const unprotect=String.raw`
