@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {inflateSync} from 'node:zlib';
-import {fixturePolicy,ledgerStatement,runSourceCopy,sqlText,syntheticPng} from './staging-source-copy-acceptance.mjs';
+import {fixturePolicy,ledgerStatement,runSourceCopy,sqlText,syntheticPng,mustDeny} from './staging-source-copy-acceptance.mjs';
 const scope='https://www.googleapis.com/auth/drive.file';
 const ref='rlfdvmiqkbitetatxkju';
 const owner='ownerPermission1',root='stagingRoot1',myRoot='myDriveRoot1',app='megaFlyerApp1',production='productionRoot1';
@@ -117,3 +117,21 @@ test('an interrupted synthetic upload still bans the exact marker-bound temporar
   assert.ok(progress.includes('SOURCE_COPY_TEMP_USER_DISABLED'));
 });
 
+
+test('legacy HTTP 400 is denied only for the exact concealed-object error',async()=>{
+  const url='https://example.invalid/storage/v1/object/authenticated/bucket/fixture.png';
+  for(const statusCode of [404,'404']) {
+    await mustDeny(url,{},async()=>json({statusCode,error:'not_found',message:'Object not found'},400));
+  }
+  for(const payload of [
+    {statusCode:'400',error:'invalid_request',message:'Invalid request'},
+    {statusCode:'404',error:'not_found',message:'Bucket not found'},
+    {statusCode:'404',error:'invalid_request',message:'Object not found'},
+    {error:'not_found',message:'Object not found'},
+    {statusCode:404,error:'not_found',message:'Object not found',padding:'x'.repeat(4096)}
+  ])await assert.rejects(mustDeny(url,{},async()=>json(payload,400)),/DENIAL_UNVERIFIED/);
+  await assert.rejects(mustDeny(url,{},async()=>new Response('not JSON',{status:400})),/DENIAL_UNVERIFIED/);
+  await assert.rejects(mustDeny(url,{},async()=>json({statusCode:'404',error:'not_found',message:'Object not found'},200)),/DENIAL_UNVERIFIED/);
+  await assert.rejects(mustDeny(url,{},async()=>json({},503)),/DENIAL_UNVERIFIED/);
+  for(const status of [401,403,404])await mustDeny(url,{},async()=>json({},status));
+});
