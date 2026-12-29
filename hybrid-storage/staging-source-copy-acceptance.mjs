@@ -5,6 +5,7 @@ import {readFile,readdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {spawn} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
+import {deflateSync} from 'node:zlib';
 import {createDriveProvider,readLimited} from './drive-provider.mjs';
 import {createOperationalTokenProvider,OPERATIONAL_SCOPE} from './google-oauth-provider.mjs';
 import {createMigrationManifest} from './migration-manifest.mjs';
@@ -12,11 +13,26 @@ import {createSupabaseVersionTransport} from './supabase-source-transport.mjs';
 import {createSupabaseStorageSource,createPgMigrationLedger,createShadowCopyWorker} from './shadow-copy-worker.mjs';
 
 const REF='rlfdvmiqkbitetatxkju', URL_SB='https://'+REF+'.supabase.co';
-const BUCKET='flyer-shared-assets', REALM='hybrid-source-copy-acceptance-v1', MIME='application/json';
+const BUCKET='flyer-shared-assets', REALM='hybrid-source-copy-acceptance-v1', MIME='image/png';
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(x);
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{8,200}$/.test(x);
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const assert=(yes,code)=>{if(!yes)throw Error(code);};
+// Valid 1x1 RGB PNG with a synthetic identifier in its tEXt chunk. This avoids
+// changing the staging bucket's existing image-only MIME allowlist.
+export function syntheticPng(run,variant){
+  assert(uuid(run)&&['source','denied'].includes(variant),'SOURCE_COPY_FIXTURE_INVALID');
+  const signature=Buffer.from([137,80,78,71,13,10,26,10]);
+  const chunk=(type,payload)=>{
+    const raw=Buffer.concat([Buffer.from(type,'ascii'),payload]);let crc=0xffffffff;
+    for(const b of raw){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+    const len=Buffer.alloc(4),checksum=Buffer.alloc(4);len.writeUInt32BE(payload.length);checksum.writeUInt32BE((crc^0xffffffff)>>>0);
+    return Buffer.concat([len,raw,checksum]);
+  };
+  const header=Buffer.alloc(13);header.writeUInt32BE(1,0);header.writeUInt32BE(1,4);header[8]=8;header[9]=2;
+  const rgb=variant==='source'?[0,32,96,180]:[0,180,96,32];
+  return Buffer.concat([signature,chunk('IHDR',header),chunk('tEXt',Buffer.from('Synthetic\0'+run+':'+variant)),chunk('IDAT',deflateSync(Buffer.from(rgb))),chunk('IEND',Buffer.alloc(0))]);
+}
 // Only fixed SQL templates are executed. Data is hex-encoded, never interpolated
 // as SQL syntax. No arbitrary caller-supplied SQL or function name is supported.
 export const sqlText=x=>{assert(typeof x==='string'&&x.length<=2048&&!x.includes('\0'),'SOURCE_COPY_SQL_VALUE_INVALID');return "convert_from(decode('"+Buffer.from(x).toString('hex')+"','hex'),'UTF8')";};
@@ -36,7 +52,7 @@ export function ledgerStatement(query,args,planId){
 export function fixturePolicy(run,uid){
   assert(uuid(run)&&uuid(uid),'SOURCE_COPY_SQL_UUID_INVALID');
   const name='hybrid_source_qa_'+run.replaceAll('-','');
-  const key='hybrid-source-qa/'+run+'/source.json';
+  const key='hybrid-source-qa/'+run+'/source.png';
   // Identity, exact bucket/key, server-controlled app metadata and DB-clock
   // expiry: even an interrupted local process cannot leave lasting access.
   const create='create policy '+name+' on storage.objects for select to authenticated using (bucket_id='+sqlText(BUCKET)+' and name='+sqlText(key)+' and (select auth.uid())='+sqlUUID(uid)+" and (select auth.jwt())->'app_metadata'->>'hybrid_source_copy_run'="+sqlText(run)+" and clock_timestamp() < "+sqlText(new Date(Date.now()+30*60_000).toISOString())+'::timestamptz)';
@@ -73,7 +89,7 @@ export async function runSourceCopy({pat,secret,publicKey,config,report,credenti
   const sql=async(query,readOnly=true)=>rows(await jsonRequest(mgmt+'/database/query',{method:'POST',headers:{...JSON_HEADER,Authorization:'Bearer '+pat},body:body({query,read_only:readOnly}),expected:[200,201,204],fetchImpl}),{allowEmpty:!readOnly});
   const project=await jsonRequest(mgmt,{headers:{Authorization:'Bearer '+pat},fetchImpl});
   assert(project.id===REF&&project.name==='Branchline Unified Integration Staging'&&project.status==='ACTIVE_HEALTHY','SOURCE_COPY_PROJECT_NOT_VERIFIED');
-  const pre=(await sql("select (select count(*) from storage.buckets where id='flyer-shared-assets' and not public) as private_bucket,(select count(*) from storage.objects where bucket_id='flyer-shared-assets' and name !~ '^hybrid-source-qa/[a-f0-9-]{36}/(source|denied)\\.json$') as other_objects,(select count(*) from pg_policies where schemaname='storage' and tablename='objects') as policies,(select relrowsecurity from pg_class where oid='storage.objects'::regclass) as rls,(select count(*) from pg_trigger where tgrelid='auth.users'::regclass and not tgisinternal) as auth_triggers"))[0];
+  const pre=(await sql("select (select count(*) from storage.buckets where id='flyer-shared-assets' and not public and (allowed_mime_types is null or 'image/png'=any(allowed_mime_types)) and (file_size_limit is null or file_size_limit>=1024)) as private_bucket,(select count(*) from storage.objects where bucket_id='flyer-shared-assets' and name !~ '^hybrid-source-qa/[a-f0-9-]{36}/(source|denied)\\.png$') as other_objects,(select count(*) from pg_policies where schemaname='storage' and tablename='objects') as policies,(select relrowsecurity from pg_class where oid='storage.objects'::regclass) as rls,(select count(*) from pg_trigger where tgrelid='auth.users'::regclass and not tgisinternal) as auth_triggers"))[0];
   assert(Number(pre.private_bucket)===1&&Number(pre.other_objects)===0&&Number(pre.policies)===0&&pre.rls===true&&Number(pre.auth_triggers)===0,'SOURCE_COPY_STAGING_PREFLIGHT_FAILED');
   const token=createOperationalTokenProvider({...credential,fetchImpl});
   const google=async(path,opts={})=>jsonRequest('https://www.googleapis.com'+path,{...opts,headers:{...JSON_HEADER,Authorization:'Bearer '+await token.getAccessToken()},fetchImpl});
@@ -87,9 +103,8 @@ export async function runSourceCopy({pat,secret,publicKey,config,report,credenti
   onProgress('SOURCE_COPY_STAGING_AND_PROTECTED_ROOTS_VERIFIED');
 
   const run=randomUUID(),scopeId=randomUUID(),planId=randomUUID(),email='hybrid-source-qa-'+run+'@example.invalid';
-  const password=randomBytes(32).toString('hex')+'Aa1!',key='hybrid-source-qa/'+run+'/source.json',deniedKey='hybrid-source-qa/'+run+'/denied.json';
-  const bytes=Buffer.from(body({environment:'staging',synthetic:true,run,fixture:'source-copy'}));
-  const deniedBytes=Buffer.from(body({environment:'staging',synthetic:true,run,fixture:'denied-copy'}));
+  const password=randomBytes(32).toString('hex')+'Aa1!',key='hybrid-source-qa/'+run+'/source.png',deniedKey='hybrid-source-qa/'+run+'/denied.png';
+  const bytes=syntheticPng(run,'source'),deniedBytes=syntheticPng(run,'denied');
   const hash=sha(bytes),sourceRealm='staging-source-'+run,targetKey='synthetic/'+run;
   const admin=(suffix,method='GET',payload)=>jsonRequest(URL_SB+'/auth/v1/admin'+suffix,{method,headers:{...JSON_HEADER,apikey:secret},body:payload===undefined?undefined:body(payload),expected:[200,201],fetchImpl});
   const upload=async(k,b)=>jsonRequest(URL_SB+'/storage/v1/object/'+BUCKET+'/'+k,{method:'POST',headers:{apikey:secret,'User-Agent':JSON_HEADER['User-Agent'],'Content-Type':MIME,'x-upsert':'false'},body:b,expected:[200,201],fetchImpl});
