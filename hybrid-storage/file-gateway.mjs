@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {Buffer} from 'node:buffer';
 import {StorageError,MAX_FILE_BYTES} from './drive-provider.mjs';
 
 const APPS=new Set(['branchline','sales-tracker','megaframe','megaflyer','megapost','data-desk','workspace']);
@@ -57,10 +58,15 @@ export function createFileGateway({app,authorize,registry,drive,parentForScope,e
       const rows=await registry.list({scopeId,after,limit:limit+1});
       const items=rows.slice(0,limit).map(x=>({key:x.key,name:x.name,kind:x.kind,revision:x.revision,
         mimeType:x.mimeType,sizeBytes:x.sizeBytes,updatedAt:x.updatedAt}));
+      same(identity,await auth(session,action,key));
       await registry.audit({scopeId,actor,action,outcome:'completed'});
       return {items,next:rows.length>limit?items.at(-1).key:null};
     }
-    if(action==='usage')return registry.usage({scopeId});
+    if(action==='usage'){
+      const usage=await registry.usage({scopeId});
+      same(identity,await auth(session,action,key));
+      return usage;
+    }
     if(action==='read') {
       const object=await getObject(scopeId,key);
       const bytes=await drive.read(object);
@@ -81,7 +87,10 @@ export function createFileGateway({app,authorize,registry,drive,parentForScope,e
     } else hash=digest(JSON.stringify([action,key,expectedRevision]));
     const operationAction=action==='write'?(expectedRevision==='0'?'upload':'version'):action;
     const reservation=await registry.reserve({scopeId,actor,requestId,requestHash:hash,action:operationAction});
-    if(reservation.state==='committed')return reservation.result;
+    if(reservation.state==='committed'){
+      same(identity,await auth(session,action,key));
+      return reservation.result;
+    }
     if(reservation.state==='conflict')fail('IDEMPOTENCY_CONFLICT',409);
     if(reservation.state==='busy')fail('OPERATION_BUSY',409,true);
     if(reservation.state!=='reserved'||!uuid(reservation.lease))fail('OPERATION_UNAVAILABLE',409);
