@@ -384,11 +384,17 @@
     });
   }
 
+  // Retry only transient read timeouts, never writes or permission failures.
   async function fetchInventoryRpc(name, orders, inventoryClient) {
-    const result = await fetchPagedRows(offset => {
-      let query = inventoryClient.rpc(name);
-      orders.forEach(column => { query = query.order(column); });
-      return query.range(offset, offset + 999);
+    const result = await fetchPagedRows(async offset => {
+      for (let attempt = 0; ; attempt++) {
+        let query = inventoryClient.rpc(name);
+        orders.forEach(column => { query = query.order(column); });
+        const page = await query.range(offset, offset + 999);
+        if (!page.error || attempt >= 2 ||
+            (page.error.code !== "57014" && !/statement timeout/i.test(page.error.message || ""))) return page;
+        await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+      }
     });
     if (result.error) {
       const message = new Error(`${name}: ${result.error.message}`);
@@ -398,10 +404,23 @@
     return result.data;
   }
 
-  async function loadInventoryData(inventoryClient, onProgress = () => {}) {
+  async function loadInventoryData(inventoryClient, onProgress = () => {}, sharedSalesCatalog = null) {
     const fetchAll = (...args) => fetchAllFrom(inventoryClient, ...args);
+    // PS/AE branch catalog already comes from the RLS-protected products read.
+    // Reuse its exact rows (including SRP) on initial load instead of paging the
+    // entire inventory RPC and the same prices again. Other roles retain their
+    // original inventory permissions and manager-only missing-SRP indicator.
+    const salesBranch = currentProfile.branch_id;
+    const shared = sharedSalesCatalog && ["ps", "ae"].includes(currentProfile.role) && salesBranch
+      ? Promise.resolve(sharedSalesCatalog).then(result => {
+          const rows = checkResult(result, "Unable to load shared branch catalog");
+          if (rows.some(row => row.branch_id !== salesBranch)) throw new Error("Unexpected branch in sales catalog");
+          return result;
+        }) : null;
     const requests = [
-      fetchInventoryRpc("inventory_catalog", ["branch_id", "barcode"], inventoryClient),
+      shared ? shared.then(result => result.data.map(({ branch_id, barcode, model_description, brand, category, sub_category }) =>
+        ({ branch_id, barcode, model_description, brand, category, sub_category, missing_srp: false })))
+        : fetchInventoryRpc("inventory_catalog", ["branch_id", "barcode"], inventoryClient),
       fetchAll("inventory_stock", "*", [["branch_id", true], ["barcode", true]]),
       fetchAll("inventory_serials", "*", [["branch_id", true], ["barcode", true], ["serial", true]]),
       fetchAll("inventory_snapshots", "*", [["imported_at", false], ["id", true]]),
@@ -411,9 +430,9 @@
       currentProfile.role === "admin" ? fetchAll("inventory_branch_users", "*", [["user_id", true], ["branch_id", true]]) : { data: [], error: null },
       fetchAll("inventory_transfer_batches", "*", [["requested_at", false], ["id", true]]),
       fetchInventoryRpc("inventory_sales_serials", ["branch_id", "barcode", "serial"], inventoryClient),
-      ["ps", "ae", "manager", "district_manager", "admin"].includes(currentProfile.role)
+      shared || (["ps", "ae", "manager", "district_manager", "admin"].includes(currentProfile.role)
         ? fetchAll("products", "branch_id,barcode,srp", [["branch_id", true], ["barcode", true]], query => query.eq("active", true))
-        : { data: [], error: null },
+        : { data: [], error: null }),
     ];
     let completed = 0;
     const [catalog, stock, serials, snapshots, transfers, events, destinations, assignments, batches, salesSerials, prices] = await Promise.all(
@@ -644,9 +663,6 @@
       // Independent context reads overlap sales retrieval. No cached financial data or permission bypass.
       const contextRequest = Promise.all([loadClimateContext(client), loadEventCalendar(client)]).then(data => ({data,error:null}), error => ({data:null,error}));
       const deliveryRequest = fetchAll("sale_delivery_guaranties", "sale_id,amount", [["sale_id", true]]);
-      const inventoryRequest = loadInventoryData(client).then(
-        data => ({ data, error: null }),
-        error => ({ data: null, error }));
       const psDashboardMonth = ui.period === "day"
         ? periodDay().slice(0, 7)
         : ui.month || currentMonth();
@@ -659,6 +675,10 @@
         }
         return fetchAll("products", "id,branch_id,barcode,model_description,brand,category,sub_category,active,srp", [["model_description", true], ["id", true]], query => (catalogBranch ? query.eq("branch_id", catalogBranch) : query).eq("active", true));
       })();
+      const inventoryRequest = loadInventoryData(client, undefined,
+        !isDemoLoad && isPsUser && profile.branch_id ? catalogRequest : null).then(
+        data => ({ data, error: null }),
+        error => ({ data: null, error }));
       const requests = [
         fetchAll("branches", "id,name,district_id,code,transfer_sequence", [["name", true], ["id", true]]),
         fetchAll("districts", "id,name", [["name", true], ["id", true]]),
@@ -833,8 +853,8 @@
           ? "Apply the inventory database update and reload."
           : error.code === "57014" || /statement timeout/i.test(error.message)
             ? /inventory_catalog:/.test(error.message)
-              ? "The inventory catalog query timed out. Ask your administrator to apply the catalog performance update (20261110000000), then reload."
-              : "The inventory data query timed out. Ask your administrator to apply the inventory read performance update (20261117000000), then reload."
+              ? "The inventory catalog query timed out. Reload to retry. If it persists, notify your administrator."
+              : "The inventory data query timed out. Reload to retry. If it persists, notify your administrator."
             : "Reload to retry. If this continues, share this error with your administrator.";
         liveData.inventoryError = `Inventory is unavailable: ${error.message}. ${advice}`;
       }
@@ -6844,9 +6864,14 @@
             const selected = serials.get(product?.barcode) || [];
             const manual = manualModes.has(product?.barcode);
             const eligible = eligibleStockEntryException(stock, row) && !manual;
-            const key = `${product?.barcode}:${qty}:${manual}:${eligible}:${selected.join("|")}`;
+            const inventoryReady = !liveData.inventoryPending && !liveData.inventoryError;
+            const key = `${product?.barcode}:${qty}:${manual}:${eligible}:${selected.join("|")}:${inventoryReady}`;
             if (host.dataset.key === key) return;
             host.dataset.key = key;
+            if (!inventoryReady) {
+              host.innerHTML = product ? "<small>Inventory temporarily unavailable · stock not verified</small>" : "";
+              return;
+            }
             host.innerHTML = manual ? `<div class="manual-sale-serials">${Array.from({ length: Number.isInteger(qty) && qty > 0 ? Math.min(qty, 1000) : 0 }, (_, index) =>
               `<label class="field"><span>Serial number · unit ${index + 1}</span><input data-manual-serial="${index}" data-barcode="${escapeHTML(product.barcode)}" list="manual-options-${escapeHTML(product.barcode)}" autocomplete="off" required value="${escapeHTML(selected[index] || "")}"></label>`).join("")}
               <datalist id="manual-options-${escapeHTML(product.barcode)}">${inventorySaleUnitsFor(saleBranch, product.barcode, sale?.id).map(unit => `<option value="${escapeHTML(unit.serial)}"></option>`).join("")}</datalist>
@@ -7225,6 +7250,7 @@
         const regularLines = rows.filter(row => !row.promotion_component).map(({ promotion_component, ...row }) => row);
         if (new Set(regularLines.map(row => row.barcode)).size !== regularLines.length) throw new Error("Use one item line per barcode and increase its quantity instead of repeating the product.");
         if (liveData.inventoryError) throw new Error(liveData.inventoryError);
+        if (liveData.inventoryPending) throw new Error("Inventory is still loading. Wait for stock verification before saving.");
         const serialPayload = form.serialPayload();
         const groups = form.saleGroups();
         for (const { barcode, qty } of groups) {

@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "branchline-shell-v206-web-2026120807";
+const CACHE_NAME = "branchline-shell-v207-web-2026122901";
 const APP_SHELL_URLS = [
   "./",
   "./index.html",
@@ -37,7 +37,7 @@ const APP_SHELL_URLS = [
   "./styles.css?v=apps-hub-20261119",
   "./styles.css?v=ps-assist-link-20261121",
   "./auth-app.js",
-  "./auth-app.js?v=2026120807",
+  "./auth-app.js?v=2026122901",
   "./ps-certificates.mjs",
   "./management-reports.mjs",
   "./management-charts.mjs",
