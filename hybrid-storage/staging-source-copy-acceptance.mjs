@@ -68,8 +68,18 @@ async function jsonRequest(url,{method='GET',headers={},body,expected=[200],fetc
 const body=x=>JSON.stringify(x);
 const JSON_HEADER={'Content-Type':'application/json','User-Agent':'BranchlineHybridStorage-SourceCopyQA/1.0'};
 function rows(x,{allowEmpty=false}={}){if(x===null&&allowEmpty)return [];const r=Array.isArray(x)?x:x?.result??x?.rows??x?.data;assert(Array.isArray(r),'SOURCE_COPY_SQL_RESPONSE_INVALID');return r;}
-async function mustDeny(url,headers,fetchImpl=fetch){
+export async function mustDeny(url,headers,fetchImpl=fetch){
   const r=await fetchImpl(url,{headers,redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(20_000)});
+  if(r.status===400){
+    // Legacy hosted Storage returns HTTP 400 for a concealed object even when
+    // its body reports 404/not_found. Never accept a generic 400: the exact
+    // synthetic object must already have been independently verified to exist.
+    let data;
+    try{data=JSON.parse((await readLimited(r,4096)).toString('utf8'));}catch{throw Error('SOURCE_COPY_DENIAL_UNVERIFIED');}
+    const status=data?.statusCode;
+    assert((status===404||status==='404')&&data?.error==='not_found'&&data?.message==='Object not found','SOURCE_COPY_DENIAL_UNVERIFIED');
+    return;
+  }
   await r.body?.cancel().catch(()=>{});
   assert([401,403,404].includes(r.status),'SOURCE_COPY_DENIAL_UNVERIFIED');
 }
