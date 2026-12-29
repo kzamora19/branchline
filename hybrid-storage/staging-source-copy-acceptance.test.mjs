@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {fixturePolicy,ledgerStatement,runSourceCopy,sqlText} from './staging-source-copy-acceptance.mjs';
+import {inflateSync} from 'node:zlib';
+import {fixturePolicy,ledgerStatement,runSourceCopy,sqlText,syntheticPng} from './staging-source-copy-acceptance.mjs';
 const scope='https://www.googleapis.com/auth/drive.file';
 const ref='rlfdvmiqkbitetatxkju';
 const owner='ownerPermission1',root='stagingRoot1',myRoot='myDriveRoot1',app='megaFlyerApp1',production='productionRoot1';
@@ -35,9 +36,25 @@ test('temporary policy is SELECT-only, UUID-bound, exact path and expiring',()=>
   assert.match(p.create,/auth\.jwt\(\)/);
   assert.match(p.create,/clock_timestamp\(\) </);
   assert.ok(p.create.includes(sqlText('flyer-shared-assets'))&&p.create.includes(sqlText(p.key))&&p.create.includes(sqlText(run)));
-  assert.equal(p.key,'hybrid-source-qa/'+run+'/source.json');
+  assert.equal(p.key,'hybrid-source-qa/'+run+'/source.png');
   assert.equal(p.drop,'drop policy if exists '+p.name+' on storage.objects');
   assert.throws(()=>fixturePolicy('invalid; drop policy x',uid),/UUID_INVALID/);
+});
+test('source and denied fixtures are distinct valid tiny PNG images with decoded pixels',()=>{
+  const run=randomUUID(),source=syntheticPng(run,'source'),denied=syntheticPng(run,'denied');
+  assert.ok(!source.equals(denied)&&source.length<1024&&denied.length<1024);
+  for(const [b,expected] of [[source,[0,32,96,180]],[denied,[0,180,96,32]]]){
+    assert.deepEqual([...b.subarray(0,8)],[137,80,78,71,13,10,26,10]);
+    const chunks=[];let p=8;
+    while(p<b.length){
+      const n=b.readUInt32BE(p),type=b.subarray(p+4,p+8).toString('ascii'),data=b.subarray(p+8,p+8+n);
+      chunks.push([type,data]);p+=12+n;
+    }
+    assert.equal(p,b.length);
+    assert.deepEqual(chunks.map(x=>x[0]),['IHDR','tEXt','IDAT','IEND']);
+    assert.equal(chunks[0][1].readUInt32BE(0),1);assert.equal(chunks[0][1].readUInt32BE(4),1);
+    assert.deepEqual([...inflateSync(chunks[2][1])],expected);
+  }
 });
 test('invalid production config is refused before any network I/O',async()=>{
   let calls=0;
