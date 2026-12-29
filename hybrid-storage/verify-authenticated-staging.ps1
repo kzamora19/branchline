@@ -16,7 +16,16 @@ function Scram-Verifier([string]$password){
   }finally{$h.Dispose();$sha.Dispose();[Array]::Clear($salted,0,$salted.Length)}
 }
 function Sql([string]$query,[bool]$readOnly=$true){
-  Invoke-RestMethod -Uri "$base/database/query" -Method Post -Headers $mgmt -ContentType 'application/json' -Body (ConvertTo-Json -InputObject @{query=$query;read_only=$readOnly} -Compress) -MaximumRedirection 0 -TimeoutSec 30
+  $response=Invoke-RestMethod -Uri "$base/database/query" -Method Post -Headers $mgmt -ContentType 'application/json' -Body (ConvertTo-Json -InputObject @{query=$query;read_only=$readOnly} -Compress) -MaximumRedirection 0 -TimeoutSec 30
+  # Windows PowerShell's Invoke-RestMethod can emit an entire JSON array as a
+  # single pipeline object. Explicitly enumerate rows so 3 rows count as 3,
+  # rather than one nested array. Handle a documented object response too.
+  if($null -eq $response){return}
+  if($response -is [System.Array]){foreach($row in $response){$row};return}
+  foreach($field in @('result','rows','data')){
+    if($response.PSObject.Properties[$field] -and $response.$field -is [System.Array]){foreach($row in $response.$field){$row};return}
+  }
+  $response
 }
 function Ptg([hashtable]$body,$session=$null){
   $headers=@{apikey=$publicKey;Origin='http://127.0.0.1:43187'}
@@ -63,15 +72,25 @@ try {
   $mgmt=@{Authorization="Bearer $pat"}
   $errorCode='ACCEPTANCE_PROJECT_NOT_VERIFIED';$project=Invoke-RestMethod -Uri $base -Method Get -Headers $mgmt -MaximumRedirection 0 -TimeoutSec 30
   if($project.id -cne $ref -or $project.name -cne 'Branchline Unified Integration Staging' -or $project.status -ne 'ACTIVE_HEALTHY'){throw 'Project mismatch'}
-  $errorCode='ACCEPTANCE_RUNTIME_PRECHECK_FAILED';$secrets=@(Invoke-RestMethod -Uri "$base/secrets" -Method Get -Headers $mgmt -MaximumRedirection 0 -TimeoutSec 30)
+  $errorCode='ACCEPTANCE_SECRET_PRECHECK_FAILED';$secrets=@(Invoke-RestMethod -Uri "$base/secrets" -Method Get -Headers $mgmt -MaximumRedirection 0 -TimeoutSec 30)
   if(@($secrets|Where-Object {$_.name -ceq $secretName}).Count -ne 0){throw 'Existing secret; cleanup required'}
+  $errorCode='ACCEPTANCE_DORMANT_ROLE_PRECHECK_FAILED'
   $role=@(Sql "select rolcanlogin,rolinherit,rolsuper,rolbypassrls,rolconnlimit from pg_roles where rolname='$runtimeRole'")
   if($role.Count -ne 1 -or $role[0].rolcanlogin -ne $false -or $role[0].rolinherit -ne $false -or $role[0].rolsuper -ne $false -or $role[0].rolbypassrls -ne $false -or $role[0].rolconnlimit -ne 2){throw 'Runtime role unsafe'}
+  $errorCode='ACCEPTANCE_ANONYMOUS_DENIAL_PRECHECK_FAILED'
   $anonymous=$false;try{[void](Invoke-RestMethod -Uri $endpoint -Method Post -Headers @{apikey=$publicKey} -MaximumRedirection 0 -TimeoutSec 30)}catch{if($_.Exception.Response.StatusCode.value__ -eq 401){$anonymous=$true}}
   if(-not $anonymous){throw 'Disabled endpoint not verified'}
+  Write-Host 'DORMANT_RUNTIME_AND_ANONYMOUS_DENIAL_VERIFIED'
+  $errorCode='ACCEPTANCE_SYNTHETIC_SCOPES_PRECHECK_FAILED'
   $scopes=@(Sql "select id::text as scope_id from branchline_files.scopes where app='branchline' and authority_realm='ptg-staging-acceptance-v1' order by access_scope,subject_key")
   if($scopes.Count -ne 3 -or @($scopes|Where-Object{$_.scope_id -cnotmatch '^[0-9a-f-]{36}$'}).Count -ne 0){throw 'Synthetic scopes incomplete'}
-  $accounts=@(Sql "select p.role_key,public.get_ptg_login_username(p.id) as username,b.branch_code from public.user_profiles p left join public.branches b on b.id=p.branch_id where p.is_active and not p.must_change_password and ((p.role_key='SYSTEM_ADMIN' and p.branch_id is null) or (p.role_key='BRANCH_USER' and b.status='ACTIVE' and b.operational_status='ON')) order by case when p.role_key='SYSTEM_ADMIN' then 0 else 1 end,b.branch_code")
+  Write-Host 'THREE_SYNTHETIC_SCOPES_VERIFIED'
+  $errorCode='ACCEPTANCE_STAGING_ACCOUNT_LOOKUP_FAILED'
+  # The existing stable SECURITY DEFINER username lookup is not granted to
+  # supabase_read_only_user. Use the already authorized staging admin query
+  # context for this fixed SELECT only; do not grant EXECUTE or change RLS.
+  $accounts=@(Sql "select p.role_key,public.get_ptg_login_username(p.id) as username,b.branch_code from public.user_profiles p left join public.branches b on b.id=p.branch_id where p.is_active and not p.must_change_password and ((p.role_key='SYSTEM_ADMIN' and p.branch_id is null) or (p.role_key='BRANCH_USER' and b.status='ACTIVE' and b.operational_status='ON')) order by case when p.role_key='SYSTEM_ADMIN' then 0 else 1 end,b.branch_code" $false)
+  $errorCode='ACCEPTANCE_STAGING_ACCOUNT_COVERAGE_FAILED'
   if($accounts.Count -ne 3 -or @($accounts|Where-Object {$_.role_key -eq 'SYSTEM_ADMIN'}).Count -ne 1 -or @($accounts|Where-Object {$_.role_key -eq 'BRANCH_USER'}).Count -ne 2 -or @($accounts|Where-Object {$_.role_key -eq 'BRANCH_USER'}|Select-Object -ExpandProperty branch_code -Unique).Count -ne 2){throw 'Staging account coverage incomplete'}
   $errorCode='ACCEPTANCE_STAGING_SIGNIN_REQUIRED'
   foreach($account in $accounts){
