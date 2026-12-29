@@ -35,10 +35,16 @@ function Ptg([hashtable]$body,$session=$null){
   Invoke-RestMethod -Uri "$url/functions/v1/ptg-auth" -Method Post -Headers $headers -ContentType 'application/json' -Body (ConvertTo-Json -InputObject $body -Compress) -MaximumRedirection 0 -TimeoutSec 30
 }
 function AuthAdmin([string]$suffix,[string]$method,$body=$null){
-  if($stagingSecret -cnotmatch '^sb_secret_[A-Za-z0-9_-]+$' -or $suffix -cnotmatch '^/users(?:/[0-9a-f-]{36})?$' -or $method -notin @('Post','Get','Put')){throw 'Invalid temporary Auth operation'}
-  $args=@{Uri="$url/auth/v1/admin$suffix";Method=$method;Headers=@{apikey=$stagingSecret};MaximumRedirection=0;TimeoutSec=30}
+  if($url -cne 'https://rlfdvmiqkbitetatxkju.supabase.co' -or $stagingSecret -cnotmatch '^sb_secret_[A-Za-z0-9_-]+$' -or $suffix -cnotmatch '^/users(?:/[0-9a-f-]{36})?$' -or $method -notin @('Post','Get','Put')){throw 'Invalid temporary Auth operation'}
+  # This is a local non-browser administrative client. Windows PowerShell 5.1's
+  # default Mozilla-based User-Agent can be mistaken for a browser, where
+  # Supabase correctly denies secret API keys. Identify the actual client.
+  $args=@{Uri="$url/auth/v1/admin$suffix";Method=$method;Headers=@{apikey=$stagingSecret};UserAgent='BranchlineHybridStorage-StagingAcceptance/1.0';MaximumRedirection=0;TimeoutSec=30}
   if($null -ne $body){$args.ContentType='application/json';$args.Body=ConvertTo-Json -InputObject $body -Depth 5 -Compress}
-  Invoke-RestMethod @args
+  try{Invoke-RestMethod @args}catch{
+    if($_.Exception.Response.StatusCode.value__ -eq 401){Write-Host 'STAGING_AUTH_ADMIN_KEY_REJECTED: confirm the key belongs to the exact staging project and is active.'}
+    throw
+  }
 }
 function Acceptance($session,[string]$phase){
   $headers=@{apikey=$publicKey;Authorization="Bearer $($session.authSession.accessToken)";'x-ptg-session-id'=$session.appSessionId;'x-branchline-acceptance-key'=$operatorKey}
