@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {inflateSync} from 'node:zlib';
-import {fixturePolicy,ledgerStatement,runSourceCopy,sqlText,syntheticPng,mustDeny} from './staging-source-copy-acceptance.mjs';
+import {fixturePolicy,ledgerStatement,runSourceCopy,sqlText,syntheticPng,mustDeny,revokeFixtureSession} from './staging-source-copy-acceptance.mjs';
 const scope='https://www.googleapis.com/auth/drive.file';
 const ref='rlfdvmiqkbitetatxkju';
 const owner='ownerPermission1',root='stagingRoot1',myRoot='myDriveRoot1',app='megaFlyerApp1',production='productionRoot1';
@@ -89,6 +89,7 @@ test('an interrupted synthetic upload still bans the exact marker-bound temporar
     if(u.endsWith('/database/query')){
       const q=JSON.parse(o.body).query;
       if(q.includes('private_bucket'))return json([{private_bucket:1,other_objects:0,policies:0,rls:true,auth_triggers:0}]);
+      if(q.includes('as unrevoked_refresh'))return json([{sessions:0,unrevoked_refresh:0}]);
       if(q.includes('public.user_profiles'))return json([{n:0}]);
       if(q.includes('from auth.users'))return json([{id:uid}]);
       throw Error('Unexpected SQL');
@@ -134,4 +135,20 @@ test('legacy HTTP 400 is denied only for the exact concealed-object error',async
   await assert.rejects(mustDeny(url,{},async()=>json({statusCode:'404',error:'not_found',message:'Object not found'},200)),/DENIAL_UNVERIFIED/);
   await assert.rejects(mustDeny(url,{},async()=>json({},503)),/DENIAL_UNVERIFIED/);
   for(const status of [401,403,404])await mustDeny(url,{},async()=>json({},status));
+});
+
+test('temporary session revocation orders logout before ban, then validates database state',async()=>{
+  const order=[];
+  await revokeFixtureSession({signOut:async()=>order.push('logout'),disable:async()=>order.push('ban'),verifyNoSessions:async()=>{order.push('verify');return true;}});
+  assert.deepEqual(order,['logout','ban','verify']);
+});
+test('failed logout still bans the account but fails if an Auth session or refresh token remains',async()=>{
+  const order=[];
+  await assert.rejects(revokeFixtureSession({signOut:async()=>{order.push('logout');throw Error('HTTP_403');},disable:async()=>order.push('ban'),verifyNoSessions:async()=>{order.push('verify');return false;}}),/SESSION_CLEANUP_FAILED/);
+  assert.deepEqual(order,['logout','ban','verify']);
+});
+test('no acquired token still requires independently verified absence of sessions',async()=>{
+  let banned=false;
+  await assert.rejects(revokeFixtureSession({signOut:null,disable:async()=>{banned=true;},verifyNoSessions:async()=>false}),/SESSION_CLEANUP_FAILED/);
+  assert.equal(banned,true);
 });
