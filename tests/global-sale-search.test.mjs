@@ -33,3 +33,45 @@ test("normal sale submit checks and manual late-sale confirmation stay separate 
  assert.match(source,/form\.elements\.show_unavailable\.checked && stock\?\.serialized === false && stock\.quantity === 0/);
  assert.match(source,/data-confirm-manual required/);
 });
+
+test("PS and AE initial inventory reuse the scoped product catalog without catalog RPC or price re-read",async()=>{
+ const calls=[];
+ const product={branch_id:"santiago",barcode:"00053845",model_description:"Vacuum cleaner",brand:"Test",category:"Appliance",sub_category:"Cleaning",srp:4870};
+ const inventoryClient={
+   rpc(name){calls.push(name);return query();},
+   from(name){calls.push(name);return query();}
+ };
+ function query(){return {select(){return this;},order(){return this;},range(){return Promise.resolve({data:[],error:null});}};}
+ const from=source.indexOf("  async function fetchPagedRows(");
+ const to=source.indexOf("  async function refreshInventoryData(",from);
+ const load=Function("currentProfile","managesInventory","checkResult",source.slice(from,to)+"\nreturn loadInventoryData;");
+ const check=(result,label)=>{if(result.error)throw Error(label+": "+result.error.message);return result.data;};
+ for(const role of ["ps","ae"]){
+   calls.length=0;
+   const loader=load({role,branch_id:"santiago"},()=>false,check);
+   const result=await loader(inventoryClient,undefined,Promise.resolve({data:[product],error:null}));
+   assert.deepEqual(result.inventoryCatalog,[{...product,missing_srp:false}]);
+   assert.ok(!calls.includes("inventory_catalog"));
+   assert.ok(!calls.includes("products"));
+   assert.ok(calls.includes("inventory_stock"));
+   assert.ok(calls.includes("inventory_serials"));
+   await assert.rejects(loader(inventoryClient,undefined,Promise.resolve({data:[{...product,branch_id:"other"}],error:null})),/Unexpected branch/);
+ }
+});
+test("inventory RPC retries only transient read timeouts",async()=>{
+ const start=source.indexOf("  async function fetchPagedRows(");
+ const end=source.indexOf("  async function loadInventoryData(",start);
+ const fetch=Function("setTimeout",source.slice(start,end)+"\nreturn fetchInventoryRpc;")(resolve=>resolve());
+ let attempts=0;
+ const rpc=error=>({rpc(){return {order(){return this;},range(){attempts++;return Promise.resolve(attempts===1?{data:null,error}:{data:[{barcode:"1"}],error:null});}};}});
+ assert.deepEqual(await fetch("inventory_catalog",["barcode"],rpc({code:"57014",message:"canceling statement due to statement timeout"})),[{barcode:"1"}]);
+ assert.equal(attempts,2);
+ attempts=0;
+ await assert.rejects(fetch("inventory_catalog",["barcode"],rpc({code:"42501",message:"permission denied"})),/permission denied/);
+ assert.equal(attempts,1);
+});
+test("unverified inventory cannot be submitted and is not described as uninitialized",()=>{
+ assert.match(source,/if \(liveData\.inventoryPending\) throw new Error\("Inventory is still loading/);
+ assert.match(source,/Inventory temporarily unavailable · stock not verified/);
+ assert.match(source,/if \(liveData\.inventoryError\) throw new Error\(liveData\.inventoryError\)/);
+});
