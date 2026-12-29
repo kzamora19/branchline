@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createPtgStagingReader,bindPtgStagingAcceptance,ACCEPTANCE_REALM} from './ptg-staging-authority.mjs';
+const url='https://abcdefghijklmnopqrst.supabase.co',actor='11111111-1111-1111-1111-111111111111',session='22222222-2222-2222-2222-222222222222';
+const creds={authorization:'Bearer synthetic.jwt.value',appSessionId:session};
+const account={role:'BRANCH_USER',legacyRole:'TEAM LEADER',branchCode:'TEST-A',mustChangePassword:false};
+const identity={actor,sessionId:session,role:account.role,legacyRole:account.legacyRole,branchCode:account.branchCode};
+function setup({user={id:actor},reply={ok:true,account},userStatus=200,sessionStatus=200}={}){
+  const calls=[];const read=createPtgStagingReader({runtimeUrl:url,expectedStagingUrl:url,publishableKey:'public-key',fetchImpl:async(path,init)=>{
+    calls.push({path,init});return path.endsWith('/auth/v1/user')?Response.json(user,{status:userStatus}):Response.json(reply,{status:sessionStatus});}});
+  return {read,calls};
+}
+test('requires both real auth identity and verified existing app session',async()=>{const s=setup();assert.deepEqual(await s.read(creds),identity);assert.equal(s.calls.length,2);assert.equal(s.calls[1].init.headers['x-ptg-session-id'],session);assert.equal(s.calls[1].init.headers.Origin,'http://127.0.0.1:43187');assert.equal(s.calls[1].init.redirect,'error');assert.deepEqual(JSON.parse(s.calls[1].init.body),{action:'session'});});
+test('reject anonymous Auth and application-session denial',async()=>{for(const opts of [{user:{id:actor,is_anonymous:true}},{userStatus:401},{sessionStatus:403},{reply:{ok:false}},{reply:{ok:true,account:{...account,mustChangePassword:true}}}]){const s=setup(opts);assert.equal(await s.read(creds),null);}});
+test('reject malformed session or authorization before calling provider',async()=>{const s=setup();assert.equal(await s.read({...creds,appSessionId:'bad'}),null);assert.equal(await s.read({...creds,authorization:'Bearer bad\n'}),null);assert.equal(s.calls.length,0);});
+test('fail closed for unexpected upstream response and different project',async()=>{const s=setup({sessionStatus:500});await assert.rejects(s.read(creds),/STAGING_AUTHORITY_UNAVAILABLE/);assert.throws(()=>createPtgStagingReader({runtimeUrl:url,expectedStagingUrl:'https://zyxwvutsrqponmlkjihg.supabase.co',publishableKey:'public-key'}),/STAGING_AUTHORITY_UNAVAILABLE/);});
+test('scoped binding excludes other apps and non-synthetic keys',async()=>{const b=await bindPtgStagingAcceptance({readIdentity:async()=>identity,credentials:creds});const input={app:'branchline',session:b.internalSession,action:'write',key:`acceptance/${session}/one`};assert.equal((await b.authorize(input)).realm,ACCEPTANCE_REALM);assert.equal(b.access.subjectKey,'TEST-A');assert.equal(await b.authorize({...input,app:'megaframe'}),null);assert.equal(await b.authorize({...input,key:'imports/real.csv'}),null);assert.equal(await b.authorize({...input,session:'untrusted'}),null);});
+test('admin synthetic company scope never implies branch data access',async()=>{const b=await bindPtgStagingAcceptance({readIdentity:async()=>({...identity,role:'SYSTEM_ADMIN',branchCode:null}),credentials:creds});assert.equal(b.access.scopeType,'company');assert.equal(b.access.subjectKey,'synthetic-admin');});
+test('recheck denies revoked, changed actor, branch, session, role and legacy role',async()=>{for(const next of [null,{...identity,actor:session},{...identity,branchCode:'TEST-B'},{...identity,sessionId:actor},{...identity,role:'BRANCH_ADMIN'},{...identity,legacyRole:'PS'}]){let n=0;const b=await bindPtgStagingAcceptance({readIdentity:async()=>n++===0?identity:next,credentials:creds});assert.equal(await b.authorize({app:'branchline',session:b.internalSession,action:'list'}),null);}});
+test('unrecognized roles and missing branch access fail closed',async()=>{for(const bad of [{...identity,role:'OTHER'},{...identity,branchCode:null},{...identity,role:'SYSTEM_ADMIN'}])await assert.rejects(bindPtgStagingAcceptance({readIdentity:async()=>bad,credentials:creds}),/ACCESS_DENIED/);});
