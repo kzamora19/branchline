@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {createFlyerLibraryParity} from './flyer-library-parity.mjs';
+import {createFlyerLibraryParity,createFlyerScopedReceiptClient} from './flyer-library-parity.mjs';
 import {createFlyerResourceSource} from './flyer-resource-source.mjs';
 
 const actorId='11111111-1111-4111-8111-111111111111';
@@ -11,7 +11,7 @@ const blobId='44444444-4444-4444-8444-444444444444';
 const scopeId='55555555-5555-4555-8555-555555555555';
 const versionId='66666666-6666-4666-8666-666666666666';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-function fixture({kind='photo-original',enabled=true,environment='staging',roleKey='BRANCH_USER',legacyRole='TEAM LEADER'}={}){
+function fixture({kind='photo-original',enabled=true,environment='staging',roleKey='BRANCH_USER',legacyRole='TEAM LEADER',useScoped=false,dbRole='branchline_flyer_parity_staging',receiptError=false}={}){
   const bytes=Buffer.from('synthetic staged image bytes');
   const asset=kind==='shared-asset',thumb=kind==='photo-thumbnail';
   const mimeType=thumb?'image/webp':'image/png',digest=sha(bytes);
@@ -54,11 +54,27 @@ function fixture({kind='photo-original',enabled=true,environment='staging',roleK
     shadowReads++;assert.deepEqual(spec,{fileId:'test-drive-file-id',parentId:scope.parentId,sha256:digest,sizeBytes:bytes.length,mimeType});shadowHook();return shadowBytes;
   }};
   const authorize=async a=>{authCalls++;assert.deepEqual(a,{kind,resourceId});authHook(authCalls);return {...identity}};
-  const parity=createFlyerLibraryParity({environment,enabled,sourceClient,registryClient,source,drive,authorize});
+  const transactionLog=[];
+  const pool={async connect(){transactionLog.push('connect');return {
+    async query(sql,args){
+      if(sql==='begin read only'||sql==='commit'||sql==='rollback'){transactionLog.push(sql);return {rows:[]};}
+      if(sql.startsWith('select current_user')){transactionLog.push('check-role');return {rows:[{role:dbRole,read_only:'on'}]};}
+      if(sql.includes("set_config('branchline_flyer.scope_id'")){
+        transactionLog.push('set-local-context');
+        assert.equal(args.length,9);assert.equal(args[0],scopeId);assert.equal(args.at(-1),scope.parentId);
+        assert.equal(args[1],'test-source');assert.equal(args[2],address.bucket);assert.equal(args[3],key);
+        return {rows:[]};
+      }
+      transactionLog.push('read-receipt');if(receiptError)throw Error('mock private DB error');
+      return registryClient.query(sql,args);
+    },
+    release(discard){transactionLog.push(discard?'discard':'release');}
+  }}};
+  const parity=createFlyerLibraryParity({environment,enabled,sourceClient,registryClient:useScoped?createFlyerScopedReceiptClient({pool}):registryClient,source,drive,authorize});
   return {parity,identity,row,base,run:()=>parity.check({kind,resourceId}),setResource:v=>resource=v,setResourceRows:v=>resourceRows=v,
     setReceiptCount:v=>receiptCount=v,setReceiptPatch:v=>receiptPatch=v,setReadBytes:v=>readBytes=v,setShadowBytes:v=>shadowBytes=v,
     setAuthHook:f=>authHook=f,setSourceHook:f=>sourceHook=f,setShadowHook:f=>shadowHook=f,
-    counters:()=>({authCalls,sourceQueries,registryQueries,sourceReads,shadowReads}),bytes,resource};
+    counters:()=>({authCalls,sourceQueries,registryQueries,sourceReads,shadowReads}),bytes,resource,transactionLog};
 }
 test('parity refuses production and is disabled by default',async()=>{
   assert.throws(()=>fixture({environment:'production'}),/STAGING_PARITY_CONFIGURATION_INVALID/);
@@ -138,4 +154,23 @@ test('shared asset metadata changes during read invalidate parity',async()=>{
 test('provider exceptions cannot expose credentials or raw provider responses',async()=>{
   const f=fixture();f.setShadowHook(()=>{throw Error('private provider error text')});
   assert.deepEqual(await f.run(),{state:'unavailable'});
+});
+
+test('scoped receipt reader uses an exact read-only transaction and releases context',async()=>{
+  const f=fixture({useScoped:true});assert.deepEqual(await f.run(),{state:'match'});
+  assert.deepEqual(f.transactionLog,['connect','begin read only','check-role','set-local-context','read-receipt','commit','release']);
+});
+test('scoped receipt reader refuses privileged or wrong database roles',async()=>{
+  const f=fixture({useScoped:true,dbRole:'postgres'});assert.deepEqual(await f.run(),{state:'unavailable'});
+  assert.deepEqual(f.transactionLog,['connect','begin read only','check-role','rollback','discard']);
+  assert.equal(f.counters().registryQueries,0);assert.equal(f.counters().shadowReads,0);
+});
+test('scoped receipt reader rolls back and discards failed connection',async()=>{
+  const f=fixture({useScoped:true,receiptError:true});assert.deepEqual(await f.run(),{state:'unavailable'});
+  assert.deepEqual(f.transactionLog,['connect','begin read only','check-role','set-local-context','read-receipt','rollback','discard']);
+  assert.equal(f.counters().shadowReads,0);
+});
+test('scoped receipt reader rejects arbitrary SQL before opening a connection',async()=>{
+  const reader=createFlyerScopedReceiptClient({pool:{async connect(){assert.fail('unexpected DB connection')}}});
+  await assert.rejects(reader.query('select * from private_table',[]),/PARITY_QUERY_DENIED/);
 });
