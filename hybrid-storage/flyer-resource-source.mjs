@@ -101,6 +101,8 @@ export function createFlyerResourceSource({environment,enabled=false,client,sour
       app:APP,scopeType:'company',...scope});
     return Object.freeze({descriptor,base:Object.freeze({...base})});
   }
+  // Internal server planner/parity descriptor, never return it to a browser.
+  async function describeReference(address){return (await describe(address)).descriptor;}
   async function snapshot(address){
     const {descriptor:d,base}=await describe(address);
     return Object.freeze({revision:d.revision,versionId:d.versionId,etag:base.etag,sizeBytes:d.sizeBytes,mimeType:d.mimeType});
@@ -124,5 +126,5 @@ export function createFlyerResourceSource({environment,enabled=false,client,sour
     if(current.descriptor.revision!==d.revision||current.descriptor.versionId!==d.versionId||current.base.etag!==base.etag)throw changed();
     return bytes;
   }
-  return Object.freeze({snapshot,read,verifyReference});
+  return Object.freeze({snapshot,read,verifyReference,describeReference});
 }
