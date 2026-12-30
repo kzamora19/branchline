@@ -42,6 +42,44 @@ const receiptQuery=`select m.scope_id::text as "scopeId",m.source_realm as "sour
  and o.sha256=m.sha256 and o.size_bytes=m.expected_size and o.mime_type=m.mime_type
  and o.drive_parent_id=$11`;
 
+/** Transaction-local, exact-receipt DB adapter. Pool must authenticate as
+ * the dedicated staging reader, never the API service role or DB owner.
+ * Each invocation releases or discards the connection; no context survives.
+ * The SQL argument is accepted only for the fixed query above.
+ */
+export function createFlyerScopedReceiptClient({pool}={}){
+  if(typeof pool?.connect!=='function')throw Error('PARITY_POOL_REQUIRED');
+  async function query(sql,args){
+    if(sql!==receiptQuery||!Array.isArray(args)||args.length!==11||
+      !uuid(args[0])||!label(args[1])||![PHOTO,ASSET].includes(args[2])||
+      typeof args[3]!=='string'||args[3].length<1||args[3].length>256||!hex(args[4])||
+      typeof args[5]!=='string'||args[5].length<1||args[5].length>128||
+      !Number.isSafeInteger(args[6])||args[6]<1||args[6]>10*1024*1024||
+      !mimes.has(args[7])||!label(args[8])||!label(args[9])||!driveId(args[10]))throw Error('PARITY_QUERY_DENIED');
+    const c=await pool.connect();let discard=false,opened=false;
+    try{
+      await c.query('begin read only');opened=true;
+      const check=await c.query("select current_user as role,current_setting('transaction_read_only') as read_only");
+      if(check.rows?.length!==1||check.rows[0].role!=='branchline_flyer_parity_staging'||check.rows[0].read_only!=='on')
+        throw Error('PARITY_ROLE_DENIED');
+      await c.query(`select set_config('branchline_flyer.scope_id',$1,true),
+        set_config('branchline_flyer.source_realm',$2,true),set_config('branchline_flyer.bucket',$3,true),
+        set_config('branchline_flyer.source_key',$4,true),set_config('branchline_flyer.revision',$5,true),
+        set_config('branchline_flyer.target',$6,true),set_config('branchline_flyer.realm',$7,true),
+        set_config('branchline_flyer.subject',$8,true),set_config('branchline_flyer.parent_id',$9,true),
+        set_config('statement_timeout','5000',true)`,[...args.slice(0,6),...args.slice(8)]);
+      const result=await c.query(receiptQuery,args);
+      await c.query('commit');opened=false;
+      return result;
+    }catch{
+      discard=true;
+      if(opened)try{await c.query('rollback');}catch{}
+      throw Error('PARITY_RECEIPT_UNAVAILABLE');
+    }finally{c.release(discard);}
+  }
+  return Object.freeze({query});
+}
+
 function eligible(x){
   return x?.authenticated===true&&x.active===true&&x.mustChangePassword===false&&
     uuid(x.actorId)&&uuid(x.sessionId)&&
@@ -82,14 +120,14 @@ export function createFlyerLibraryParity({environment,enabled=false,sourceClient
   function validDescriptor(d,a,p){
     return !!d&&d.app===APP&&d.scopeType==='company'&&d.visibility===p.visibility&&
       sameFields(d,a,['bucket','key','referenceId','targetKey'])&&
-      /^[a-z0-9]{20}$/.test(d.projectRef)&&label(d.sourceRealm)&&hex(d.revision)&&uuid(d.versionId)&&
+      typeof d.projectRef==='string'&&/^[a-z0-9]{20}$/.test(d.projectRef)&&label(d.sourceRealm)&&hex(d.revision)&&uuid(d.versionId)&&
       uuid(d.scopeId)&&label(d.authorityRealm)&&label(d.subjectKey)&&driveId(d.parentId)&&
       Number.isSafeInteger(d.sizeBytes)&&d.sizeBytes>0&&d.sizeBytes<=p.max&&mimes.has(d.mimeType)&&
       (p.variant!=='thumbnail'||d.mimeType==='image/webp');
   }
   async function check({kind,resourceId}={}){
     if(enabled!==true)return state('disabled');
-    if(!Object.hasOwn(policies,kind)||!uuid(resourceId))return state('invalid-resource');
+    if(typeof kind!=='string'||!Object.hasOwn(policies,kind)||!uuid(resourceId))return state('invalid-resource');
     const p=policies[kind];
     const getIdentity=async()=>{
       try{const x=await authorize({kind,resourceId});return eligible(x)?Object.freeze(Object.fromEntries(identityFields.map(k=>[k,x[k]]))):null;}
@@ -110,7 +148,7 @@ export function createFlyerLibraryParity({environment,enabled=false,sourceClient
       const args=[d.scopeId,d.sourceRealm,d.bucket,d.key,d.revision,d.targetKey,d.sizeBytes,d.mimeType,d.authorityRealm,d.subjectKey,d.parentId];
       const lookup=await registryClient.query(receiptQuery,args);
       if(!Array.isArray(lookup?.rows)||lookup.rows.length!==1)return state('receipt-missing');
-      const r=lookup.rows[0];
+      const r=Object.freeze({...lookup.rows[0]});
       if(!sameFields(r,d,['scopeId','sourceRealm','bucket','key','revision','targetKey','mimeType','parentId','app','authorityRealm','scopeType','subjectKey'])||
         String(r.sizeBytes)!==String(d.sizeBytes)||!hex(r.sha256)||!driveId(r.fileId))return state('receipt-mismatch');
       if(!await currentIdentity())return state('access-changed');
