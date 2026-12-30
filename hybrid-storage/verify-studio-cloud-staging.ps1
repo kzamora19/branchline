@@ -64,14 +64,22 @@ try {
   $secure=Read-Host 'Staging-only Supabase token (hidden)' -AsSecureString;try{$pat=Reveal $secure}finally{$secure.Dispose()}
   if($pat -cnotmatch '^sbp_fc[A-Za-z0-9_-]+$'){throw 'Scoped token required'}
   $mgmt=@{Authorization="Bearer $pat"}
+  $errorCode='STUDIO_PRECHECK_PROJECT_ACCESS_FAILED'
   $project=Invoke-RestMethod -Uri $base -Method Get -Headers $mgmt -MaximumRedirection 0 -TimeoutSec 30
   if($project.id -cne $ref -or $project.name -cne 'Branchline Unified Integration Staging' -or $project.status -ne 'ACTIVE_HEALTHY'){throw 'Project mismatch'}
+  Write-Host 'STUDIO_PROJECT_TOKEN_VERIFIED'
+  $errorCode='STUDIO_PRECHECK_EDGE_SECRET_ACCESS_FAILED'
   $secrets=@(Invoke-RestMethod -Uri "$base/secrets" -Method Get -Headers $mgmt -MaximumRedirection 0 -TimeoutSec 30)
   if(@($secrets|Where-Object {$_.name -ceq $secretName}).Count -ne 0){throw 'Existing acceptance secret; preserve and investigate'}
+  Write-Host 'STUDIO_EDGE_SECRET_READ_VERIFIED'
+  $errorCode='STUDIO_PRECHECK_DATABASE_ROLE_STATE_FAILED'
   $roles=@(Sql "select rolname,rolcanlogin,rolinherit,rolsuper,rolbypassrls from pg_roles where rolname in ('$runtimeRole','branchline_studio_project_source_staging')")
   if($roles.Count -ne 2 -or @($roles|Where-Object{$_.rolcanlogin -ne $false -or $_.rolinherit -ne $false -or $_.rolsuper -ne $false -or $_.rolbypassrls -ne $false}).Count -ne 0){throw 'Dormant roles unverified'}
+  $errorCode='STUDIO_PRECHECK_DATABASE_RUNTIME_STATE_FAILED'
   $state=@(Sql "select (select count(*) from branchline_studio_acceptance.owners) as owners,(select count(*) from pg_stat_activity where usename='$runtimeRole') as connections" $false)
   if($state.Count -ne 1 -or $state[0].owners -ne 0 -or $state[0].connections -ne 0){throw 'Existing acceptance run or connection'}
+  Write-Host 'STUDIO_DATABASE_DORMANT_STATE_VERIFIED'
+  $errorCode='STUDIO_PRECHECK_ANONYMOUS_DENIAL_FAILED'
   $anonymous=$false;try{[void](Invoke-RestMethod -Uri $endpoint -Method Post -Headers @{apikey=$publicKey} -MaximumRedirection 0 -TimeoutSec 30)}catch{if($_.Exception.Response.StatusCode.value__ -in @(401,403)){$anonymous=$true}}
   if(-not $anonymous){throw 'Anonymous denial unverified'}
   Write-Host 'STUDIO_DORMANT_AND_ANONYMOUS_DENIAL_VERIFIED'
