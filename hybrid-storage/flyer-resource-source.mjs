@@ -26,7 +26,7 @@ const freezeScope=(s,visibility)=>{
 // These are actual legacy tables, not guesses from storage object names.
 // All SQL is parameterized and read-only. The caller must use a dedicated
 // SELECT-only identity, never a browser/secret/service-role credential.
-const photoQuery=`select id::text, 'original' as variant, storage_path as path, sha256 as expected_sha,
+export const photoQuery=`select id::text, 'original' as variant, storage_path as path, sha256 as expected_sha,
  mime_type, byte_size::text, exists(select 1 from public.flyer_product_photos p
  where p.blob_id=b.id and p.deleted_at is null) as active
  from public.flyer_product_photo_blobs b where storage_path=$1
@@ -35,7 +35,7 @@ const photoQuery=`select id::text, 'original' as variant, storage_path as path, 
  'image/webp', thumbnail_bytes::text, exists(select 1 from public.flyer_product_photos p
  where p.blob_id=b.id and p.deleted_at is null)
  from public.flyer_product_photo_blobs b where thumbnail_path=$1`;
-const assetQuery=`select id::text, storage_path as path, mime_type, byte_size::text,
+export const assetQuery=`select id::text, storage_path as path, mime_type, byte_size::text,
  to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as reference_version
  from public.flyer_shared_assets where storage_path=$1`;
 const time=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(x);

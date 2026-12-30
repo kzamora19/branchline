@@ -16,13 +16,13 @@ const policies=Object.freeze({
 });
 const mimes=new Set(['image/png','image/jpeg','image/webp']);
 
-const originalQuery=`select p.id::text as resource_id,b.id::text as reference_id,b.storage_path as path
+export const originalQuery=`select p.id::text as resource_id,b.id::text as reference_id,b.storage_path as path
  from public.flyer_product_photos p join public.flyer_product_photo_blobs b on b.id=p.blob_id
  where p.id=$1::uuid and p.deleted_at is null`;
-const thumbQuery=`select p.id::text as resource_id,b.id::text as reference_id,b.thumbnail_path as path
+export const thumbQuery=`select p.id::text as resource_id,b.id::text as reference_id,b.thumbnail_path as path
  from public.flyer_product_photos p join public.flyer_product_photo_blobs b on b.id=p.blob_id
  where p.id=$1::uuid and p.deleted_at is null`;
-const assetQuery=`select id::text as resource_id,id::text as reference_id,storage_path as path
+export const assetQuery=`select id::text as resource_id,id::text as reference_id,storage_path as path
  from public.flyer_shared_assets where id=$1::uuid`;
 
 // Exact verified receipt, object, scope, source revision and logical destination.

@@ -15,6 +15,11 @@ function sizeOf(value) {
 }
 function scopeAllowed(bucket) { if(!allowedBuckets.has(bucket)) throw blocked(); }
 
+export const STORAGE_SNAPSHOT_SQL=`select id::text, version,
+       to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as updated_at, metadata->>'size' as size,
+       metadata->>'mimetype' as mime, metadata->>'eTag' as etag from storage.objects
+       where bucket_id=$1 and name=$2 and archived_at is null and coalesce(is_delete_marker,false)=false`;
+
 /** Server-only source, with a separate read-only SQL client and exact-version
  * download transport. The transport must return its actual version and ETag;
  * it must not echo request parameters as verification evidence. No mutation
@@ -25,10 +30,7 @@ export function createSupabaseStorageSource({client,downloadExactVersion}) {
   async function snapshot({bucket,key}) {
     scopeAllowed(bucket);
     let rows;
-    try { ({rows}=await client.query(`select id::text, version,
-       to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as updated_at, metadata->>'size' as size,
-       metadata->>'mimetype' as mime, metadata->>'eTag' as etag from storage.objects
-       where bucket_id=$1 and name=$2 and archived_at is null and coalesce(is_delete_marker,false)=false`,[bucket,key])); }
+    try { ({rows}=await client.query(STORAGE_SNAPSHOT_SQL,[bucket,key])); }
     catch { throw new StorageError('SOURCE_METADATA_UNAVAILABLE',503,true); }
     if(rows.length!==1) throw changed();
     const r=rows[0];
