@@ -20,7 +20,7 @@ const size=x=>{
 };
 const freezeScope=(s,visibility)=>{
   if(!s||!uuid(s.scopeId)||!label(s.authorityRealm)||!label(s.subjectKey)||!driveId(s.parentId))throw denied();
-  return Object.freeze({...s,visibility});
+  return Object.freeze({scopeId:s.scopeId,authorityRealm:s.authorityRealm,subjectKey:s.subjectKey,parentId:s.parentId,visibility});
 };
 
 // These are actual legacy tables, not guesses from storage object names.
@@ -121,7 +121,7 @@ export function createFlyerResourceSource({environment,enabled=false,client,sour
     const bytes=Buffer.from(actual);
     if(d.expectedSha!==null&&hash(bytes)!==d.expectedSha)throw new StorageError('FLYER_CONTENT_HASH_MISMATCH',409);
     const current=await describe({bucket,key});
-    if(current.descriptor.revision!==d.revision||current.descriptor.versionId!==d.versionId)throw changed();
+    if(current.descriptor.revision!==d.revision||current.descriptor.versionId!==d.versionId||current.base.etag!==base.etag)throw changed();
     return bytes;
   }
   return Object.freeze({snapshot,read,verifyReference});
