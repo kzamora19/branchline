@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {Buffer} from 'node:buffer';
 import {StorageError} from './drive-provider.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');

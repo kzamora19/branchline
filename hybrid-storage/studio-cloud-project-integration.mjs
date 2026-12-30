@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {Buffer} from 'node:buffer';
 import {bindProvenStudioOwner} from './studio-owner-authority.mjs';
 import {createStudioShadowRead} from './studio-shadow-read.mjs';
 
