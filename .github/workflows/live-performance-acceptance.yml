@@ -1,0 +1,39 @@
+name: Read-only live performance release acceptance
+on:
+  pull_request:
+    paths: ['.github/workflows/live-performance-acceptance.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact production Workspace files and PTG release
+        run: |
+          set -euo pipefail
+          origin=https://kzamora19.github.io
+          for path in apps/index.html apps/persistent/index.html apps/persistent/shell.js apps/persistent/shell.css auth-app.js sw.js manifest.webmanifest updates/release.json; do
+            for attempt in $(seq 1 24); do
+              curl --fail --silent --show-error --location --max-time 20 -H 'Cache-Control: no-cache' "$origin/branchline/$path?acceptance=${GITHUB_RUN_ID}-$attempt" -o /tmp/live || true
+              if cmp -s "$path" /tmp/live; then break; fi
+              sleep 5
+            done
+            cmp "$path" /tmp/live
+            echo "PASS exact production file $path"
+          done
+          for attempt in $(seq 1 24); do
+            curl --fail --silent --show-error --location --max-time 20 -H 'Cache-Control: no-cache' "$origin/first-megasaver-ptg/updates/release.json?acceptance=${GITHUB_RUN_ID}-$attempt" -o /tmp/ptg-release || true
+            if python3 -c 'import json; assert json.load(open("/tmp/ptg-release"))["sequence"] == 2026120101' 2>/dev/null; then break; fi
+            sleep 5
+          done
+          python3 -c 'import json; assert json.load(open("/tmp/ptg-release"))["sequence"] == 2026120101'
+          echo "PASS PTG live release 2026.12.01.1"
+          for path in /branchline/apps/persistent/ /first-megasaver-ptg/ /first-megasaver-ptg/products/; do
+            curl --fail --silent --show-error --location --max-time 25 "$origin$path" -o /tmp/route
+            test -s /tmp/route
+            echo "PASS published route $path"
+          done
