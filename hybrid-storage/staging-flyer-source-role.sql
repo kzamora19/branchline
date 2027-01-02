@@ -13,13 +13,28 @@ grant select(id,version,updated_at,metadata,bucket_id,name,archived_at,is_delete
 create policy flyer_source_exact_association on public.flyer_product_photos for select to branchline_flyer_source_staging
  using (deleted_at is null and current_setting('branchline_flyer_source.kind',true) in ('photo-original','photo-thumbnail')
    and id::text=current_setting('branchline_flyer_source.resource_id',true));
+create policy flyer_source_exact_association_guard on public.flyer_product_photos as restrictive for select to branchline_flyer_source_staging
+using (deleted_at is null and current_setting('branchline_flyer_source.kind',true) in ('photo-original','photo-thumbnail')
+   and id::text=current_setting('branchline_flyer_source.resource_id',true));
 create policy flyer_source_exact_blob on public.flyer_product_photo_blobs for select to branchline_flyer_source_staging
  using (exists(select 1 from public.flyer_product_photos p where p.blob_id=flyer_product_photo_blobs.id));
+create policy flyer_source_exact_blob_guard on public.flyer_product_photo_blobs as restrictive for select to branchline_flyer_source_staging
+using (exists(select 1 from public.flyer_product_photos p where p.blob_id=flyer_product_photo_blobs.id));
 create policy flyer_source_exact_asset on public.flyer_shared_assets for select to branchline_flyer_source_staging
  using (current_setting('branchline_flyer_source.kind',true)='shared-asset'
    and id::text=current_setting('branchline_flyer_source.resource_id',true));
+create policy flyer_source_exact_asset_guard on public.flyer_shared_assets as restrictive for select to branchline_flyer_source_staging
+using (current_setting('branchline_flyer_source.kind',true)='shared-asset'
+   and id::text=current_setting('branchline_flyer_source.resource_id',true));
 create policy flyer_source_exact_object on storage.objects for select to branchline_flyer_source_staging
  using (archived_at is null and coalesce(is_delete_marker,false)=false and (
+   (bucket_id='flyer-product-photos' and exists(select 1 from public.flyer_product_photo_blobs b
+      where (current_setting('branchline_flyer_source.kind',true)='photo-original' and b.storage_path=objects.name)
+         or (current_setting('branchline_flyer_source.kind',true)='photo-thumbnail' and b.thumbnail_path=objects.name)))
+   or (bucket_id='flyer-shared-assets' and exists(select 1 from public.flyer_shared_assets a where a.storage_path=objects.name))
+ ));
+create policy flyer_source_exact_object_guard on storage.objects as restrictive for select to branchline_flyer_source_staging
+using (archived_at is null and coalesce(is_delete_marker,false)=false and (
    (bucket_id='flyer-product-photos' and exists(select 1 from public.flyer_product_photo_blobs b
       where (current_setting('branchline_flyer_source.kind',true)='photo-original' and b.storage_path=objects.name)
          or (current_setting('branchline_flyer_source.kind',true)='photo-thumbnail' and b.thumbnail_path=objects.name)))
