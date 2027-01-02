@@ -57,6 +57,12 @@ declare v_def text; v_old text; v_new text;
 begin
   select replace(pg_get_functiondef('public.save_inventory_sale(text,text,date,jsonb,uuid,text,text,text,jsonb,boolean)'::regprocedure), E'\r\n', E'\n') into v_def;
   if position('automatic stock shortage v1' in v_def)>0 then return; end if;
+  v_old := $old$  if p_sale_id is null and exists(
+    select 1 from jsonb_array_elements(p_lines) l where l ? 'received_and_sold_before_stock_entry'
+  ) and exists ($old$;
+  v_new := $new$  if p_sale_id is null and exists ($new$;
+  if (length(v_def)-length(replace(v_def,v_old,'')))<>length(v_old) then raise exception 'Unexpected duplicate-invoice guard; release stopped.'; end if;
+  v_def := replace(v_def,v_old,v_new);
   v_old := $old$  if exists(
     select 1 from public.sale_stock_entry_exceptions e where e.sale_id=v_id$old$;
   v_new := $new$  -- automatic stock shortage v1: evaluate persisted, authorized lines under

@@ -25,12 +25,17 @@ test("stock labels distinguish no stock, unknown and available stock",()=>{
  assert.equal(saleSearchStockLabel({quantity:66},false),"Stock not verified");
  assert.equal(saleSearchStockLabel({quantity:2},true),"Available: 2 in selected branch");
 });
-test("normal sale submit checks and manual late-sale confirmation stay separate from search",()=>{
+test("new sale shortages are non-blocking; corrections and central pilot retain stock checks",()=>{
  assert.match(source,/productSuggestions\(event\.target\.value, catalog\)/);
  assert.match(source,/saleSearchStockLabel\(inventoryStockFor\(saleBranch, item\.barcode\)/);
  assert.match(source,/const blocked = saleGroups\(\)\.find\(group => stockState\(group\.product, group\.qty\)\.blocked/);
  assert.match(source,/event\.stopImmediatePropagation\(\);\s*notifyAvailability\(blocked\.row, true\)/);
- assert.match(source,/form\.elements\.show_unavailable\.checked && stock\?\.serialized === false && stock\.quantity === 0/);
+ assert.match(source,/const allowStockShortage = !sale && !centralSale/);
+ assert.match(source,/if \(allowStockShortage\) return;\s*const blocked/);
+ assert.match(source,/if \(\(sale \|\| centralSale\) && state\.blocked\) throw new Error/);
+ assert.match(source,/allowStockShortage && inventoryReady && serialShortage\) manualModes\.add/);
+ assert.match(source,/shortage will be logged for reconciliation/);
+ assert.doesNotMatch(source,/name="show_unavailable"/);
  assert.match(source,/data-confirm-manual required/);
 });
 
