@@ -2,6 +2,6 @@
   "schema": 1,
   "channel": "production",
   "app": "sales",
-  "sequence": 2027010201,
-  "label": "Web release 2027.01.02.1"
+  "sequence": 2027010202,
+  "label": "Web release 2027.01.02.2"
 }

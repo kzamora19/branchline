@@ -34,7 +34,10 @@ test("new sale shortages are non-blocking; corrections and central pilot retain 
  assert.match(source,/if \(allowStockShortage\) return;\s*const blocked/);
  assert.match(source,/if \(\(sale \|\| centralSale\) && state\.blocked\) throw new Error/);
  assert.match(source,/allowStockShortage && inventoryReady && serialShortage\) manualModes\.add/);
- assert.match(source,/shortage will be logged for reconciliation/);
+ assert.doesNotMatch(source,/Search the complete branch catalog\. For new sales/);
+ assert.doesNotMatch(source,/Inventory mismatch\./);
+ assert.match(source,/Available: \$\{stock\.quantity\} · no serial required/);
+ assert.match(source,/Inventory temporarily unavailable · stock not verified/);
  assert.doesNotMatch(source,/name="show_unavailable"/);
  assert.match(source,/data-confirm-manual required/);
 });

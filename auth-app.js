@@ -6795,7 +6795,6 @@
         <datalist id="sale-cities"></datalist>
         <datalist id="sale-barangays"></datalist>
         <datalist id="sale-products"></datalist>
-        <p class="muted">Search the complete branch catalog. For new sales, insufficient or missing inventory is recorded for reconciliation without blocking the invoice. Actual serial numbers are still required for serialized products.</p>
         <p data-sale-promotion-status role="status"></p>
         ${promotion ? promotionHeader(promotion, nextPromotionGroup) : ""}
         <div id="sale-rows">${lines.filter(line => !savedLineIds.has(line.id)).map(renderLine).join("")}${savedBundleRows.join("")}</div>
@@ -6881,10 +6880,6 @@
               ? `<label class="field"><span>Available serial number</span><select data-sale-serial="${escapeHTML(product.barcode)}" required>${serialOptions(product.barcode, selected[0])}</select></label>`
               : `<button class="button button-outline button-small" type="button" data-select-serials="${escapeHTML(product.barcode)}">Choose ${qty} serial numbers (${selected.slice(0, qty).filter(Boolean).length} selected)</button>`) + `<small class="sale-stock-quantity">Available: ${stock.quantity} · current inventory${inventorySaleUnitsFor(saleBranch, product.barcode, sale?.id).some(item => item.status === "absent") ? " · retained serials are for late sales only" : ""}</small>`
               : `<small>${product ? stock ? `Available: ${stock.quantity} · no serial required` : "Inventory not initialized for this product" : ""}</small>`;
-            if (allowStockShortage && shortage) host.insertAdjacentHTML("beforeend",
-              `<small role="status" class="sale-stock-quantity">${manual || stock?.serialized
-                ? "Inventory mismatch. Enter the actual serial numbers; missing serials will be recorded for the sale."
-                : "Inventory mismatch. You can save this sale; only recorded available units will be deducted, and the shortage will be logged for reconciliation."}</small>`);
             if (product) host.insertAdjacentHTML("beforeend", `<label class="check-row manual-sale-toggle"><input type="checkbox" data-manual-mode="${escapeHTML(product.barcode)}" ${manual ? "checked" : ""} ${allowStockShortage && serialShortage ? "disabled" : ""}> Enter a missing serial manually</label>`);
           });
         };
