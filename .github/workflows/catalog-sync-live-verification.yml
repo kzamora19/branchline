@@ -1,0 +1,27 @@
+name: Verify live catalog synchronization assets
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/catalog-sync-live-verification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare published assets to verified release blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --max-time 30 'https://kzamora19.github.io/branchline/catalog-sync-native.mjs?v=bf767f3714963b52f42851d9aa6be362a1691cc0' -o "$RUNNER_TEMP/native.mjs"
+          curl --fail --silent --show-error --location --max-time 30 'https://kzamora19.github.io/first-megasaver-ptg/catalog-sync-core.mjs?v=0405d2817127d6403aef64a5c742db8059a61898' -o "$RUNNER_TEMP/core.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/native.mjs")" = 'd0ada5bcd783f8bb2913d689377ca59551d47553'
+          test "$(git hash-object "$RUNNER_TEMP/core.mjs")" = 'a8be4acd68712afdb9ad5aea51addabcb399fe05'
+          node --check "$RUNNER_TEMP/native.mjs"
+          node --check "$RUNNER_TEMP/core.mjs"
+          echo "Both live assets match the verified release blobs."
+      - name: Test native queue and environment isolation
+        run: node --test tests/catalog-sync-native.test.mjs
