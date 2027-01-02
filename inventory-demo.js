@@ -1,13 +1,22 @@
 (function (root) {
   "use strict";
   const I = typeof module !== "undefined" && module.exports ? require("./inventory.js") : root.BranchlineInventory;
+  const Delivery = typeof module !== "undefined" && module.exports ? require("./sales-delivery.js") : root.BranchlineDelivery;
   const roles = ["inventory_controller", "stock_custodian"];
   const tablesList = ["inventory_branch_users", "inventory_snapshots", "inventory_stock", "inventory_serials", "inventory_transfers", "inventory_transfer_batches", "inventory_transfer_notifications", "inventory_events", "inventory_sale_allocations", "inventory_reminder_days"];
   const serialKey = value => String(value).trim().toLowerCase();
   const salesOnlyCount = units => (units || []).filter(unit => unit.sales_only).length;
+  function setSerialStatus(unit, status, now = () => new Date().toISOString()) {
+    if (status === "absent") {
+      if (unit.status !== "absent" || !unit.absent_since) unit.absent_since = now();
+    } else {
+      unit.absent_since = null;
+    }
+    unit.status = status;
+  }
   function saleSerialEligible(t, unit, exclude) {
     const same = row => row.barcode === unit.barcode && serialKey(row.serial) === serialKey(unit.serial);
-    return ["available", "absent"].includes(unit.status) &&
+    return (unit.status === "available" || Delivery.retainedSerialWithinGrace(unit)) &&
       !t.sale_serials.some(row => same(row) && row.sale_id !== exclude) &&
       !t.inventory_serials.some(row => same(row) && row.branch_id !== unit.branch_id && ["available", "transit"].includes(row.status)) &&
       !t.inventory_transfers.some(row => row.from_branch === unit.branch_id && row.barcode === unit.barcode &&
@@ -46,6 +55,11 @@
         tables.branches.slice(0, 2).forEach(branch => tables.inventory_branch_users.push({ user_id: person.id, branch_id: branch.id }));
       }
     }
+    const initializedAt = new Date().toISOString();
+    for (const unit of tables.inventory_serials) {
+      if (unit.status === "absent" && !unit.absent_since) unit.absent_since = initializedAt;
+      else if (unit.status !== "absent") unit.absent_since = null;
+    }
     if (!fresh) return;
     for (const branch of tables.branches) {
       const snapshot = { id: uid(), branch_id: branch.id, imported_by: "demo-admin", imported_at: new Date().toISOString(), reported_at: `${today}T00:00:00+08:00`, files: "Illustrative demo inventory", products: 0, quantity: 0 };
@@ -55,7 +69,7 @@
         tables.inventory_stock.push({ branch_id: branch.id, barcode: product.barcode, quantity, serialized, snapshot_id: snapshot.id });
         if (serialized) for (let n = 0; n < quantity; n++) tables.inventory_serials.push({
           branch_id: branch.id, barcode: product.barcode, serial: `DEMO-${product.barcode}-${branch.id}-${n + 1}`,
-          received_on: new Date(Date.parse(`${today}T00:00:00Z`) - (n % 2 ? 120 : 20) * 86400000).toISOString().slice(0, 10), status: "available",
+          received_on: new Date(Date.parse(`${today}T00:00:00Z`) - (n % 2 ? 120 : 20) * 86400000).toISOString().slice(0, 10), status: "available", absent_since: null,
         });
         snapshot.products++; snapshot.quantity += quantity;
       });
@@ -114,7 +128,7 @@
       const snapshot = { id: uid(), branch_id: p.p_branch, imported_by: actor.id, imported_at: now(), reported_at: p.p_reported_at, files: p.p_files, products: p.p_items.length, quantity: 0 };
       t.inventory_snapshots.push(snapshot);
       t.inventory_stock.filter(row => row.branch_id === p.p_branch).forEach(row => { row.quantity = 0; row.snapshot_id = snapshot.id; });
-      t.inventory_serials.filter(row => row.branch_id === p.p_branch).forEach(row => { row.status = "absent"; });
+      t.inventory_serials.filter(row => row.branch_id === p.p_branch).forEach(row => setSerialStatus(row, "absent"));
       for (const item of p.p_items) {
         const barcode = I.code(item.barcode);
         if (!barcode || !item.description || !Number.isInteger(item.quantity) || item.quantity < 0 || (item.serialized ? item.serials.length !== item.quantity : item.serials.length !== 0)) throw new Error("Invalid stock quantity or serial count.");
@@ -140,8 +154,8 @@
           if (!key || seen.has(key) || I.day(serial.received_on) > today) throw new Error("Invalid, duplicated or future-dated serial.");
           seen.add(key);
           const unit = unitFor(p.p_branch, barcode, serial.serial);
-          if (unit) Object.assign(unit, serial, { status: "available" });
-          else t.inventory_serials.push({ branch_id: p.p_branch, barcode, ...serial, status: "available" });
+          if (unit) { Object.assign(unit, serial); setSerialStatus(unit, "available"); }
+          else t.inventory_serials.push({ branch_id: p.p_branch, barcode, ...serial, status: "available", absent_since: null });
         }
         snapshot.quantity += item.quantity;
       }
@@ -165,12 +179,12 @@
         if (unit.received_on && I.day(unit.received_on) > today) throw new Error("Received date cannot be in the future.");
         seen.add(key);
       }
-      t.inventory_serials.filter(row => row.branch_id === p.p_branch && row.barcode === p.p_barcode && row.status === "available").forEach(row => { row.status = "absent"; });
+      t.inventory_serials.filter(row => row.branch_id === p.p_branch && row.barcode === p.p_barcode && row.status === "available").forEach(row => setSerialStatus(row, "absent"));
       for (const unit of p.p_serials) {
         const existing = unitFor(p.p_branch, p.p_barcode, unit.serial);
         if (existing?.status === "transit") throw new Error("A serial is in transit.");
-        if (existing) Object.assign(existing, unit, { status: "available" });
-        else t.inventory_serials.push({ branch_id: p.p_branch, barcode: p.p_barcode, ...unit, status: "available" });
+        if (existing) { Object.assign(existing, unit); setSerialStatus(existing, "available"); }
+        else t.inventory_serials.push({ branch_id: p.p_branch, barcode: p.p_barcode, ...unit, status: "available", absent_since: null });
       }
       event(p.p_branch, "adjustment", p.p_barcode, p.p_quantity - stock.quantity, p.p_note);
       stock.quantity = p.p_quantity; return null;
@@ -238,7 +252,7 @@
       const serials = p.p_serials.map(item => {
         const unit = unitFor(p.p_from, p.p_barcode, item.serial);
         if (!unit || unit.status !== "available") throw new Error("Serial is not available for this barcode.");
-        unit.status = "transit"; return { serial: unit.serial, received_on: unit.received_on };
+        setSerialStatus(unit, "transit"); return { serial: unit.serial, received_on: unit.received_on };
       });
       const branch = t.branches.find(item => item.id === p.p_from);
       if (!branch.code) throw new Error("Ask Admin to set a branch code for the source branch before transferring stock.");
@@ -267,9 +281,9 @@
         const unit = unitFor(branch, transfer.barcode, item.serial);
         if (p.p_action === "receive" && ["available","transit"].includes(unit?.status)) throw new Error("Destination already has this serial for this barcode.");
         if (p.p_action === "receive" && reserved(t,branch,transfer.barcode,item.serial)) throw new Error("Destination serial is reserved by a recorded sale.");
-        if (unit) Object.assign(unit, item, { status: "available" });
-        else t.inventory_serials.push({ branch_id: branch, barcode: transfer.barcode, ...item, status: "available" });
-        if (p.p_action === "receive") unitFor(transfer.from_branch, transfer.barcode, item.serial).status = "absent";
+        if (unit) { Object.assign(unit, item); setSerialStatus(unit, "available"); }
+        else t.inventory_serials.push({ branch_id: branch, barcode: transfer.barcode, ...item, status: "available", absent_since: null });
+        if (p.p_action === "receive") setSerialStatus(unitFor(transfer.from_branch, transfer.barcode, item.serial), "absent");
       }
       const product = t.products.find(row => row.branch_id === transfer.from_branch && row.barcode === transfer.barcode);
       if (!t.products.some(row => row.branch_id === branch && row.barcode === transfer.barcode)) t.products.push({ ...product, id: uid(), branch_id: branch });
@@ -313,21 +327,21 @@
       const has = (items, serial) => items.some(row => row.serial === serial);
       const current = stock.quantity + (allocation ? allocation.quantity - salesOnlyCount(allocation.serials) - allocation.base_quantity + salesOnlyCount(allocation.base_serials) : 0);
       for (const row of allocation?.serials || []) if (!has(baseSerials,row.serial)) {
-        const unit = unitFor(barcode,row.serial); if (unit?.status === "sold") unit.status = row.sales_only ? "absent" : "available";
+        const unit = unitFor(barcode,row.serial); if (unit?.status === "sold") setSerialStatus(unit, row.sales_only ? "absent" : "available");
       }
       for (const row of baseSerials) if (allocation && !has(allocation.serials,row.serial)) {
-        const unit = unitFor(barcode,row.serial); if (unit?.status !== (row.sales_only ? "absent" : "available")) throw new Error("Restored serial has moved. Resolve inventory first."); unit.status = "sold";
+        const unit = unitFor(barcode,row.serial); if (unit?.status !== (row.sales_only ? "absent" : "available")) throw new Error("Restored serial has moved. Resolve inventory first."); setSerialStatus(unit, "sold");
       }
       const delta = quantity - salesOnlyCount(selected) - baseQty + salesOnlyCount(baseSerials);
       if (current - delta < 0) throw new Error("Insufficient available stock.");
       for (const row of selected) if (!has(baseSerials,row.serial)) {
         const unit = unitFor(barcode,row.serial);
         if (!unit || unit.status !== (row.sales_only ? "absent" : "available") || !saleSerialEligible(t,unit,sale.id)) throw new Error("Serial is not available for this barcode.");
-        unit.status = "sold";
+        setSerialStatus(unit, "sold");
       }
       for (const row of baseSerials) if (!has(selected,row.serial)) {
         if (row.sales_only) {
-          const unit = unitFor(barcode,row.serial); if (unit?.status === "sold") unit.status = "absent";
+          const unit = unitFor(barcode,row.serial); if (unit?.status === "sold") setSerialStatus(unit, "absent");
           continue;
         }
         const snapshot = t.inventory_snapshots.find(item => item.id === stock.snapshot_id);
@@ -335,7 +349,7 @@
           transfer.from_branch === sale.branch_id && transfer.barcode === barcode && ["transit","received"].includes(transfer.status) &&
           transfer.dispatched_at >= snapshot.imported_at && transfer.serials.some(unit => unit.serial === row.serial))) throw new Error("Cannot restore a serial belonging to a later sale or transfer.");
         const unit = unitFor(barcode,row.serial); if (["available","transit"].includes(unit?.status)) throw new Error("Serial already available or in transit.");
-        if (unit) unit.status = "available"; else t.inventory_serials.push({ branch_id: sale.branch_id, barcode, ...row, status: "available" });
+        if (unit) setSerialStatus(unit, "available"); else t.inventory_serials.push({ branch_id: sale.branch_id, barcode, ...row, status: "available", absent_since: null });
       }
       stock.quantity = current - delta;
       const value = { sale_id: sale.id, branch_id: sale.branch_id, barcode, snapshot_id: stock.snapshot_id, quantity, base_quantity: baseQty, serials: selected, base_serials: baseSerials };
@@ -350,10 +364,10 @@
       if (stock.quantity < 0) throw new Error("Resolve stock discrepancy before deleting this sale.");
       const has = (list, serial) => list.some(row => row.serial === serial);
       for (const unit of t.inventory_serials.filter(row => row.branch_id === allocation.branch_id && row.barcode === allocation.barcode)) {
-        if (has(allocation.serials,unit.serial) && !has(allocation.base_serials,unit.serial) && unit.status === "sold") unit.status = allocation.serials.find(row => row.serial === unit.serial).sales_only ? "absent" : "available";
+        if (has(allocation.serials,unit.serial) && !has(allocation.base_serials,unit.serial) && unit.status === "sold") setSerialStatus(unit, allocation.serials.find(row => row.serial === unit.serial).sales_only ? "absent" : "available");
         if (has(allocation.base_serials,unit.serial) && !has(allocation.serials,unit.serial)) {
           if (allocation.base_serials.find(row => row.serial === unit.serial).sales_only) continue;
-          if (unit.status !== (allocation.base_serials.find(row => row.serial === unit.serial).sales_only ? "absent" : "available")) throw new Error("Restored serial has moved."); unit.status = "sold";
+          if (unit.status !== (allocation.base_serials.find(row => row.serial === unit.serial).sales_only ? "absent" : "available")) throw new Error("Restored serial has moved."); setSerialStatus(unit, "sold");
         }
       }
     }

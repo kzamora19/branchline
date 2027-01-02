@@ -5112,7 +5112,8 @@
     for (const item of inventoryUnitsFor(branch, barcode, saleId)) {
       if (saleId && serialsFor(saleId, barcode).includes(item.serial)) choices.set(item.serial, item);
     }
-    return [...choices.values()];
+    return [...choices.values()].filter(item => item.status !== "absent" ||
+      window.BranchlineDelivery.retainedSerialWithinGrace(item));
   }
 
   function inventorySheets() {

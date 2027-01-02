@@ -12,6 +12,14 @@
   const uid = () => root.crypto.randomUUID();
   const iso = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   const now = () => new Date().toISOString();
+  const setSerialStatus = (unit, status) => {
+    if (status === "absent") {
+      if (unit.status !== "absent" || !unit.absent_since) unit.absent_since = now();
+    } else {
+      unit.absent_since = null;
+    }
+    unit.status = status;
+  };
   const norm = value => String(value || "").trim().toLowerCase();
   const historyNameKey = value => String(value || "").trim().replace(/\s*\[[^]]*\]\s*$/, "").replace(/\s+/g, " ").toLowerCase();
   const historyPsAliasKey = value => ({
@@ -354,7 +362,7 @@
         if (entry.sale_id !== id) continue;
         if (!tables.inventory_sale_allocations.some(a => a.sale_id === id && a.barcode === entry.barcode)) {
           const unit = tables.inventory_serials.find(u => u.branch_id === entry.branch_id && u.barcode === entry.barcode && u.serial === entry.serial);
-          if (unit?.status === "sold") unit.status = "absent";
+          if (unit?.status === "sold") setSerialStatus(unit, "absent");
         }
         entry.sale_id = null;
       }
@@ -412,7 +420,7 @@
           if (tables.sale_serials.some(unit => unit.barcode === barcode && key(unit.serial) === key(serial) && unit.sale_id !== p.p_sale_id) ||
             tables.inventory_serials.some(unit => unit.barcode === barcode && key(unit.serial) === key(serial) && ["available","sold","transit"].includes(unit.status)) ||
             tables.inventory_transfers.some(t => t.barcode === barcode && ["transit","received"].includes(t.status) && t.serials.some(unit => key(unit.serial) === key(serial)))) throw new Error("Serial is already sold, in transit, or recorded at another branch.");
-          tables.inventory_serials.push({ branch_id: branch, barcode, serial, received_on: null, status: "absent" });
+          tables.inventory_serials.push({ branch_id: branch, barcode, serial, received_on: null, status: "absent", absent_since: now() });
           const entry = { id: uid(), sale_id: null, branch_id: branch, barcode, serial, entered_by: actor.id, entered_at: now() };
           tables.manual_sale_serial_entries.push(entry); manualEntries.push(entry);
         }
@@ -424,7 +432,7 @@
         for (const entry of tables.manual_sale_serial_entries.filter(e => e.sale_id === p.p_sale_id)) {
           if (!tables.inventory_sale_allocations.some(a => a.sale_id === p.p_sale_id && a.barcode === entry.barcode)) {
             const unit = tables.inventory_serials.find(u => u.branch_id === branch && u.barcode === entry.barcode && u.serial === entry.serial);
-            if (unit?.status === "sold") unit.status = "absent";
+            if (unit?.status === "sold") setSerialStatus(unit, "absent");
           }
         }
         const id = rpc("save_inventory_sale", p);
@@ -434,7 +442,7 @@
           if (!tables.manual_sale_serial_entries.some(e => e.branch_id === branch && e.barcode === row.barcode && e.serial === row.serial)) throw new Error("Uninitialized inventory requires confirmed manual serials.");
           const count = tables.sale_serials.filter(unit => unit.sale_id === id && unit.barcode === row.barcode).length;
           if (count !== tables.sale_lines.filter(line => line.sale_id === id && line.barcode === row.barcode).reduce((sum,line) => sum + line.quantity, 0)) throw new Error("Choose one serial per unit.");
-          tables.inventory_serials.find(u => u.branch_id === branch && u.barcode === row.barcode && u.serial === row.serial).status = "sold";
+          setSerialStatus(tables.inventory_serials.find(u => u.branch_id === branch && u.barcode === row.barcode && u.serial === row.serial), "sold");
         }
         tables.sales.find(row => row.id === id).fulfillment_method = method;
         tables.sale_delivery_guaranties = tables.sale_delivery_guaranties.filter(row => row.sale_id !== id);
