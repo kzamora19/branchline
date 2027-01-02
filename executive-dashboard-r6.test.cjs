@@ -454,3 +454,22 @@ test("Stock transfer review matches only the same barcode in different well-cove
     [{ donor, receiver }]);
   assert.deepEqual(A.executiveTransferReview([lowStock, receiver]), []);
 });
+
+test("management estimates match sales and targets by branch and distinguish unrecorded days",()=>{
+  const branchIds=["a","b","c"],through="2026-12-07",today=through;
+  const facts=Array.from({length:5},(_,i)=>({branchId:"a",date:A.addDays("2026-12-01",i),amount:100}));
+  facts.push({branchId:"b",date:"2026-12-01",amount:500});
+  const index=A.executiveCoverageIndex(facts);
+  const m=A.scopedManagementMetrics({through,today,index,branchIds,targets:[{branch_id:"a",amount:1000},{branch_id:"c",amount:9000}]});
+  assert.equal(m.achievement,.5);
+  assert.equal(m.target,1000);
+  assert.equal(m.targetCount,1);
+  assert.equal(m.forecastCount,1);
+  assert.equal(m.projected,2900);
+  assert.equal(m.projectedAchievement,2.9);
+  assert.equal(m.partial,true);
+  assert.equal(m.observed,6);
+  assert.equal(m.expected,21);
+  assert.equal(m.entries.find(row=>row.id==="b").projected,null);
+  assert.equal(m.entries.find(row=>row.id==="c").current.amount,null);
+});

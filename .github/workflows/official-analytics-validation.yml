@@ -2,6 +2,16 @@ name: Official Sales Tracker analytics and recovery (NO DEPLOY)
 on:
   push:
     branches: [official-improvements-candidate-20261202]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'analytics.js'
+      - 'auth-app.js'
+      - 'executive-dashboard-r6.test.cjs'
+      - 'unified-import.mjs'
+      - 'branch-inventory-import.mjs'
+      - 'unified-import.test.js'
+      - '.github/workflows/official-analytics-validation.yml'
 permissions:
   contents: read
 jobs:
