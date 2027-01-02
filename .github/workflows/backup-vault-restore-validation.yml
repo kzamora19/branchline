@@ -4,8 +4,8 @@ on:
     branches: [official-improvements-candidate-20261202]
     paths: ['scripts/backup-vault-*.mjs','scripts/backup-vault-*.sql','tests/backup-vault*.test.mjs','tests/backup-vault-registry-kinds.test.sql','.github/workflows/backup-vault-restore-validation.yml']
   pull_request:
-    branches: [official-improvements-candidate-20261202]
-    paths: ['.github/workflows/backup-vault-restore-validation.yml']
+    branches: [official-improvements-candidate-20261202, main]
+    paths: ['supabase/global-catalog-*.sql','.github/workflows/backup-vault-restore-validation.yml']
 permissions:
   contents: read
 jobs:

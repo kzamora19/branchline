@@ -35,7 +35,7 @@ jobs:
       - name: Syntax and inventory regressions
         run: |
           node --check auth-app.js
-          node --test inventory-source-branch.test.js unified-import.test.js
+          node --test inventory-source-branch.test.js unified-import.test.js import-engine/global-catalog-reconciliation.test.mjs
       - name: Apply candidate and verify stock and bundle calculations
         run: |
           psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
