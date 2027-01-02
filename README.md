@@ -1,5 +1,16 @@
 # Branchline
 
+### Payment mode ordering (shell v154)
+
+Administrators can reorder **Settings → Payment modes** by dragging rows or
+using the up/down buttons, then selecting **Save Order**. The saved order is
+shared across all branches and users in the organization and is used by the
+Record Sales payment dropdown. New modes are appended to the end. Adding or
+removing modes is unchanged; existing mode IDs, names, historical sales and
+analytics are preserved. Apply
+`supabase/migrations/20270102160000_payment_mode_reordering.sql` before
+publishing this shell.
+
 ### Promotion bundles (shell v153)
 
 Managers, District Managers and Admins can use **Settings → Import promotion

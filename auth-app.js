@@ -10765,16 +10765,82 @@
 
   // Admin: maintain the list of payment modes shown in the sale form.
   function openPaymentModesModal() {
-    const modes = liveData.paymentModes;
+    const modes = [...liveData.paymentModes];
+    const originalOrder = modes.map(mode => mode.id);
+    const canReorder = modes.length > 0 && modes.every(mode => Boolean(mode.id));
+    const isOrderChanged = () => modes.some((mode, index) => mode.id !== originalOrder[index]);
+    let draggedModeId = null;
+    let savingOrder = false;
+
+    const modeListHTML = () => `<ul class="mode-list" aria-label="Payment mode order">${modes.map((mode, index) => `<li class="mode-row" data-payment-mode-row="${escapeHTML(mode.id)}" ${canReorder ? 'draggable="true"' : ""}>
+      <span class="mode-name">${escapeHTML(mode.name)}</span>
+      ${mode.id ? `<div class="mode-order-controls">
+        ${canReorder ? `<button class="button button-outline button-small mode-move" type="button" data-mode-up="${escapeHTML(mode.id)}" aria-label="Move ${escapeHTML(mode.name)} up" title="Move up"${index === 0 ? " disabled" : ""}>↑</button>
+        <button class="button button-outline button-small mode-move" type="button" data-mode-down="${escapeHTML(mode.id)}" aria-label="Move ${escapeHTML(mode.name)} down" title="Move down"${index === modes.length - 1 ? " disabled" : ""}>↓</button>` : ""}
+        <button class="dlg-remove" type="button" data-del-mode="${escapeHTML(mode.id)}" aria-label="Remove ${escapeHTML(mode.name)}">×</button>
+      </div>` : ""}
+    </li>`).join("")}</ul>`;
+
     openModal({
       title: "Payment modes",
-      intro: "These are the choices in the sale form's Mode of payment. Removing a mode does not change past sales.",
+      intro: "Drag modes or use the arrow buttons, then select Save Order. These choices appear in the sale form's Mode of payment. Removing a mode does not change past sales.",
       submitLabel: "Add mode",
-      body: `<ul class="mode-list">${modes.map(mode => `<li><span>${escapeHTML(mode.name)}</span>${mode.id ? `<button class="dlg-remove" type="button" data-del-mode="${escapeHTML(mode.id)}" aria-label="Remove ${escapeHTML(mode.name)}">×</button>` : ""}</li>`).join("")}</ul>
+      body: `<div class="payment-mode-order">
+          ${modeListHTML()}
+          ${canReorder ? '<button class="button button-outline button-small" type="button" data-save-payment-order disabled>Save Order</button>' : ""}
+        </div>
         ${fieldHTML("New payment mode", "mode", '<input name="mode" autocomplete="off" required placeholder="e.g. GCash">')}`,
       onReady: form => {
+        const updateSaveButton = () => {
+          const saveButton = form.querySelector("[data-save-payment-order]");
+          if (saveButton) saveButton.disabled = savingOrder || !isOrderChanged();
+        };
+        const renderModeList = focusModeId => {
+          const list = form.querySelector(".mode-list");
+          list.outerHTML = modeListHTML();
+          updateSaveButton();
+          if (focusModeId) {
+            const controls = [...form.querySelectorAll("[data-mode-up], [data-mode-down]")].filter(button =>
+              button.dataset.modeUp === focusModeId || button.dataset.modeDown === focusModeId);
+            (controls.find(button => !button.disabled) || controls[0])?.focus();
+          }
+        };
+
         form.addEventListener("click", async event => {
-          const id = event.target.closest("[data-del-mode]")?.dataset.delMode;
+          const target = event.target.closest("[data-del-mode], [data-mode-up], [data-mode-down], [data-save-payment-order]");
+          if (!target || savingOrder) return;
+          if (target.matches("[data-mode-up], [data-mode-down]")) {
+            const id = target.dataset.modeUp || target.dataset.modeDown;
+            const index = modes.findIndex(mode => mode.id === id);
+            const nextIndex = index + (target.dataset.modeUp ? -1 : 1);
+            if (index < 0 || nextIndex < 0 || nextIndex >= modes.length) return;
+            [modes[index], modes[nextIndex]] = [modes[nextIndex], modes[index]];
+            renderModeList(id);
+            return;
+          }
+          if (target.matches("[data-save-payment-order]")) {
+            if (!isOrderChanged()) return;
+            savingOrder = true;
+            updateSaveButton();
+            workspaceWrites++;
+            let reopen = false;
+            try {
+              mustRpc(await client.rpc("reorder_payment_modes", { p_mode_ids: modes.map(mode => mode.id) }));
+              await refreshData();
+              reopen = true;
+            } catch (error) {
+              const box = form.querySelector(".dlg-error");
+              box.textContent = friendlyError(error);
+              box.hidden = false;
+            } finally {
+              workspaceWrites--;
+              savingOrder = false;
+              if (reopen) openPaymentModesModal();
+              else updateSaveButton();
+            }
+            return;
+          }
+          const id = target.dataset.delMode;
           if (!id) return;
           try {
             mustRpc(await client.rpc("delete_payment_mode", { p_id: id }));
@@ -10786,6 +10852,42 @@
             box.hidden = false;
           }
         });
+
+        form.addEventListener("dragstart", event => {
+          if (savingOrder || !canReorder || event.target.closest("button")) {
+            event.preventDefault();
+            return;
+          }
+          const row = event.target.closest("[data-payment-mode-row]");
+          if (!row) return;
+          draggedModeId = row.dataset.paymentModeRow;
+          if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData("text/plain", draggedModeId);
+          }
+        });
+        form.addEventListener("dragover", event => {
+          if (!draggedModeId || !event.target.closest("[data-payment-mode-row]")) return;
+          event.preventDefault();
+          if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+        });
+        form.addEventListener("drop", event => {
+          const targetRow = event.target.closest("[data-payment-mode-row]");
+          if (!draggedModeId || !targetRow) return;
+          event.preventDefault();
+          const sourceIndex = modes.findIndex(mode => mode.id === draggedModeId);
+          const targetIndex = modes.findIndex(mode => mode.id === targetRow.dataset.paymentModeRow);
+          const insertAfter = event.clientY > targetRow.getBoundingClientRect().top + targetRow.offsetHeight / 2;
+          let insertionIndex = targetIndex + (insertAfter ? 1 : 0);
+          if (sourceIndex >= 0 && targetIndex >= 0 && sourceIndex !== targetIndex) {
+            const [mode] = modes.splice(sourceIndex, 1);
+            if (sourceIndex < insertionIndex) insertionIndex--;
+            modes.splice(insertionIndex, 0, mode);
+            renderModeList();
+          }
+          draggedModeId = null;
+        });
+        form.addEventListener("dragend", () => { draggedModeId = null; });
       },
       onSubmit: async form => {
         mustRpc(await client.rpc("add_payment_mode", { p_name: uppercaseEntry(form.elements.mode.value) }));

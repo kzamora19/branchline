@@ -1,0 +1,63 @@
+name: Payment mode reordering
+
+on:
+  pull_request:
+    paths:
+      - auth-app.js
+      - styles.css
+      - index.html
+      - apps/index.html
+      - apps/persistent/index.html
+      - README.md
+      - sw.js
+      - updates/release.json
+      - supabase/migrations/*payment_mode_reordering.sql
+      - supabase/tests/payment-mode-reordering-*.sql
+      - .github/workflows/payment-mode-reordering.yml
+  push:
+    branches: [main]
+    paths:
+      - auth-app.js
+      - styles.css
+      - index.html
+      - apps/index.html
+      - apps/persistent/index.html
+      - README.md
+      - sw.js
+      - updates/release.json
+      - supabase/migrations/*payment_mode_reordering.sql
+      - supabase/tests/payment-mode-reordering-*.sql
+      - .github/workflows/payment-mode-reordering.yml
+
+permissions:
+  contents: read
+
+jobs:
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '17']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: disposable_only
+          POSTGRES_DB: payment_mode_reordering_test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: disposable_only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify administrator-only atomic payment mode ordering
+        run: |
+          psql -h 127.0.0.1 -U postgres -d payment_mode_reordering_test -v ON_ERROR_STOP=1 \
+            -f supabase/tests/payment-mode-reordering-fixture.sql \
+            -f supabase/migrations/20270102160000_payment_mode_reordering.sql \
+            -f supabase/tests/payment-mode-reordering.test.sql
