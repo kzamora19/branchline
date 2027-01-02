@@ -682,8 +682,14 @@ input[name="salesperson_code"], .bulk-grid-sales-code input[name$="_4"], .salesp
   outline-offset: 3px;
 }
 .sale-row[data-outdoor-of] { margin-left: 18px; border-left: 3px solid var(--line); padding-left: 8px; }
-.mode-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.mode-list li { display: flex; align-items: center; justify-content: space-between; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+.payment-mode-order { display: grid; justify-items: start; gap: 10px; }
+.mode-list { display: grid; gap: 4px; width: 100%; margin: 0; padding: 0; list-style: none; }
+.mode-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+.mode-row[draggable="true"] { cursor: grab; }
+.mode-row[draggable="true"]:active { cursor: grabbing; }
+.mode-name { overflow-wrap: anywhere; }
+.mode-order-controls { display: flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+.mode-move { min-width: 30px; padding: 3px 7px; font-size: 13px; }
 .dlg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
 .sale-row { display: grid; grid-template-columns: 1.3fr 1fr 90px 70px 1fr auto; gap: 8px; align-items: end; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .sale-row .sale-product { grid-column: 1 / -1; }
