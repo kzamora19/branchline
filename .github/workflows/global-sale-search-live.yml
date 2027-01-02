@@ -1,0 +1,22 @@
+name: Verify live sale product search
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/global-sale-search-live.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify published Sales Tracker source
+        run: |
+          curl --fail --silent --show-error --location --max-time 30 'https://kzamora19.github.io/branchline/auth-app.js?v=5b1a3ecedd936ad9374c462a9771048cef664693' -o "$RUNNER_TEMP/auth-app.js"
+          test "$(git hash-object "$RUNNER_TEMP/auth-app.js")" = '7b7309cd48dbb0db43f4f669b541760e55fb7f71'
+          node --check "$RUNNER_TEMP/auth-app.js"
+          echo "Live Sales Tracker source matches verified release."
+      - name: Test search rules
+        run: node --test tests/global-sale-search.test.mjs
