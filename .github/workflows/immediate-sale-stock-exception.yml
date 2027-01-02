@@ -3,6 +3,19 @@ on:
   pull_request:
     paths:
       - 'supabase/sale-stock-entry-exception.sql'
+      - 'supabase/migrations/20270102170000_late_sale_serial_expiry.sql'
+      - 'supabase/tests/late-sale-serial-expiry.test.sql'
+      - 'sales-delivery.js'
+      - 'sales-delivery.test.js'
+      - 'inventory-demo.js'
+      - 'demo-data.js'
+      - 'auth-app.js'
+      - 'index.html'
+      - 'apps/index.html'
+      - 'apps/persistent/index.html'
+      - 'sw.js'
+      - 'updates/release.json'
+      - 'tests/web-release.test.cjs'
       - '.github/workflows/immediate-sale-stock-exception.yml'
 permissions:
   contents: read
@@ -24,11 +37,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Verify zero-stock sale with real allocator on disposable PostgreSQL
         run: |
           psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 \
             -f supabase/tests/central-promotion-fixture.sql \
-            -f supabase/sale-stock-entry-exception.sql
+            -f supabase/sale-stock-entry-exception.sql \
+            -c "update public.inventory_serials set status='absent' where serial='SYNTHETIC-SERIAL-B'" \
+            -f supabase/migrations/20270102170000_late_sale_serial_expiry.sql \
+            -f supabase/migrations/20270102170000_late_sale_serial_expiry.sql \
+            -f supabase/tests/late-sale-serial-expiry.test.sql
           psql -h 127.0.0.1 -U postgres -d central_test -v ON_ERROR_STOP=1 <<'SQL'
           begin;
           update public.inventory_stock set quantity=0 where barcode='00000529';
@@ -83,3 +103,12 @@ jobs:
           end $test$;
           rollback;
           SQL
+      - name: Verify serial expiry behavior and web release
+        run: |
+          node --check auth-app.js
+          node --check inventory-demo.js
+          node --check demo-data.js
+          node --check sales-delivery.js
+          node --check sw.js
+          node --test --test-name-pattern "retained absent serial|demo records" sales-delivery.test.js
+          node --test tests/web-release.test.cjs

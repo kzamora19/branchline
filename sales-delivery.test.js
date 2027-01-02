@@ -37,6 +37,15 @@ test("availability blocks unavailable quantities but permits retained serials an
   assert.match(D.availability(null, [], 1).warning, /cannot be verified/);
 });
 
+test("retained absent serial choices expire after 72 hours without affecting active or sale-owned serials", () => {
+  const now = Date.parse("2027-01-02T00:00:00Z");
+  assert.equal(D.retainedSerialWithinGrace({ status: "absent", absent_since: "2026-12-30T00:00:01Z" }, now), true);
+  assert.equal(D.retainedSerialWithinGrace({ status: "absent", absent_since: "2026-12-30T00:00:00Z" }, now), false);
+  assert.equal(D.retainedSerialWithinGrace({ status: "absent", absent_since: "2027-01-02T00:00:01Z" }, now), false);
+  assert.equal(D.retainedSerialWithinGrace({ status: "absent" }, now), false);
+  assert.equal(D.retainedSerialWithinGrace({ status: "available", absent_since: "2027-01-01T00:00:00Z" }, now), false);
+});
+
 test("DG monitoring counts invoices once, sums fees only, and separates unassigned source names", () => {
   const sales = [
     { id: "a", ps_id: "one", customer_name: "Customer A" },
@@ -133,6 +142,7 @@ test("frontend exposes monitoring only to managers, and caches the shared module
   assert.match(source, /method === "delivery" && feeText !== "" \? Number\(feeText\) : null/);
   assert.doesNotMatch(source, /SRP or leave it blank/);
   assert.match(source, /Available: \$\{stock.quantity\} · current inventory/);
+  assert.match(source, /BranchlineDelivery\.retainedSerialWithinGrace/);
   assert.match(source, /aria-label="Item availability"/);
   assert.match(source, /guardedSaleWrite\("Sale submission", "save_sale_with_delivery"/);
   assert.match(source, /writeClient\.rpc\("branchline_save_sale_once"/);

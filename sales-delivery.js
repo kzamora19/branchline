@@ -1,5 +1,6 @@
 (function (root) {
   "use strict";
+  const RETAINED_SERIAL_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
   function validate(method, amount, allowUnspecified = false) {
     if (!["delivery", "pickup"].includes(method) && !(allowUnspecified && !method)) throw new Error("Choose Delivery or Pick up.");
     if (method === "delivery" && amount === null) throw new Error("Enter a Delivery Guarranty amount. Use 0.00 for free delivery.");
@@ -14,6 +15,11 @@
     if (!enough) return { blocked: true, warning: "This item is not available in the requested quantity. Choose another item or reduce the quantity." };
     return { blocked: false, warning: stock.serialized && Number(stock.quantity) === 0
       ? "This item is not available in current inventory. A previously imported unused serial can still be recorded for a late sale." : "" };
+  }
+  function retainedSerialWithinGrace(unit, now = Date.now()) {
+    const absentSince = Date.parse(unit?.absent_since || "");
+    return unit?.status === "absent" && Number.isFinite(absentSince) &&
+      absentSince <= now && now - absentSince < RETAINED_SERIAL_GRACE_MS;
   }
   function monitoring(sales, fees, profiles) {
     const bySale = new Map(fees.map(row => [row.sale_id, Number(row.amount)]));
@@ -30,7 +36,7 @@
     }
     return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
-  const api = { validate, availability, monitoring };
+  const api = { validate, availability, retainedSerialWithinGrace, monitoring };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BranchlineDelivery = api;
 })(typeof window !== "undefined" ? window : globalThis);
