@@ -1,0 +1,21 @@
+# Studio hybrid-storage staging acceptance, 30 December 2026
+
+Release: **HOLD**. This is an additive, default-off, server-side integration candidate. Nothing is mounted in a live application, no source file is removed, and no production routing, authentication, storage or Backup Vault configuration changes are authorized.
+
+## Verified this cycle
+
+- Starting draft PR #144 head: `5213cce1e506a79d1e40a10c1287311279b0781a`. Local pinned module suite before changes: 272 passing tests.
+- MegaFrame: dedicated exact-resource reader, read-only effective role, transaction-local resource/actor context, rechecked legacy access, shared/private scope separation and approved-plan-only copy binding. Shared copy is restricted to existing admin/editor authority; private copy requires the exact owner with existing membership and RLS permission. Existing public-library delivery remains unchanged. Six reader and four composition tests passed.
+- MegaFrame real connected **staging database**: `staging-megaframe-source-role-rehearsal.sql` returned `MEGAFRAME_EXACT_SOURCE_ROLE_ROLLBACK_PASS`. Synthetic shared/private tables and the NOLOGIN reader were absent before the rehearsal and independently confirmed absent after rollback. The rehearsal tested exact context, public-policy non-bypass, cross-collection/owner/actor denial, column/mutation denial and exact byte/text checks. This is a synthetic SQL shape rehearsal, not a production-schema clone or authenticated provider acceptance.
+- MegaFlyer: request-bound original/thumbnail/shared-asset parity composition uses two dedicated read-only pools, the exact version transport, exact receipt, current session/role/branch/resource permission, independent byte checks and revocation guards. Seven composition tests passed. The test provider responses are synthetic. Legacy delivery remains sole authority; the binding returns only a parity state and cannot publish a URL or alter either source or destination.
+- Full local suite: **289/289 passed**, no skipped or failed tests. The 17 additions exercise negative authorization, effective DB role, exact source and destination identity, version pinning, replay, and revoke paths. No real Drive writes in this cycle.
+
+## Remaining acceptance gates
+
+1. Provision reviewed staging-only resource schema/fixtures and restricted database identities; independently verify grants, restrictive policies, no elevated API credentials, and authentic session bindings. Do not use owner/service-role credentials for the direct source read. Confirm the signed-in legacy session and resource read independently of caller data.
+2. Wire trusted server request handlers with flags off by default, signed-in role/resource checks, approved scope mapping, existing response fallback and bounded execution. No blanket client route replacement. Never expose raw provider IDs, read credentials or registry writes in a frontend.
+3. MegaFrame: real shared admin/editor, private owner and cross-owner denied; immutable exact artwork copy/readback and replay; original JSON and public library unchanged. MegaFlyer: real TL/branch admin/system admin versus PS, wrong branch/session/resource denied; exact original/thumbnail/asset associations and verified copy receipts; authenticated source bytes and independent Drive readback. Record safe counts/hashes and cleanup of temporary access, not raw secret material.
+4. Branchline/PTG: existing exact authority and branding path still require real app-session and delivery checks. Sales Tracker/Data Desk: verify legacy relational data and import workflows; do not migrate database records as generic files. MegaPost: preserve local drafts; validate existing authorized delivery and no invented migration targets. Workspace: navigation/SSO and no unexpected new file routes. All seven app surfaces need authenticated staging route acceptance.
+5. Record live latency, API/usage counters, storage baseline/deltas; post-new-write recovery/rollback rehearsal; confirm scheduled backup health and production mapping/manifest safety. Baseline December 27 recovery verified in owner-attended local run, not a substitute for post-migration recovery.
+
+No production cutover, deletion, deployment, merge or release approval is implied by these results.
